@@ -141,6 +141,25 @@ src/ui.ts             HUD, barre de simulation, réglages, choix tactiles
 src/trainer.ts        FTMS Web Bluetooth (expérimental) + simulation
 ```
 
+## Déploiement (GitHub Pages)
+
+Le build de production est publié sur la branche `gh-pages`, servie en HTTPS par
+GitHub Pages : <https://raymalherbe.github.io/Enrouelibre/>. Le HTTPS est
+indispensable pour Web Bluetooth (home trainer FTMS) et la géolocalisation sur Android.
+
+- `npm run build:pages` construit avec `--mode pages`, ce qui fixe la base d'URL à
+  `/Enrouelibre/` (voir `vite.config.ts`) ; `npm run build` reste à la racine pour le
+développement local.
+- Mise à jour du site : `npm run build:pages`, puis publier le contenu de `dist/` sur
+  la branche `gh-pages` (branche orpheline, fichier `.nojekyll` inclus).
+- Côté GitHub : **Settings → Pages**, *Source* = *Deploy from a branch*, branche
+  `gh-pages`, dossier `/ (root)`.
+
+Variante automatique : un workflow GitHub Actions qui lance `npm run build:pages` et
+publie `dist/` à chaque push sur `main`, avec *Source* = *GitHub Actions*. Il exige que
+le jeton utilisé pour pousser le fichier de workflow ait la permission
+*Workflows: Read and write*.
+
 ## Suite prévue
 
 1. Valider le FTMS sur un vrai home trainer (puissance, cadence, résistance à la pente).
