@@ -1,0 +1,432 @@
+// Three.js scene: sky, sun, streamed terrain/roads/details, the cyclist,
+// the chase camera and the 3D direction signs at junctions.
+
+import * as THREE from 'three';
+import { QualityPreset } from './config';
+import { Cyclist } from './cyclist';
+import { DetailLayer } from './details';
+import { DirectionOption } from './graph';
+import { HeightField } from './height';
+import { LandCover } from './landcover';
+import { LocalProjection } from './geo';
+import { RoadGraph } from './graph';
+import { RoadLayer } from './roads3d';
+import { TerrainLayer } from './terrain';
+import { WorldData } from './osm';
+import { RidePose } from './ride';
+
+export interface CameraSettings {
+  distance: number;
+  height: number;
+  pitch: number; // degrees, positive looks down
+  fov: number;
+}
+
+interface WorldRefs {
+  graph: RoadGraph;
+  proj: LocalProjection;
+  hf: HeightField;
+  land: LandCover;
+  quality: QualityPreset;
+}
+
+const ARROWS: Record<string, string> = {
+  left: '↰',
+  straight: '↑',
+  right: '↱',
+  uturn: '⤺',
+};
+
+export class Scene3D {
+  readonly renderer: THREE.WebGLRenderer;
+  readonly scene = new THREE.Scene();
+  readonly camera: THREE.PerspectiveCamera;
+  private terrain: TerrainLayer;
+  private roads = new RoadLayer();
+  private details: DetailLayer;
+  private cyclist = new Cyclist();
+  private sky: THREE.Mesh;
+  private sun: THREE.DirectionalLight;
+  private hemi: THREE.HemisphereLight;
+  private signGroup = new THREE.Group();
+  private shadowPlane: THREE.Mesh;
+  private quality: QualityPreset;
+  private world: WorldRefs | null = null;
+  private camLook = new THREE.Vector3();
+  private camInitialised = false;
+  private clock = new THREE.Clock();
+  settings: CameraSettings = { distance: 5.5, height: 2.1, pitch: 8, fov: 68 };
+  private lastGroundY = 0;
+
+  constructor(canvas: HTMLCanvasElement, quality: QualityPreset) {
+    this.quality = quality;
+    this.renderer = new THREE.WebGLRenderer({
+      canvas,
+      antialias: quality.id !== 'low',
+      powerPreference: 'high-performance',
+      stencil: false,
+    });
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, quality.maxPixelRatio));
+    this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = 1.05;
+    this.renderer.shadowMap.enabled = quality.shadows;
+    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+
+    this.camera = new THREE.PerspectiveCamera(this.settings.fov, 1, 0.25, 7000);
+
+    // Placeholder layers; rebuilt once real data arrives.
+    this.terrain = new TerrainLayer(
+      { at: () => 0, ensure: async () => {} } as unknown as HeightField,
+      new LandCover([]),
+      quality,
+    );
+    this.details = new DetailLayer(
+      { at: () => 0, ensure: async () => {} } as unknown as HeightField,
+      new LandCover([]),
+      quality,
+    );
+
+    this.scene.fog = new THREE.FogExp2(0xc4d9ea, 0.00042);
+
+    // Sky dome
+    const skyMaterial = new THREE.ShaderMaterial({
+      side: THREE.BackSide,
+      depthWrite: false,
+      fog: false,
+      uniforms: {
+        topColor: { value: new THREE.Color(0x2f6ea8) },
+        bottomColor: { value: new THREE.Color(0xd6e7f3) },
+        offset: { value: 0.05 },
+      },
+      vertexShader: `
+        varying vec3 vWorld;
+        void main() {
+          vWorld = position;
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        }`,
+      fragmentShader: `
+        varying vec3 vWorld;
+        uniform vec3 topColor;
+        uniform vec3 bottomColor;
+        uniform float offset;
+        void main() {
+          float h = clamp(normalize(vWorld).y * 0.5 + 0.5, 0.0, 1.0);
+          gl_FragColor = vec4(mix(bottomColor, topColor, pow(h, 1.5)), 1.0);
+        }`,
+    });
+    this.sky = new THREE.Mesh(new THREE.SphereGeometry(6000, 24, 16), skyMaterial);
+    this.sky.frustumCulled = false;
+    this.scene.add(this.sky);
+
+    this.hemi = new THREE.HemisphereLight(0xcfe2f5, 0x3a4a2c, 1.15);
+    this.scene.add(this.hemi);
+
+    this.sun = new THREE.DirectionalLight(0xfff4e0, 2.3);
+    this.sun.position.set(-120, 180, 90);
+    this.sun.castShadow = quality.shadows;
+    this.sun.shadow.mapSize.set(2048, 2048);
+    const cam = this.sun.shadow.camera;
+    cam.left = -70;
+    cam.right = 70;
+    cam.top = 70;
+    cam.bottom = -70;
+    cam.near = 20;
+    cam.far = 520;
+    this.sun.shadow.bias = -0.0006;
+    this.sun.shadow.normalBias = 0.9;
+    this.scene.add(this.sun);
+    this.scene.add(this.sun.target);
+
+    // Soft contact shadow under the bike (always present, even without shadows)
+    this.shadowPlane = new THREE.Mesh(
+      new THREE.PlaneGeometry(1.5, 2.1),
+      new THREE.MeshBasicMaterial({
+        map: makeShadowTexture(),
+        transparent: true,
+        opacity: 0.5,
+        depthWrite: false,
+      }),
+    );
+    this.shadowPlane.rotation.x = -Math.PI / 2;
+    this.scene.add(this.shadowPlane);
+
+    this.scene.add(this.cyclist.group, this.signGroup);
+    this.resize();
+  }
+
+  /** Replace placeholder layers with the streamed world. */
+  setupWorld(world: WorldData, proj: LocalProjection, hf: HeightField, quality: QualityPreset): void {
+    this.clearWorld();
+    this.quality = quality;
+
+    const land = LandCover.build(world.areas, proj);
+    this.terrain = new TerrainLayer(hf, land, quality);
+    this.details = new DetailLayer(hf, land, quality);
+    this.scene.add(this.terrain.group, this.roads.group, this.details.group);
+
+    const graph = RoadGraph.build(world.roads, proj);
+    this.roads.build(graph, hf);
+    this.details.prepare(world, proj);
+
+    this.world = { graph, proj, hf, land, quality };
+    this.renderer.shadowMap.enabled = quality.shadows;
+    this.sun.castShadow = quality.shadows;
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, quality.maxPixelRatio));
+    this.camInitialised = false;
+  }
+
+  get roadGraph(): RoadGraph | null {
+    return this.world?.graph ?? null;
+  }
+
+  get projection(): LocalProjection | null {
+    return this.world?.proj ?? null;
+  }
+
+  get heightField(): HeightField | null {
+    return this.world?.hf ?? null;
+  }
+
+  setQuality(quality: QualityPreset): void {
+    this.quality = quality;
+    this.terrain.setQuality(quality);
+    this.details.setQuality(quality);
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, quality.maxPixelRatio));
+    this.renderer.shadowMap.enabled = quality.shadows;
+    this.sun.castShadow = quality.shadows;
+    this.sun.shadow.mapSize.set(quality.id === 'high' ? 2048 : 1024, quality.id === 'high' ? 2048 : 1024);
+    this.sun.shadow.map?.dispose();
+    this.sun.shadow.map = null;
+  }
+
+  /** Direction panels floating over the junction, one per option. */
+  showSigns(options: DirectionOption[], nodeX: number, nodeZ: number, groundY: number): void {
+    this.clearSigns();
+    const shown = options.slice(0, 4);
+    shown.forEach((option, index) => {
+      const rad = (option.bearing * Math.PI) / 180;
+      const ux = Math.sin(rad);
+      const uz = -Math.cos(rad);
+      const side = RideSide(option);
+      const texture = makeSignTexture(ARROWS[side] ?? '↑', option.name, index === 0);
+      const material = new THREE.SpriteMaterial({
+        map: texture,
+        transparent: true,
+        depthWrite: false,
+        depthTest: true,
+      });
+      const sprite = new THREE.Sprite(material);
+      const dist = 9 + index * 1.6;
+      sprite.position.set(
+        nodeX + ux * dist + uz * 2.2,
+        groundY + 3.1 + index * 0.35,
+        nodeZ + uz * dist - ux * 2.2,
+      );
+      sprite.scale.set(5.6, 1.75, 1);
+      this.signGroup.add(sprite);
+    });
+  }
+
+  clearSigns(): void {
+    for (const child of [...this.signGroup.children]) {
+      this.signGroup.remove(child);
+      const sprite = child as THREE.Sprite;
+      sprite.material.map?.dispose();
+      sprite.material.dispose();
+    }
+  }
+
+  update(dt: number, pose: RidePose, running: boolean): void {
+    const y = pose.altitude + 0.02;
+    this.cyclist.group.position.set(pose.x, y, pose.z);
+    this.cyclist.group.rotation.y = (-pose.bearing * Math.PI) / 180;
+    this.cyclist.update(
+      dt,
+      0,
+      this.lastDistance,
+      pose.lean,
+      Math.atan(pose.grade / 100),
+    );
+
+    this.shadowPlane.position.set(pose.x, y + 0.06, pose.z);
+    this.shadowPlane.rotation.z = (-pose.bearing * Math.PI) / 180;
+    const groundForShadow = this.world?.hf.at(pose.x, pose.z) ?? y;
+    this.shadowPlane.position.y = groundForShadow + 0.08;
+
+    this.updateCamera(dt, pose);
+    this.sky.position.copy(this.camera.position);
+
+    // Keep the shadow frustum around the rider.
+    this.sun.position.set(pose.x - 130, y + 190, pose.z + 100);
+    this.sun.target.position.set(pose.x, y, pose.z);
+    this.sun.target.updateMatrixWorld();
+
+    if (this.world) {
+      this.terrain.update(pose.x, pose.z);
+      this.details.update(pose.x, pose.z);
+    }
+
+    if (!running) {
+      this.lastGroundY = y;
+    }
+    void this.lastGroundY;
+  }
+
+  private updateCamera(dt: number, pose: RidePose): void {
+    const rad = (pose.bearing * Math.PI) / 180;
+    const fx = Math.sin(rad);
+    const fz = -Math.cos(rad);
+    const s = this.settings;
+    const pitchRad = (s.pitch * Math.PI) / 180;
+
+    const desiredX = pose.x - fx * s.distance;
+    const desiredZ = pose.z - fz * s.distance;
+    let desiredY = pose.altitude + s.height + Math.tan(pitchRad) * s.distance * 0.35;
+
+    // Never clip through the ground behind the rider.
+    const groundBehind = this.world?.hf.at(desiredX, desiredZ);
+    const groundHere = this.world?.hf.at(pose.x, pose.z) ?? pose.altitude;
+    const floor = Math.max(groundBehind ?? groundHere, groundHere) + 0.7;
+    desiredY = Math.max(desiredY, floor);
+
+    if (!this.camInitialised) {
+      this.camera.position.set(desiredX, desiredY, desiredZ);
+      this.camLook.set(pose.x + fx * 7, pose.altitude + 1.4, pose.z + fz * 7);
+      this.camInitialised = true;
+    } else {
+      const lambda = 7;
+      const k = 1 - Math.exp(-lambda * dt);
+      this.camera.position.x += (desiredX - this.camera.position.x) * k;
+      this.camera.position.y += (desiredY - this.camera.position.y) * k;
+      this.camera.position.z += (desiredZ - this.camera.position.z) * k;
+
+      const lookX = pose.x + fx * (6 + s.distance * 0.4);
+      const lookY = pose.altitude + 1.25 - Math.tan(pitchRad) * 6;
+      const lookZ = pose.z + fz * (6 + s.distance * 0.4);
+      const lk = 1 - Math.exp(-9 * dt);
+      this.camLook.x += (lookX - this.camLook.x) * lk;
+      this.camLook.y += (lookY - this.camLook.y) * lk;
+      this.camLook.z += (lookZ - this.camLook.z) * lk;
+    }
+
+    this.camera.lookAt(this.camLook);
+    if (Math.abs(this.camera.fov - s.fov) > 0.05) {
+      this.camera.fov = s.fov;
+      this.camera.updateProjectionMatrix();
+    }
+  }
+
+  setCameraSettings(settings: Partial<CameraSettings>): void {
+    this.settings = { ...this.settings, ...settings };
+    if (this.settings.fov) {
+      this.camera.fov = this.settings.fov;
+      this.camera.updateProjectionMatrix();
+    }
+  }
+
+  private lastDistance = 0;
+  setDistance(distance: number): void {
+    this.lastDistance = distance;
+  }
+
+  render(): void {
+    this.renderer.render(this.scene, this.camera);
+  }
+
+  tick(): number {
+    return Math.min(this.clock.getDelta(), 0.1);
+  }
+
+  resize(): void {
+    const w = window.innerWidth;
+    const h = window.innerHeight;
+    this.camera.aspect = w / h;
+    this.camera.updateProjectionMatrix();
+    this.renderer.setSize(w, h, false);
+  }
+
+  private clearWorld(): void {
+    this.scene.remove(this.terrain.group, this.roads.group, this.details.group);
+    this.terrain.dispose();
+    this.roads.destroy();
+    this.details.dispose();
+    this.clearSigns();
+    this.roads = new RoadLayer();
+  }
+
+  dispose(): void {
+    this.clearWorld();
+    this.cyclist.group.traverse((obj) => {
+      if (obj instanceof THREE.Mesh) obj.geometry.dispose();
+    });
+    this.renderer.dispose();
+  }
+
+  get diagnostic(): string {
+    return `chunks=${this.terrain.loadedChunks} cells=${this.details.loadedCells}`;
+  }
+}
+
+function RideSide(option: DirectionOption): string {
+  if (Math.abs(option.delta) < 30) return 'straight';
+  if (Math.abs(option.delta) > 150) return 'uturn';
+  return option.delta < 0 ? 'left' : 'right';
+}
+
+function makeShadowTexture(): THREE.Texture {
+  const size = 128;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d')!;
+  const gradient = ctx.createRadialGradient(size / 2, size / 2, 4, size / 2, size / 2, size / 2);
+  gradient.addColorStop(0, 'rgba(0,0,0,0.55)');
+  gradient.addColorStop(0.6, 'rgba(0,0,0,0.22)');
+  gradient.addColorStop(1, 'rgba(0,0,0,0)');
+  ctx.fillStyle = gradient;
+  ctx.fillRect(0, 0, size, size);
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  return texture;
+}
+
+function makeSignTexture(arrow: string, label: string, highlight: boolean): THREE.CanvasTexture {
+  const w = 512;
+  const h = 160;
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d')!;
+
+  const radius = 26;
+  ctx.beginPath();
+  ctx.roundRect(4, 4, w - 8, h - 8, radius);
+  ctx.fillStyle = highlight ? 'rgba(18, 52, 26, 0.94)' : 'rgba(16, 30, 24, 0.9)';
+  ctx.fill();
+  ctx.lineWidth = 5;
+  ctx.strokeStyle = highlight ? '#b6f24a' : 'rgba(255,255,255,0.55)';
+  ctx.stroke();
+
+  ctx.fillStyle = highlight ? '#c6ff5f' : '#eaf3ea';
+  ctx.font = 'bold 84px system-ui, sans-serif';
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(arrow, 34, h / 2 + 2);
+
+  ctx.font = 'bold 42px system-ui, sans-serif';
+  ctx.fillStyle = '#f2f7f2';
+  const text = label.length > 16 ? `${label.slice(0, 15)}…` : label;
+  ctx.fillText(text, 140, h / 2 - 2);
+
+  if (highlight) {
+    ctx.font = '600 22px system-ui, sans-serif';
+    ctx.fillStyle = 'rgba(198, 255, 95, 0.85)';
+    ctx.fillText('tout droit', 140, h / 2 + 34);
+  }
+
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.anisotropy = 4;
+  return texture;
+}

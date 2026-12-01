@@ -1,0 +1,22 @@
+{
+  "name": "home-trainer-3d",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "Home trainer 3D immersif sur routes réelles (OpenStreetMap + MNT)",
+  "scripts": {
+    "dev": "vite --host 0.0.0.0",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview --host 0.0.0.0",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "maplibre-gl": "^6.20.0",
+    "three": "^0.187.0"
+  },
+  "devDependencies": {
+    "@types/three": "^0.187.0",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.0"
+  }
+}

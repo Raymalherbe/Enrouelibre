@@ -1,0 +1,382 @@
+// Real OpenStreetMap data.
+//
+// Primary source: the OSM API `/api/0.6/map` endpoint (one request per start,
+// ~2 s for a 1.2 km disc, CORS open, no key). It is meant for modest areas, so
+// it is used up to 1.5 km; above that the Overpass mirrors are tried first.
+// Public Overpass instances are often saturated, hence the fallback order and
+// the short per-mirror timeout.
+
+import { GeoPoint } from './geo';
+
+export interface RawWay {
+  id: number;
+  tags: Record<string, string>;
+  coords: GeoPoint[];
+}
+
+export interface WorldData {
+  roads: RawWay[];
+  buildings: RawWay[];
+  areas: RawWay[];
+  waterways: RawWay[];
+  trees: GeoPoint[];
+  center: GeoPoint;
+  radius: number;
+  /** Honest provenance, shown in the UI. */
+  source: string;
+}
+
+const MIRRORS = [
+  'https://overpass.kumi.systems/api/interpreter',
+  'https://overpass-api.de/api/interpreter',
+  'https://overpass.private.coffee/api/interpreter',
+  'https://overpass.openstreetmap.fr/api/interpreter',
+];
+
+const MIRROR_TIMEOUT_MS = 40_000;
+const OSM_API_MAX_RADIUS = 1500;
+
+const RIDEABLE_SKIP = new Set([
+  'motorway',
+  'motorway_link',
+  'footway',
+  'steps',
+  'pedestrian',
+  'corridor',
+  'construction',
+  'proposed',
+  'platform',
+  'raceway',
+  'bridleway',
+]);
+
+const NATURAL_ALLOWED = new Set([
+  'water',
+  'wood',
+  'scrub',
+  'grassland',
+  'bare_rock',
+  'sand',
+  'beach',
+  'wetland',
+  'heath',
+  'scree',
+  'cliff',
+]);
+
+interface Classified {
+  roads: RawWay[];
+  buildings: RawWay[];
+  areas: RawWay[];
+  waterways: RawWay[];
+}
+
+/** Sort raw ways into the buckets the 3D world needs. */
+function classify(ways: RawWay[]): Classified {
+  const roads: RawWay[] = [];
+  const buildings: RawWay[] = [];
+  const areas: RawWay[] = [];
+  const waterways: RawWay[] = [];
+
+  for (const way of ways) {
+    if (way.coords.length < 2) continue;
+    const tags = way.tags;
+    const isArea = way.coords.length >= 3;
+
+    if (tags.highway && !tags['area:highway']) {
+      if (!RIDEABLE_SKIP.has(tags.highway)) roads.push(way);
+      continue;
+    }
+    if ((tags.building || tags['building:part']) && isArea) {
+      buildings.push(way);
+      continue;
+    }
+    if (tags.waterway) {
+      waterways.push(way);
+      continue;
+    }
+    if (isArea && (tags.landuse || tags.leisure || tags['area:highway'] || tags.amenity)) {
+      areas.push(way);
+      continue;
+    }
+    if (isArea && tags.natural && NATURAL_ALLOWED.has(tags.natural)) {
+      areas.push(way);
+    }
+  }
+  return { roads, buildings, areas, waterways };
+}
+
+export function buildQuery(lat: number, lon: number, radius: number): string {
+  const r = Math.round(radius);
+  return `[out:json][timeout:45];
+(
+  way(around:${r},${lat},${lon})[highway];
+  way(around:${r},${lat},${lon})[building];
+  way(around:${r},${lat},${lon})[landuse];
+  way(around:${r},${lat},${lon})[leisure];
+  way(around:${r},${lat},${lon})[waterway];
+  way(around:${r},${lat},${lon})[natural~"^(water|wood|scrub|grassland|bare_rock|sand|beach|wetland|heath|scree|cliff)$"];
+  way(around:${r},${lat},${lon})["area:highway"];
+  node(around:${r},${lat},${lon})[natural=tree];
+);
+out geom;`;
+}
+
+// ---------------------------------------------------------------------------
+// OSM API /map (primary)
+// ---------------------------------------------------------------------------
+
+function decodeXml(value: string): string {
+  return value
+    .replace(/&quot;/g, '"')
+    .replace(/&apos;/g, "'")
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&#(\d+);/g, (_, code: string) => String.fromCharCode(Number(code)))
+    .replace(/&amp;/g, '&');
+}
+
+function attrsOf(source: string): Record<string, string> {
+  const out: Record<string, string> = {};
+  const re = /([\w:-]+)="([^"]*)"/g;
+  let match: RegExpExecArray | null;
+  while ((match = re.exec(source))) out[match[1]] = match[2];
+  return out;
+}
+
+interface ParsedOsm {
+  nodes: Map<string, GeoPoint>;
+  ways: RawWay[];
+}
+
+/**
+ * Small dedicated parser: the API answers with ~5 MB of XML for a 1.2 km disc,
+ * which is much faster to walk with regexes than to turn into a DOM.
+ */
+export function parseOsmXml(xml: string): ParsedOsm {
+  const nodes = new Map<string, GeoPoint>();
+  for (const match of xml.matchAll(/<node\b([^>]*?)\/?>/g)) {
+    const attributes = attrsOf(match[1]);
+    if (attributes.id && attributes.lat && attributes.lon) {
+      nodes.set(attributes.id, { lat: Number(attributes.lat), lon: Number(attributes.lon) });
+    }
+  }
+
+  const ways: RawWay[] = [];
+  for (const match of xml.matchAll(/<way\b([^>]*)>([\s\S]*?)<\/way>/g)) {
+    const attributes = attrsOf(match[1]);
+    const body = match[2];
+    const tags: Record<string, string> = {};
+    for (const tagMatch of body.matchAll(/<tag\b([^>]*?)\/>/g)) {
+      const tag = attrsOf(tagMatch[1]);
+      if (tag.k !== undefined && tag.v !== undefined) tags[tag.k] = decodeXml(tag.v);
+    }
+    const coords: GeoPoint[] = [];
+    for (const nd of body.matchAll(/<nd\b([^>]*?)\/>/g)) {
+      const ref = attrsOf(nd[1]).ref;
+      const node = ref ? nodes.get(ref) : undefined;
+      if (node) coords.push(node);
+    }
+    if (coords.length >= 2) ways.push({ id: Number(attributes.id ?? 0), tags, coords });
+  }
+  return { nodes, ways };
+}
+
+async function fetchFromOsmApi(
+  center: GeoPoint,
+  radius: number,
+  onStatus?: (message: string) => void,
+  signal?: AbortSignal,
+): Promise<WorldData> {
+  const dLat = radius / 111_320;
+  const dLon = radius / (111_320 * Math.cos((center.lat * Math.PI) / 180));
+  const bbox = [center.lon - dLon, center.lat - dLat, center.lon + dLon, center.lat + dLat]
+    .map((v) => v.toFixed(6))
+    .join(',');
+
+  onStatus?.('OpenStreetMap — téléchargement de la zone (API OSM)…');
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 60_000);
+  const onAbort = () => controller.abort();
+  signal?.addEventListener('abort', onAbort);
+
+  try {
+    const res = await fetch(`https://api.openstreetmap.org/api/0.6/map?bbox=${bbox}`, {
+      signal: controller.signal,
+    });
+    if (!res.ok) {
+      const text = await res.text().catch(() => '');
+      throw new Error(`API OSM ${res.status}${text ? ` — ${text.slice(0, 140).replace(/\s+/g, ' ')}` : ''}`);
+    }
+    const xml = await res.text();
+    const parsed = parseOsmXml(xml);
+    if (parsed.ways.length === 0) throw new Error('API OSM : zone vide');
+    const buckets = classify(parsed.ways);
+    return {
+      ...buckets,
+      trees: [],
+      center,
+      radius,
+      source: 'API OSM',
+    };
+  } finally {
+    clearTimeout(timer);
+    signal?.removeEventListener('abort', onAbort);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Overpass (fallback / large radii)
+// ---------------------------------------------------------------------------
+
+interface OverpassElement {
+  type: string;
+  id: number;
+  tags?: Record<string, string>;
+  geometry?: { lat: number; lon: number }[];
+  lat?: number;
+  lon?: number;
+}
+
+async function queryMirror(
+  mirror: string,
+  query: string,
+  signal: AbortSignal,
+): Promise<OverpassElement[]> {
+  const res = await fetch(mirror, {
+    method: 'POST',
+    body: new URLSearchParams({ data: query }).toString(),
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    signal,
+  });
+  if (!res.ok) {
+    const text = await res.text().catch(() => '');
+    throw new Error(`${mirror} → ${res.status}. ${text.slice(0, 120).replace(/\s+/g, ' ')}`);
+  }
+  const json = (await res.json()) as { elements?: OverpassElement[]; remark?: string };
+  if (!json.elements) throw new Error(`${json.remark ?? `${mirror} : réponse inattendue`}`);
+  return json.elements;
+}
+
+async function fetchFromOverpass(
+  center: GeoPoint,
+  radius: number,
+  onStatus?: (message: string) => void,
+  signal?: AbortSignal,
+): Promise<WorldData> {
+  const query = buildQuery(center.lat, center.lon, radius);
+  const errors: string[] = [];
+
+  for (const mirror of MIRRORS) {
+    if (signal?.aborted) throw new Error('Requête annulée');
+    const host = new URL(mirror).hostname;
+    onStatus?.(`OpenStreetMap — interrogation de ${host}…`);
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), MIRROR_TIMEOUT_MS);
+    const onAbort = () => controller.abort();
+    signal?.addEventListener('abort', onAbort);
+    try {
+      const elements = await queryMirror(mirror, query, controller.signal);
+      const ways: RawWay[] = [];
+      const trees: GeoPoint[] = [];
+      for (const el of elements) {
+        if (el.type === 'node' && el.lat !== undefined && el.lon !== undefined) {
+          if (el.tags?.natural === 'tree') trees.push({ lon: el.lon, lat: el.lat });
+          continue;
+        }
+        if (el.type !== 'way' || !el.geometry) continue;
+        ways.push({
+          id: el.id,
+          tags: el.tags ?? {},
+          coords: el.geometry.map((g) => ({ lon: g.lon, lat: g.lat })),
+        });
+      }
+      if (ways.length === 0) throw new Error(`${host} : aucune donnée`);
+      return {
+        ...classify(ways),
+        trees,
+        center,
+        radius,
+        source: `Overpass (${host})`,
+      };
+    } catch (error) {
+      errors.push(error instanceof Error ? error.message : String(error));
+    } finally {
+      clearTimeout(timer);
+      signal?.removeEventListener('abort', onAbort);
+    }
+  }
+
+  if (signal?.aborted) throw new Error('Requête annulée');
+  throw new Error(errors.join(' | '));
+}
+
+// ---------------------------------------------------------------------------
+
+/**
+ * Load the real world around a point. Starts with the OSM API for small areas
+ * (fast and reliable), then tries the Overpass mirrors, then the OSM API again
+ * as a last resort for larger radii.
+ */
+export async function fetchWorldData(
+  center: GeoPoint,
+  radius: number,
+  onStatus?: (message: string) => void,
+  signal?: AbortSignal,
+): Promise<WorldData> {
+  const errors: string[] = [];
+
+  if (radius <= OSM_API_MAX_RADIUS) {
+    try {
+      return await fetchFromOsmApi(center, radius, onStatus, signal);
+    } catch (error) {
+      errors.push(error instanceof Error ? error.message : String(error));
+      onStatus?.('API OSM indisponible — essai des miroirs Overpass…');
+    }
+  }
+
+  try {
+    return await fetchFromOverpass(center, radius, onStatus, signal);
+  } catch (error) {
+    errors.push(error instanceof Error ? error.message : String(error));
+  }
+
+  if (radius > OSM_API_MAX_RADIUS) {
+    try {
+      onStatus?.('Miroirs saturés — tentative via l’API OSM (zone réduite)…');
+      return await fetchFromOsmApi({ ...center }, OSM_API_MAX_RADIUS, onStatus, signal);
+    } catch (error) {
+      errors.push(error instanceof Error ? error.message : String(error));
+    }
+  }
+
+  if (signal?.aborted) throw new Error('Requête annulée');
+  const detail = errors.length > 0 ? ` Détail : ${errors[0]}` : '';
+  throw new Error(`Impossible de charger les données OSM.${detail}`);
+}
+
+export interface PlaceHit {
+  name: string;
+  lat: number;
+  lon: number;
+}
+
+export async function searchPlace(query: string, near?: GeoPoint): Promise<PlaceHit[]> {
+  const params = new URLSearchParams({
+    format: 'jsonv2',
+    limit: '6',
+    'accept-language': 'fr',
+    q: query,
+  });
+  if (near) {
+    const d = 0.6;
+    params.set('viewbox', `${near.lon - d},${near.lat + d},${near.lon + d},${near.lat - d}`);
+  }
+  const res = await fetch(`https://nominatim.openstreetmap.org/search?${params.toString()}`, {
+    headers: { Accept: 'application/json' },
+  });
+  if (!res.ok) throw new Error(`Recherche indisponible (${res.status})`);
+  const json = (await res.json()) as { display_name: string; lat: string; lon: string }[];
+  return json.map((r) => ({ name: r.display_name, lat: Number(r.lat), lon: Number(r.lon) }));
+}
+

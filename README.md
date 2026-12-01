@@ -1,0 +1,150 @@
+# Home Trainer 3D — routes réelles
+
+Prototype fonctionnel d'un home trainer immersif en 3D, jouable **dans Chrome Android**,
+sur les **vraies routes** et le **vrai relief** d'OpenStreetMap. Pas de parcours fictif :
+on choisit un point de départ sur la carte, on part dans le sens voulu, et à chaque
+intersection réelle on choisit sa direction (par défaut : tout droit).
+
+## Lancer
+
+```bash
+npm install
+npm run dev -- --host        # http://<ip-du-pc>:3000
+```
+
+Sur le téléphone (même Wi-Fi) : ouvrir `http://<ip-du-pc>:3000`, puis faire
+« Ajouter à l'écran d'accueil » pour le mode plein écran.
+
+Build de production :
+
+```bash
+npm run build && npm run preview -- --host
+```
+
+> Le Bluetooth (home trainer FTMS), la géolocalisation et le service worker PWA exigent
+> **HTTPS**. En HTTP simple sur une IP locale, seule la simulation fonctionne : c'est le
+> mode attendu pour tester les routes, le relief et les intersections.
+
+## Écran de départ
+
+1. Chercher une ville / un col (Nominatim), cliquer sur la carte, ou « Ma position ».
+2. Régler le **rayon de chargement** (600 m à 2,5 km).
+3. Cocher « Inverser le sens de départ » si besoin, puis **Démarrer la balade**.
+
+Le chargement est annoncé étape par étape (Overpass → MNT → assemblage 3D).\
+En arrivant à 60 % du rayon, la zone suivante est automatiquement rechargée
+(la distance et les statistiques sont conservées).
+
+## Commandes
+
+| Élément | Rôle |
+| --- | --- |
+| ⏸ / ▶ | démarre / met en pause la simulation |
+| ⏹ | arrête (vitesse à zéro, compteurs conservés) |
+| ＋ / − | ajuste la puissance (±15 W) |
+| Puissance / Vitesse cible | pilotage libre en watts ou vitesse imposée |
+| Pente simulée | ajoute −12 % … +15 % à la pente réelle (test des montées) |
+| ↰ ↑ ↱ | force le choix à l'intersection affichée |
+| Carte | panneau MapLibre synchronisé, repliable |
+| ⚙ | qualité graphique, caméra (recul / hauteur / angle / FOV), ombres, home trainer |
+| 🔈 | consignes vocales (annonce l'intersection et la direction par défaut) |
+
+Sans matériel, la **barre de simulation** suffit : puissance → vitesse → distance,
+pente réelle prise en compte, cadence calculée par braquet.
+
+## Ce qui est réellement implémenté
+
+- **Réseau routier réel** : requête Overpass (`out geom`), graphe construit sur les
+  nœuds OSM partagés. Les routes sont des polylignes courbes, drapées sur le MNT.
+- **Relief réel** : tuiles DEM Terrarium (AWS Open Data), zoom 15 (~3–5 m/pixel),
+  interpolation bilinéaire. Pente calculée en temps réel le long du cap.
+- **Décor issu d'OSM** : emprises de bâtiments extrudées (hauteur `height` /
+  `building:levels`, sinon estimée), fenêtres procédurales par shader, portes,
+  toits à deux pans sur les emprises à 4 sommets, zones d'eau, rivières, arbres
+  (`natural=tree`) + forêts semées de façon déterministe. Couleurs du terrain selon
+  `landuse`/`natural`, la pente et l'altitude.
+- **Cycliste** : vélo + coureur procéduraux, IK 2 os sur les pédales, roues et
+  pédalier synchronisés à la distance, inclinaison en virage, assiette selon la pente.
+- **Intersections** : nœuds de degré ≥ 3, options triées par écart de cap, panneaux
+  3D flottants + panneaux tactiles, reprise automatique « tout droit » après 3,2 s,
+  transition en courbe de Bézier (pas de téléportation), ralentissement en virage serré.
+- **Carte 2D** synchronisée : fond raster CARTO, réseau chargé, intersections, trace
+  parcourue, marqueur orienté.
+- **Streaming** : chunks de terrain (320 m) construits/détruits autour du cycliste,
+  cellules de décor (300 m) chargées/déchargées, LOD/résolution par preset.
+- **Home trainer FTMS** : `src/trainer.ts` implémente Web Bluetooth (service `0x1826`,
+  Indoor Bike Data `0x2AD2`, Control Point `0x2AD9`, opcode `0x11` pour la pente).
+
+## Limites assumées (non implémenté / à vérifier)
+
+- **FTMS non testé sur matériel réel** : le décodage des flags et l'opcode 0x11 sont
+  conformes à la spécification, mais chaque trainer expose un sous-ensemble différent.
+  À valider avec un vélo connecté ; la simulation reste le mode par défaut.
+- **Pas de mobilier urbain fin** : clôtures, haies, murets, panneaux routiers OSM,
+  églises/monuments détaillés, lampadaires, ponts modélisés : absents. Les ponts sont
+  juste une route drapée (pas d'ouvrage).
+- **Sens uniques non respectés** : on peut prendre n'importe quelle branche (choix libre
+  demandé dans le cahier des charges). Les ronds-points sont traités comme des
+  intersections, sans logique de voie/anneau.
+- **Façades simplifiées** : fenêtres procédurales (pas de photo-façade), pas de balcons,
+  toits à deux pans uniquement sur les emprises à 4 sommets (le reste : toit plat).
+- **Précision du relief** ~3–5 m horizontalement, quelques mètres verticalement :
+  suffisant pour la pente, insuffisant pour du micro-relief.
+- **Données OSM** : peuvent manquer (bâtiments absents, hauteurs inconnues). Le décor
+  procédural prend le relais, il ne devine pas le bâti réel non cartographié.
+- **Mobile** : optimisé pour (pixel ratio borné, chunks, instancing, culling, ombres
+  optionnelles), mais non mesuré sur un appareil physique depuis cet environnement.
+
+## Sources de données et APIs (aucune clé payante)
+
+| Donnée | Source | Conditions |
+| --- | --- | --- |
+| Routes, bâtiments, occupation du sol | **API OSM `/api/0.6/map`** en primaire (rayon ≤ 1,5 km), **miroirs Overpass** en repli (`kumi.systems`, `overpass-api.de`, `private.coffee`, `openstreetmap.fr`) | pas de clé ; usage raisonnable |
+| Relief | AWS Terrain Tiles (`elevation-tiles-prod`, Terrarium, SRTM) | Open Data, CORS ouvert |
+| Fond de carte 2D | CARTO basemaps (raster) | attribution obligatoire ; en production, prévoir ses propres tuiles ou une clé |
+| Recherche de lieux | Nominatim | 1 requête/s max, User-Agent identifiable |
+
+Pourquoi deux sources : l'API OSM répond en ~2 s (5 Mo de XML pour 1,2 km) mais
+elle est limitée à 50 000 nœuds par requête et demande un usage modéré (une requête
+par départ, pas de préchargement). Les miroirs Overpass sont plus souples mais
+souvent saturés — constaté pendant le développement : `kumi.systems` et
+`overpass-api.de` renvoyaient des timeouts/502, `openstreetmap.fr` réserve son
+accès à des usages whitelistés. Le code essaie donc l'API OSM d'abord, puis les
+miroirs, avec un délai de 40 s par miroir pour ne pas figer l'application.
+
+Conséquence pratique : au-delà de 1,5 km de rayon, la disponibilité dépend
+d'Overpass. Pour un usage réel ou public, héberger son propre Overpass (ou passer
+par MapTiler, Stadia, Thunderforest — payants au-delà du quota gratuit) est la
+bonne réponse ; seul `src/osm.ts` est à adapter.
+
+## Architecture
+
+```
+index.html            écran de départ + HUD (markup statique, cible tactile ≥ 44 px)
+src/main.ts           orchestration : chargement, boucle de jeu, reload de zone
+src/config.ts         presets de qualité, constantes, sources de tuiles
+src/geo.ts            projection locale (x=est, z=sud), caps, lissages
+src/elevation.ts      MNT Terrarium : tuiles, cache LRU, échantillonnage bilinéaire
+src/height.ts         façade de hauteur partagée (terrain, routes, cycliste)
+src/osm.ts            Overpass (miroirs), parsing, recherche Nominatim
+src/graph.ts          graphe routier, options d'intersection, projection au plus proche
+src/landcover.ts      classification landuse/natural, point-dans-polygone
+src/terrain.ts        chunks de terrain streamés + couleurs
+src/roads3d.ts        rubans de route drapés sur le MNT + disques d'intersection
+src/details.ts        bâtiments (façades/toits/portes), arbres instanciés, eau
+src/cyclist.ts        vélo + coureur, IK des jambes, animation
+src/physics.ts        puissance / gravité / traînée, braquets, télémétrie
+src/ride.ts           avancement, intersections, choix, virages lissés
+src/scene3d.ts        scène Three.js, soleil, caméra poursuite, panneaux 3D
+src/map2d.ts          MapLibre synchronisée (réseau, trace, marqueur)
+src/ui.ts             HUD, barre de simulation, réglages, choix tactiles
+src/trainer.ts        FTMS Web Bluetooth (expérimental) + simulation
+```
+
+## Suite prévue
+
+1. Valider le FTMS sur un vrai home trainer (puissance, cadence, résistance à la pente).
+2. Ouvrages d'art (ponts, tunnels), murets/haies depuis OSM.
+3. Streamer le réseau routier en tuiles plutôt que par rayon, pour des sorties de 100 km.
+4. Modes one-way + guidage d'itinéraire (choisir une destination).
+5. Profil de sortie partageable (GPX + trace).

@@ -1,0 +1,301 @@
+// Procedural 3D cyclist + bike. Posture is fixed (sitting on the saddle, hands
+// on the bars) and the legs are solved with two-bone IK onto the moving pedals,
+// so the pedalling is continuous with the wheel rotation and the speed.
+
+import * as THREE from 'three';
+import { clamp, damp, dampAngle } from './geo';
+
+const WHEEL_RADIUS = 0.34;
+const WHEEL_CIRC = 2 * Math.PI * WHEEL_RADIUS;
+const CRANK_RADIUS = 0.17;
+const GEAR_RATIO = 3.1;
+
+const SADDLE = new THREE.Vector3(0, 0.95, 0.3);
+const BOTTOM_BRACKET = new THREE.Vector3(0, 0.29, 0.1);
+const HANDLEBAR = new THREE.Vector3(0, 1, -0.44);
+const HEAD_TUBE_TOP = new THREE.Vector3(0, 0.94, -0.42);
+const REAR_HUB = new THREE.Vector3(0, WHEEL_RADIUS, 0.53);
+const FRONT_HUB = new THREE.Vector3(0, WHEEL_RADIUS, -0.56);
+const HIP = new THREE.Vector3(0, 0.97, 0.26);
+const SHOULDER = new THREE.Vector3(0, 1.3, -0.12);
+
+const THIGH = 0.44;
+const SHIN = 0.44;
+
+const MATERIALS = {
+  frame: new THREE.MeshStandardMaterial({ color: 0x1b1f24, roughness: 0.42, metalness: 0.55 }),
+  tire: new THREE.MeshStandardMaterial({ color: 0x14161a, roughness: 0.9 }),
+  rim: new THREE.MeshStandardMaterial({ color: 0xb9c2cc, roughness: 0.35, metalness: 0.8 }),
+  skin: new THREE.MeshStandardMaterial({ color: 0xc99b74, roughness: 0.75 }),
+  jersey: new THREE.MeshStandardMaterial({ color: 0x2f6fd0, roughness: 0.7 }),
+  shorts: new THREE.MeshStandardMaterial({ color: 0x141a24, roughness: 0.8 }),
+  shoe: new THREE.MeshStandardMaterial({ color: 0xe6e9ee, roughness: 0.5 }),
+  helmet: new THREE.MeshStandardMaterial({ color: 0xf2f4f7, roughness: 0.35, metalness: 0.1 }),
+};
+
+function cylinderBetween(a: THREE.Vector3, b: THREE.Vector3, radius: number, material: THREE.Material): THREE.Mesh {
+  const geometry = new THREE.CylinderGeometry(radius, radius, 1, 8, 1, false);
+  const mesh = new THREE.Mesh(geometry, material);
+  mesh.userData.a = a;
+  mesh.userData.b = b;
+  const dir = new THREE.Vector3().subVectors(b, a);
+  const len = dir.length();
+  mesh.position.copy(a).addScaledVector(dir, 0.5);
+  mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir.clone().normalize());
+  mesh.scale.set(1, len, 1);
+  return mesh;
+}
+
+function setCylinder(mesh: THREE.Mesh, a: THREE.Vector3, b: THREE.Vector3): void {
+  const dir = new THREE.Vector3().subVectors(b, a);
+  const len = dir.length();
+  if (len < 1e-5) return;
+  mesh.position.copy(a).addScaledVector(dir, 0.5);
+  mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir.clone().normalize());
+  mesh.scale.set(1, len, 1);
+}
+
+function makeWheel(): { spin: THREE.Group; mesh: THREE.Group } {
+  const root = new THREE.Group();
+  const spin = new THREE.Group();
+  root.add(spin);
+
+  const tire = new THREE.Mesh(
+    new THREE.TorusGeometry(WHEEL_RADIUS - 0.02, 0.025, 6, 28),
+    MATERIALS.tire,
+  );
+  tire.rotation.y = Math.PI / 2;
+  spin.add(tire);
+
+  const rim = new THREE.Mesh(
+    new THREE.TorusGeometry(WHEEL_RADIUS - 0.045, 0.008, 4, 28),
+    MATERIALS.rim,
+  );
+  rim.rotation.y = Math.PI / 2;
+  spin.add(rim);
+
+  const spokeGeometry = new THREE.BoxGeometry(0.004, (WHEEL_RADIUS - 0.05) * 2, 0.004);
+  for (let i = 0; i < 10; i++) {
+    const spoke = new THREE.Mesh(spokeGeometry, MATERIALS.rim);
+    spoke.rotation.x = (i / 10) * Math.PI;
+    spin.add(spoke);
+  }
+
+  const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.035, 0.11, 8), MATERIALS.rim);
+  hub.rotation.z = Math.PI / 2;
+  spin.add(hub);
+
+  return { spin, mesh: root };
+}
+
+export class Cyclist {
+  readonly group = new THREE.Group();
+  private pitchGroup = new THREE.Group();
+  private leanGroup = new THREE.Group();
+  private rearWheel: THREE.Group;
+  private frontWheel: THREE.Group;
+  private crank = new THREE.Group();
+  private pedals: THREE.Group[] = [];
+
+  private thighs: THREE.Mesh[] = [];
+  private shins: THREE.Mesh[] = [];
+  private shoes: THREE.Mesh[] = [];
+
+  private lean = 0;
+  private roadPitch = 0;
+  private distance = 0;
+  private cadenceAngle = 0;
+
+  constructor() {
+    this.group.name = 'cyclist';
+    this.group.add(this.pitchGroup);
+    this.pitchGroup.add(this.leanGroup);
+
+    const rear = makeWheel();
+    const front = makeWheel();
+    this.rearWheel = rear.spin;
+    this.frontWheel = front.spin;
+    rear.mesh.position.copy(REAR_HUB);
+    front.mesh.position.copy(FRONT_HUB);
+    this.leanGroup.add(rear.mesh, front.mesh);
+
+    // Frame tubes
+    const tubes: [THREE.Vector3, THREE.Vector3, number][] = [
+      [BOTTOM_BRACKET, SADDLE, 0.022],
+      [BOTTOM_BRACKET, HEAD_TUBE_TOP, 0.026],
+      [SADDLE, HEAD_TUBE_TOP, 0.02],
+      [HEAD_TUBE_TOP, FRONT_HUB, 0.016],
+      [BOTTOM_BRACKET, REAR_HUB, 0.014],
+      [SADDLE, REAR_HUB, 0.013],
+    ];
+    for (const [a, b, r] of tubes) {
+      this.leanGroup.add(cylinderBetween(a, b, r, MATERIALS.frame));
+    }
+
+    // Saddle
+    const saddle = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.05, 0.26), MATERIALS.shorts);
+    saddle.position.copy(SADDLE).add(new THREE.Vector3(0, 0.03, 0.02));
+    this.leanGroup.add(saddle);
+
+    // Handlebars
+    const bar = new THREE.Mesh(new THREE.CylinderGeometry(0.014, 0.014, 0.42, 8), MATERIALS.frame);
+    bar.rotation.z = Math.PI / 2;
+    bar.position.copy(HANDLEBAR);
+    this.leanGroup.add(bar);
+    const stem = cylinderBetween(HEAD_TUBE_TOP, HANDLEBAR, 0.015, MATERIALS.frame);
+    this.leanGroup.add(stem);
+    for (const side of [-1, 1]) {
+      const hood = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.04, 0.11), MATERIALS.frame);
+      hood.position.copy(HANDLEBAR).add(new THREE.Vector3(side * 0.19, 0.02, -0.03));
+      this.leanGroup.add(hood);
+    }
+
+    // Drivetrain
+    const chainring = new THREE.Mesh(new THREE.TorusGeometry(0.1, 0.008, 4, 20), MATERIALS.rim);
+    chainring.rotation.y = Math.PI / 2;
+    chainring.position.copy(BOTTOM_BRACKET);
+    this.leanGroup.add(chainring);
+
+    this.crank.position.copy(BOTTOM_BRACKET);
+    this.leanGroup.add(this.crank);
+    for (const side of [-1, 1]) {
+      const arm = new THREE.Mesh(new THREE.BoxGeometry(0.018, CRANK_RADIUS, 0.026), MATERIALS.rim);
+      arm.position.set(side * 0.085, 0, 0);
+      // Arms point opposite each other.
+      arm.rotation.z = side > 0 ? 0 : Math.PI;
+      arm.translateY(CRANK_RADIUS / 2);
+      this.crank.add(arm);
+    }
+    for (const side of [-1, 1]) {
+      const pedal = new THREE.Group();
+      const platform = new THREE.Mesh(new THREE.BoxGeometry(0.075, 0.016, 0.1), MATERIALS.frame);
+      pedal.add(platform);
+      this.crank.add(pedal);
+      this.pedals.push(pedal);
+      pedal.userData.side = side;
+    }
+
+    // Rider
+    const torso = cylinderBetween(HIP, SHOULDER, 0.15, MATERIALS.jersey);
+    this.leanGroup.add(torso);
+    const pelvis = new THREE.Mesh(new THREE.BoxGeometry(0.27, 0.16, 0.2), MATERIALS.shorts);
+    pelvis.position.copy(HIP).add(new THREE.Vector3(0, -0.02, 0.02));
+    this.leanGroup.add(pelvis);
+
+    const neck = cylinderBetween(SHOULDER, new THREE.Vector3(0, 1.44, -0.2), 0.055, MATERIALS.skin);
+    this.leanGroup.add(neck);
+    const head = new THREE.Mesh(new THREE.SphereGeometry(0.105, 14, 12), MATERIALS.skin);
+    head.position.set(0, 1.47, -0.23);
+    this.leanGroup.add(head);
+    const helmet = new THREE.Mesh(new THREE.SphereGeometry(0.115, 14, 12), MATERIALS.helmet);
+    helmet.scale.set(1, 0.78, 1.15);
+    helmet.position.set(0, 1.51, -0.26);
+    this.leanGroup.add(helmet);
+
+    // Arms: shoulder -> elbow -> hand on the bars
+    for (const side of [-1, 1]) {
+      const shoulder = SHOULDER.clone().add(new THREE.Vector3(side * 0.16, 0, 0.02));
+      const hand = HANDLEBAR.clone().add(new THREE.Vector3(side * 0.18, 0.03, 0.02));
+      const elbow = shoulder.clone().lerp(hand, 0.5).add(new THREE.Vector3(side * 0.055, -0.05, 0.02));
+      this.leanGroup.add(cylinderBetween(shoulder, elbow, 0.045, MATERIALS.jersey));
+      this.leanGroup.add(cylinderBetween(elbow, hand, 0.036, MATERIALS.skin));
+      const glove = new THREE.Mesh(new THREE.SphereGeometry(0.045, 8, 6), MATERIALS.shorts);
+      glove.position.copy(hand);
+      this.leanGroup.add(glove);
+    }
+
+    // Legs (animated with IK)
+    for (let side = 0; side < 2; side++) {
+      const thigh = new THREE.Mesh(new THREE.CylinderGeometry(0.062, 0.052, 1, 8), MATERIALS.jersey);
+      const shin = new THREE.Mesh(new THREE.CylinderGeometry(0.048, 0.036, 1, 8), MATERIALS.skin);
+      const shoe = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.05, 0.19), MATERIALS.shoe);
+      this.leanGroup.add(thigh, shin, shoe);
+      this.thighs.push(thigh);
+      this.shins.push(shin);
+      this.shoes.push(shoe);
+    }
+
+    this.leanGroup.traverse((obj) => {
+      if (obj instanceof THREE.Mesh) {
+        obj.castShadow = true;
+      }
+    });
+  }
+
+  /**
+   * @param distance total distance ridden (m) — drives wheels and cranks
+   * @param leanTarget positive = leaning right
+   */
+  update(dt: number, speed: number, distance: number, leanTarget: number, pitch: number): void {
+    this.distance = distance;
+
+    const wheelAngle = -distance / WHEEL_RADIUS;
+    this.rearWheel.rotation.x = wheelAngle;
+    this.frontWheel.rotation.x = wheelAngle;
+
+    // Cadence follows the wheel through the gear ratio.
+    const crankAngle = wheelAngle / GEAR_RATIO;
+    this.crank.rotation.x = crankAngle;
+
+    this.lean = damp(this.lean, clamp(leanTarget, -0.45, 0.45), 6, dt);
+    this.leanGroup.rotation.z = -this.lean;
+    this.roadPitch = damp(this.roadPitch, pitch, 5, dt);
+    this.pitchGroup.rotation.x = this.roadPitch;
+
+    this.animateLegs(crankAngle);
+    void this.cadenceAngle;
+    void speed;
+  }
+
+  private animateLegs(crankAngle: number): void {
+    for (let i = 0; i < 2; i++) {
+      const side = i === 0 ? -1 : 1;
+      const phase = crankAngle + (side > 0 ? 0 : Math.PI);
+      // Pedal position relative to the bottom bracket (crank turns around X).
+      const pedalY = BOTTOM_BRACKET.y + Math.cos(phase) * CRANK_RADIUS;
+      const pedalZ = BOTTOM_BRACKET.z + Math.sin(phase) * CRANK_RADIUS;
+      const pedalX = side * 0.085;
+
+      const pedal = this.pedals[i];
+      pedal.position.set(pedalX, pedalY - BOTTOM_BRACKET.y, pedalZ - BOTTOM_BRACKET.z);
+      pedal.rotation.x = 0;
+
+      const foot = new THREE.Vector3(pedalX, pedalY + 0.045, pedalZ - 0.04);
+      const hip = new THREE.Vector3(side * 0.095, HIP.y - 0.03, HIP.z - 0.02);
+      const knee = solveKnee(hip, foot, THIGH, SHIN);
+
+      setCylinder(this.thighs[i], hip, knee);
+      setCylinder(this.shins[i], knee, foot);
+      this.shoes[i].position.copy(foot).add(new THREE.Vector3(0, 0.01, -0.02));
+      this.shoes[i].rotation.x = Math.sin(phase) * 0.22;
+    }
+  }
+
+  /** Total wheel turns for a distance, exposed for the HUD. */
+  get wheelRotations(): number {
+    return this.distance / WHEEL_CIRC;
+  }
+}
+
+/**
+ * Two-bone IK in the sagittal plane; the knee is pushed forward (-Z) like on a
+ * real bike, and clamped so the leg never over-extends.
+ */
+function solveKnee(hip: THREE.Vector3, foot: THREE.Vector3, thigh: number, shin: number): THREE.Vector3 {
+  const dy = foot.y - hip.y;
+  const dz = foot.z - hip.z;
+  const dist = Math.hypot(dy, dz);
+  const d = clamp(dist, Math.abs(thigh - shin) + 0.02, thigh + shin - 0.01);
+  const cosA = clamp((thigh * thigh + d * d - shin * shin) / (2 * thigh * d), -1, 1);
+  const angleToFoot = Math.atan2(dz, dy);
+  const offset = Math.acos(cosA);
+
+  // Try both solutions, keep the knee that points forward (smaller z).
+  const c1 = angleToFoot + offset;
+  const c2 = angleToFoot - offset;
+  const k1 = new THREE.Vector3(hip.x, hip.y + Math.cos(c1) * thigh, hip.z + Math.sin(c1) * thigh);
+  const k2 = new THREE.Vector3(hip.x, hip.y + Math.cos(c2) * thigh, hip.z + Math.sin(c2) * thigh);
+  return k1.z < k2.z ? k1 : k2;
+}
+
+void dampAngle;

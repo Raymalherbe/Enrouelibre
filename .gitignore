@@ -1,0 +1,11 @@
+node_modules
+dist
+.vite
+*.local
+.DS_Store
+
+# archive locale (non versionnée)
+home-trainer-3d.zip
+
+# clé de déploiement locale
+.deploy_key_ed25519*

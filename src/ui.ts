@@ -1,0 +1,400 @@
+// All DOM wiring: start screen, HUD stats, simulation bar, junction choice,
+// settings panel. The engine talks to the UI only through this class.
+
+import { QualityPreset } from './config';
+import { DirectionOption } from './graph';
+import { Telemetry } from './physics';
+import { PlaceHit } from './osm';
+import { CameraSettings } from './scene3d';
+
+export type ChoiceSide = 'left' | 'straight' | 'right' | 'uturn';
+
+export interface UiHandlers {
+  onStart(center: { lon: number; lat: number }, radius: number, inverted: boolean): void;
+  onSearch(query: string): void;
+  onPickPlace(hit: PlaceHit): void;
+  onGeolocate(): void;
+  onDefaultPlace(): void;
+  onPlayToggle(): void;
+  onStop(): void;
+  onPowerDelta(delta: number): void;
+  onPower(value: number): void;
+  onTargetSpeed(value: number): void;
+  onTargetMode(on: boolean): void;
+  onGradeOverride(value: number): void;
+  onChoose(index: number): void;
+  onTurn(side: 'left' | 'straight' | 'right'): void;
+  onCamera(settings: Partial<CameraSettings>): void;
+  onQuality(id: QualityPreset['id']): void;
+  onShadows(on: boolean): void;
+  onFullscreen(): void;
+  onTrainer(): void;
+  onVoice(): void;
+  onQuit(): void;
+  onMapToggle(collapsed: boolean): void;
+}
+
+function must<T extends HTMLElement>(id: string): T {
+  const el = document.getElementById(id);
+  if (!el) throw new Error(`Élément #${id} manquant dans index.html`);
+  return el as T;
+}
+
+const SIDE_GLYPH: Record<ChoiceSide, string> = {
+  left: '↰',
+  straight: '↑',
+  right: '↱',
+  uturn: '⤺',
+};
+
+const SIDE_LABEL: Record<ChoiceSide, string> = {
+  left: 'à gauche',
+  straight: 'tout droit',
+  right: 'à droite',
+  uturn: 'demi-tour',
+};
+
+export class Ui {
+  pick: { lon: number; lat: number; label: string } | null = null;
+
+  private start = must('start');
+  private hud = must('hud');
+  private bootStatus = must('boot-status');
+  private pickInfo = must('pick-info');
+  private btnStart = must<HTMLButtonElement>('btn-start');
+  private searchInput = must<HTMLInputElement>('search-input');
+  private searchResults = must('search-results');
+  private slRadius = must<HTMLInputElement>('sl-radius');
+  private valRadius = must('val-radius');
+  private chkSense = must<HTMLInputElement>('chk-sense');
+
+  private stSpeed = must('st-speed');
+  private stPower = must('st-power');
+  private stCadence = must('st-cadence');
+  private stGrade = must('st-grade');
+  private stAlt = must('st-alt');
+  private stDist = must('st-dist');
+  private stTime = must('st-time');
+  private stGain = must('st-gain');
+  private roadName = must('road-name');
+
+  private simPlay = must<HTMLButtonElement>('sim-play');
+  private simPower = must('sim-power');
+  private simMode = must('sim-mode');
+  private slPower = must<HTMLInputElement>('sl-power');
+  private valPower = must('val-power');
+  private slSpeed = must<HTMLInputElement>('sl-speed');
+  private valSpeed = must('val-speed');
+  private chkTarget = must<HTMLInputElement>('chk-target');
+  private slGrade = must<HTMLInputElement>('sl-grade');
+  private valGrade = must('val-grade');
+
+  private choice = must('choice');
+  private choiceButtons = must('choice-buttons');
+  private choiceCountdown = must('choice-countdown');
+
+  private settings = must('settings');
+  private slCamDist = must<HTMLInputElement>('sl-camdist');
+  private slCamHeight = must<HTMLInputElement>('sl-camheight');
+  private slCamPitch = must<HTMLInputElement>('sl-campitch');
+  private slFov = must<HTMLInputElement>('sl-fov');
+  private valCamDist = must('val-camdist');
+  private valCamHeight = must('val-camheight');
+  private valCamPitch = must('val-campitch');
+  private valFov = must('val-fov');
+  private chkShadows = must<HTMLInputElement>('chk-shadows');
+  private qualitySeg = must('quality-seg');
+  private trainerStatus = must('trainer-status');
+
+  private toastEl = must('toast');
+  private toastTimer: number | null = null;
+  private regionLoading = must('region-loading');
+  private regionLoadingText = must('region-loading-text');
+  private rotateHint = must('rotate-hint');
+  private voiceButton = must<HTMLButtonElement>('btn-voice');
+  private mapPanel = must('map-panel');
+  private btnVoice = this.voiceButton;
+
+  constructor(private handlers: UiHandlers) {
+    this.bindStartScreen();
+    this.bindSimBar();
+    this.bindSettings();
+    this.bindChrome();
+  }
+
+  // ------------------------------------------------------------------ picker
+
+  private bindStartScreen(): void {
+    this.btnStart.addEventListener('click', () => {
+      if (!this.pick) return;
+      this.handlers.onStart(
+        { lon: this.pick.lon, lat: this.pick.lat },
+        Number(this.slRadius.value),
+        this.chkSense.checked,
+      );
+    });
+
+    const submitSearch = () => {
+      const q = this.searchInput.value.trim();
+      if (q.length < 2) return;
+      this.handlers.onSearch(q);
+    };
+    must('btn-search').addEventListener('click', submitSearch);
+    this.searchInput.addEventListener('keydown', (event) => {
+      if (event.key === 'Enter') submitSearch();
+    });
+
+    must('btn-geoloc').addEventListener('click', () => this.handlers.onGeolocate());
+    must('btn-default').addEventListener('click', () => this.handlers.onDefaultPlace());
+
+    const updateRadius = () => {
+      const metres = Number(this.slRadius.value);
+      this.valRadius.textContent = `${(metres / 1000).toFixed(1).replace('.', ',')} km`;
+    };
+    this.slRadius.addEventListener('input', updateRadius);
+    updateRadius();
+  }
+
+  setPick(lon: number, lat: number, label: string): void {
+    this.pick = { lon, lat, label };
+    this.pickInfo.textContent = `Départ : ${label}`;
+    this.btnStart.disabled = false;
+  }
+
+  clearPick(): void {
+    this.pick = null;
+    this.pickInfo.textContent = 'Touche la carte pour placer le départ.';
+    this.btnStart.disabled = true;
+  }
+
+  renderSearchResults(hits: PlaceHit[]): void {
+    this.searchResults.replaceChildren();
+    for (const hit of hits) {
+      const button = document.createElement('button');
+      button.textContent = hit.name;
+      button.addEventListener('click', () => {
+        this.searchResults.replaceChildren();
+        this.searchInput.value = hit.name.split(',')[0];
+        this.handlers.onPickPlace(hit);
+      });
+      this.searchResults.append(button);
+    }
+    if (hits.length === 0) {
+      const empty = document.createElement('p');
+      empty.className = 'hint';
+      empty.textContent = 'Aucun lieu trouvé.';
+      this.searchResults.append(empty);
+    }
+  }
+
+  setStartBusy(message: string | null): void {
+    this.btnStart.disabled = message !== null || !this.pick;
+    this.bootStatus.textContent = message ?? '';
+  }
+
+  showStart(visible: boolean): void {
+    this.start.classList.toggle('hidden', !visible);
+  }
+
+  showHud(visible: boolean): void {
+    this.hud.classList.toggle('hidden', !visible);
+  }
+
+  // --------------------------------------------------------------------- sim
+
+  private bindSimBar(): void {
+    this.simPlay.addEventListener('click', () => this.handlers.onPlayToggle());
+    must('sim-stop').addEventListener('click', () => this.handlers.onStop());
+    must('sim-faster').addEventListener('click', () => this.handlers.onPowerDelta(15));
+    must('sim-slower').addEventListener('click', () => this.handlers.onPowerDelta(-15));
+
+    this.slPower.addEventListener('input', () => {
+      const value = Number(this.slPower.value);
+      this.valPower.textContent = `${value} W`;
+      this.handlers.onPower(value);
+    });
+
+    this.slSpeed.addEventListener('input', () => {
+      const value = Number(this.slSpeed.value);
+      this.valSpeed.textContent = `${value} km/h`;
+      this.handlers.onTargetSpeed(value);
+    });
+
+    this.chkTarget.addEventListener('change', () => this.handlers.onTargetMode(this.chkTarget.checked));
+
+    this.slGrade.addEventListener('input', () => {
+      const value = Number(this.slGrade.value);
+      this.valGrade.textContent = `${value > 0 ? '+' : ''}${value.toFixed(1).replace('.', ',')} %`;
+      this.handlers.onGradeOverride(value);
+    });
+
+    must('turn-left').addEventListener('click', () => this.handlers.onTurn('left'));
+    must('turn-right').addEventListener('click', () => this.handlers.onTurn('right'));
+    must('turn-straight').addEventListener('click', () => this.handlers.onTurn('straight'));
+  }
+
+  setRunning(running: boolean): void {
+    this.simPlay.textContent = running ? '⏸' : '▶';
+  }
+
+  setPower(value: number): void {
+    this.slPower.value = String(Math.round(value));
+    this.valPower.textContent = `${Math.round(value)} W`;
+    this.simPower.textContent = `${Math.round(value)} W`;
+  }
+
+  setTargetMode(on: boolean): void {
+    this.chkTarget.checked = on;
+    this.simMode.textContent = on ? 'vitesse imposée' : 'puissance libre';
+  }
+
+  setTrainerStatus(text: string): void {
+    this.trainerStatus.textContent = text;
+  }
+
+  // ------------------------------------------------------------------ choix
+
+  showChoice(options: DirectionOption[]): void {
+    this.choiceButtons.replaceChildren();
+    options.forEach((option, index) => {
+      const side = sideOf(option);
+      const button = document.createElement('button');
+      if (index === 0) button.classList.add('default');
+
+      const arrow = document.createElement('span');
+      arrow.className = 'arrow';
+      arrow.textContent = SIDE_GLYPH[side];
+
+      const name = document.createElement('b');
+      name.textContent = option.name;
+
+      const meta = document.createElement('small');
+      meta.textContent = `${SIDE_LABEL[side]} · ${Math.round(Math.abs(option.delta))}°`;
+
+      button.append(arrow, name, meta);
+      button.addEventListener('click', () => this.handlers.onChoose(index));
+      this.choiceButtons.append(button);
+    });
+    this.choice.classList.remove('hidden');
+  }
+
+  hideChoice(): void {
+    this.choice.classList.add('hidden');
+  }
+
+  updateCountdown(seconds: number): void {
+    this.choiceCountdown.textContent = String(Math.max(0, Math.ceil(seconds)));
+  }
+
+  setRoadName(name: string): void {
+    this.roadName.textContent = name;
+  }
+
+  updateTelemetry(t: Telemetry): void {
+    this.stSpeed.textContent = (t.speed * 3.6).toFixed(1).replace('.', ',');
+    this.stPower.textContent = String(Math.round(t.power));
+    this.stCadence.textContent = String(Math.round(t.cadence));
+    this.stGrade.textContent = `${t.grade > 0 ? '+' : ''}${t.grade.toFixed(1).replace('.', ',')}`;
+    this.stAlt.textContent = String(Math.round(t.altitude));
+    this.stDist.textContent = (t.distance / 1000).toFixed(2).replace('.', ',');
+    this.stTime.textContent = formatDuration(t.time);
+    this.stGain.textContent = String(Math.round(t.elevationGain));
+  }
+
+  // ---------------------------------------------------------------- réglages
+
+  private bindSettings(): void {
+    const toggle = (show: boolean) => this.settings.classList.toggle('hidden', !show);
+    must('btn-settings').addEventListener('click', () => {
+      toggle(this.settings.classList.contains('hidden'));
+    });
+    must('settings-close').addEventListener('click', () => toggle(false));
+
+    const cam = () => {
+      const distance = Number(this.slCamDist.value);
+      const height = Number(this.slCamHeight.value);
+      const pitch = Number(this.slCamPitch.value);
+      const fov = Number(this.slFov.value);
+      this.valCamDist.textContent = `${distance.toFixed(1).replace('.', ',')} m`;
+      this.valCamHeight.textContent = `${height.toFixed(1).replace('.', ',')} m`;
+      this.valCamPitch.textContent = `${Math.round(pitch)}°`;
+      this.valFov.textContent = `${Math.round(fov)}°`;
+      this.handlers.onCamera({ distance, height, pitch, fov });
+    };
+    for (const input of [this.slCamDist, this.slCamHeight, this.slCamPitch, this.slFov]) {
+      input.addEventListener('input', cam);
+    }
+
+    this.qualitySeg.addEventListener('click', (event) => {
+      const target = event.target as HTMLElement;
+      const id = target.dataset.q as QualityPreset['id'] | undefined;
+      if (!id) return;
+      for (const button of Array.from(this.qualitySeg.children)) {
+        button.classList.toggle('on', button === target);
+      }
+      this.handlers.onQuality(id);
+    });
+
+    this.chkShadows.addEventListener('change', () => this.handlers.onShadows(this.chkShadows.checked));
+    must('btn-trainer').addEventListener('click', () => this.handlers.onTrainer());
+    must('btn-quit').addEventListener('click', () => this.handlers.onQuit());
+  }
+
+  setVoiceEnabled(on: boolean): void {
+    this.btnVoice.style.opacity = on ? '1' : '0.45';
+    this.btnVoice.title = on ? 'Consignes vocales activées' : 'Consignes vocales désactivées';
+  }
+
+  private bindChrome(): void {
+    must('btn-fullscreen').addEventListener('click', () => this.handlers.onFullscreen());
+    this.btnVoice.addEventListener('click', () => this.handlers.onVoice());
+    must('map-collapse').addEventListener('click', () => {
+      const collapsed = this.mapPanel.classList.toggle('collapsed');
+      must('map-collapse').textContent = collapsed ? '🗺' : '▸';
+      this.handlers.onMapToggle(collapsed);
+    });
+    must('btn-map-toggle').addEventListener('click', () => {
+      const collapsed = this.mapPanel.classList.toggle('collapsed');
+      must('map-collapse').textContent = collapsed ? '🗺' : '▸';
+      this.handlers.onMapToggle(collapsed);
+    });
+
+    const updateOrientation = () => {
+      const portrait = window.innerHeight > window.innerWidth;
+      this.rotateHint.classList.toggle('hidden', !portrait);
+    };
+    window.addEventListener('resize', updateOrientation);
+    updateOrientation();
+  }
+
+  setRegionLoading(message: string | null): void {
+    this.regionLoading.classList.toggle('hidden', message === null);
+    if (message) this.regionLoadingText.textContent = message;
+  }
+
+  toast(message: string, ms = 3200): void {
+    this.toastEl.textContent = message;
+    this.toastEl.classList.add('show');
+    if (this.toastTimer) window.clearTimeout(this.toastTimer);
+    this.toastTimer = window.setTimeout(() => this.toastEl.classList.remove('show'), ms);
+  }
+
+  get invertedSense(): boolean {
+    return this.chkSense.checked;
+  }
+}
+
+export function sideOf(option: DirectionOption): ChoiceSide {
+  if (Math.abs(option.delta) < 30) return 'straight';
+  if (Math.abs(option.delta) > 150) return 'uturn';
+  return option.delta < 0 ? 'left' : 'right';
+}
+
+export function formatDuration(seconds: number): string {
+  const total = Math.floor(seconds);
+  const h = Math.floor(total / 3600);
+  const m = Math.floor((total % 3600) / 60);
+  const s = total % 60;
+  if (h > 0) return `${h}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+  return `${m}:${String(s).padStart(2, '0')}`;
+}

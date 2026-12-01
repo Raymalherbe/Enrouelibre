@@ -1,0 +1,230 @@
+// Streamed terrain mesh: chunks of real DEM terrain built around the rider,
+// coloured from OSM land cover, altitude and steepness.
+
+import * as THREE from 'three';
+import { CHUNK_SIZE, QualityPreset } from './config';
+import { HeightField } from './height';
+import { LandCover, SURFACE } from './landcover';
+
+interface Chunk {
+  mesh: THREE.Mesh;
+  geometry: THREE.BufferGeometry;
+}
+
+function hash(x: number, z: number): number {
+  const s = Math.sin(x * 12.9898 + z * 78.233) * 43758.5453;
+  return s - Math.floor(s);
+}
+
+const PALETTE: Record<number, [number, number, number]> = {
+  [SURFACE.Grass]: [0.32, 0.43, 0.2],
+  [SURFACE.Forest]: [0.15, 0.27, 0.14],
+  [SURFACE.Farm]: [0.45, 0.44, 0.24],
+  [SURFACE.Water]: [0.13, 0.2, 0.24],
+  [SURFACE.Urban]: [0.36, 0.35, 0.32],
+  [SURFACE.Rock]: [0.42, 0.41, 0.39],
+  [SURFACE.Sand]: [0.58, 0.52, 0.38],
+  [SURFACE.Asphalt]: [0.24, 0.24, 0.24],
+};
+
+const ROCK: [number, number, number] = [0.45, 0.43, 0.41];
+const SNOW: [number, number, number] = [0.92, 0.94, 0.97];
+
+export class TerrainLayer {
+  readonly group = new THREE.Group();
+  private chunks = new Map<string, Chunk>();
+  private building = new Set<string>();
+  private quality: QualityPreset;
+  private material: THREE.MeshStandardMaterial;
+
+  constructor(
+    private hf: HeightField,
+    private land: LandCover,
+    quality: QualityPreset,
+  ) {
+    this.quality = quality;
+    this.group.name = 'terrain';
+    this.material = new THREE.MeshStandardMaterial({
+      vertexColors: true,
+      roughness: 0.97,
+      metalness: 0,
+    });
+  }
+
+  /** Chunks are rebuilt when the quality (resolution) changes. */
+  setQuality(quality: QualityPreset): void {
+    if (quality.segments === this.quality.segments) {
+      this.quality = quality;
+      return;
+    }
+    this.clear();
+    this.quality = quality;
+  }
+
+  update(px: number, pz: number): void {
+    const r = this.quality.viewRadius;
+    const cx0 = Math.floor(px / CHUNK_SIZE);
+    const cz0 = Math.floor(pz / CHUNK_SIZE);
+    const needed = new Set<string>();
+
+    for (let dz = -r; dz <= r; dz++) {
+      for (let dx = -r; dx <= r; dx++) {
+        if (Math.hypot(dx, dz) > r + 0.35) continue;
+        const cx = cx0 + dx;
+        const cz = cz0 + dz;
+        const key = `${cx},${cz}`;
+        needed.add(key);
+        if (!this.chunks.has(key) && !this.building.has(key)) {
+          this.building.add(key);
+          void this.buildChunk(cx, cz, key);
+        }
+      }
+    }
+
+    for (const [key, chunk] of this.chunks) {
+      if (needed.has(key)) continue;
+      this.group.remove(chunk.mesh);
+      chunk.geometry.dispose();
+      this.chunks.delete(key);
+    }
+  }
+
+  private async buildChunk(cx: number, cz: number, key: string): Promise<void> {
+    const size = CHUNK_SIZE;
+    const x0 = cx * size;
+    const z0 = cz * size;
+    const segs = this.quality.segments;
+    const step = size / segs;
+    const n = segs + 1;
+
+    try {
+      await this.hf.ensure(x0 + size / 2, z0 + size / 2, size * 0.8 + 80);
+    } catch {
+      this.building.delete(key);
+      return;
+    }
+    if (this.chunks.has(key) || !this.building.has(key)) {
+      this.building.delete(key);
+      return;
+    }
+
+    const heights = new Float32Array(n * n);
+    for (let iz = 0; iz < n; iz++) {
+      for (let ix = 0; ix < n; ix++) {
+        const h = this.hf.at(x0 + ix * step, z0 + iz * step);
+        if (h === null) {
+          this.building.delete(key);
+          return; // retried on a later frame once the DEM tile arrives
+        }
+        heights[iz * n + ix] = h;
+      }
+    }
+
+    const positions = new Float32Array(n * n * 3);
+    const colors = new Float32Array(n * n * 3);
+    for (let iz = 0; iz < n; iz++) {
+      for (let ix = 0; ix < n; ix++) {
+        const i = iz * n + ix;
+        const wx = x0 + ix * step;
+        const wz = z0 + iz * step;
+        const h = heights[i];
+        positions[i * 3] = wx;
+        positions[i * 3 + 1] = h;
+        positions[i * 3 + 2] = wz;
+
+        const hx = heights[iz * n + Math.min(n - 1, ix + 1)] - heights[iz * n + Math.max(0, ix - 1)];
+        const hz = heights[Math.min(n - 1, iz + 1) * n + ix] - heights[Math.max(0, iz - 1) * n + ix];
+        const steep = (100 * Math.hypot(hx, hz)) / (2 * step);
+
+        const [r, g, b] = this.colorAt(wx, wz, h, steep);
+        colors[i * 3] = r;
+        colors[i * 3 + 1] = g;
+        colors[i * 3 + 2] = b;
+      }
+    }
+
+    const indices = new Uint32Array(segs * segs * 6);
+    let p = 0;
+    for (let iz = 0; iz < segs; iz++) {
+      for (let ix = 0; ix < segs; ix++) {
+        const a = iz * n + ix;
+        const b = a + 1;
+        const c = a + n;
+        const d = c + 1;
+        indices[p++] = a;
+        indices[p++] = c;
+        indices[p++] = b;
+        indices[p++] = b;
+        indices[p++] = c;
+        indices[p++] = d;
+      }
+    }
+
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+    geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+    geometry.setIndex(new THREE.BufferAttribute(indices, 1));
+    geometry.computeVertexNormals();
+    geometry.computeBoundingSphere();
+
+    const mesh = new THREE.Mesh(geometry, this.material);
+    mesh.name = `terrain-${key}`;
+    mesh.matrixAutoUpdate = false;
+    mesh.updateMatrix();
+    this.group.add(mesh);
+    this.chunks.set(key, { mesh, geometry });
+    this.building.delete(key);
+  }
+
+  private colorAt(x: number, z: number, h: number, steep: number): [number, number, number] {
+    const surface = this.land.at(x, z);
+    const base = surface >= 0 && PALETTE[surface] ? PALETTE[surface] : PALETTE[SURFACE.Grass];
+    let [r, g, b] = base;
+
+    // Variation so large areas never look like flat paint.
+    const noise = (hash(Math.round(x / 11), Math.round(z / 11)) - 0.5) * 0.09;
+    r += noise;
+    g += noise * 1.1;
+    b += noise * 0.7;
+
+    // Steep ground turns to rock, high ground turns rocky then snowy.
+    const rockMix = Math.min(1, Math.max(0, (steep - 38) / 55));
+    if (rockMix > 0) {
+      r = r + (ROCK[0] - r) * rockMix;
+      g = g + (ROCK[1] - g) * rockMix;
+      b = b + (ROCK[2] - b) * rockMix;
+    }
+    if (h > 1750) {
+      const alt = Math.min(1, (h - 1750) / 900) * 0.55;
+      r = r + (ROCK[0] - r) * alt;
+      g = g + (ROCK[1] - g) * alt;
+      b = b + (ROCK[2] - b) * alt;
+    }
+    if (h > 2600) {
+      const snow = Math.min(1, (h - 2600) / 700) * Math.max(0.15, 1 - steep / 130);
+      r = r + (SNOW[0] - r) * snow;
+      g = g + (SNOW[1] - g) * snow;
+      b = b + (SNOW[2] - b) * snow;
+    }
+
+    return [Math.min(1, Math.max(0, r)), Math.min(1, Math.max(0, g)), Math.min(1, Math.max(0, b))];
+  }
+
+  clear(): void {
+    for (const chunk of this.chunks.values()) {
+      this.group.remove(chunk.mesh);
+      chunk.geometry.dispose();
+    }
+    this.chunks.clear();
+    this.building.clear();
+  }
+
+  dispose(): void {
+    this.clear();
+    this.material.dispose();
+  }
+
+  get loadedChunks(): number {
+    return this.chunks.size;
+  }
+}

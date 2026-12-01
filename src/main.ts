@@ -1,0 +1,522 @@
+// Application entry point: start screen -> real data load -> ride loop.
+// Keeps every version runnable: if a data source fails, the UI says so instead
+// of pretending the feature works.
+
+import 'maplibre-gl/dist/maplibre-gl.css';
+
+import { DEFAULT_START, DEM_ZOOM, QUALITY_PRESETS, QualityPreset } from './config';
+import { ElevationService } from './elevation';
+import { LocalProjection } from './geo';
+import { DirectionOption, RoadGraph } from './graph';
+import { HeightField } from './height';
+import { MapView } from './map2d';
+import { fetchWorldData, searchPlace, WorldData } from './osm';
+import { RidePhysics } from './physics';
+import { RideController, RideListener } from './ride';
+import { Scene3D } from './scene3d';
+import { FtmsTrainer, SimulatedTrainer, TrainerLink } from './trainer';
+import { Ui, sideOf } from './ui';
+
+const canvas = document.getElementById('gl') as HTMLCanvasElement | null;
+if (!canvas) throw new Error('#gl canvas manquant');
+
+const quality0 = QUALITY_PRESETS.medium;
+const scene = new Scene3D(canvas, quality0);
+const physics = new RidePhysics();
+const elevation = new ElevationService(DEM_ZOOM);
+
+let quality: QualityPreset = quality0;
+let ui!: Ui;
+let pickerMap: MapView | null = null;
+let hudMap: MapView | null = null;
+let world: WorldData | null = null;
+let proj: LocalProjection | null = null;
+let graph: RoadGraph | null = null;
+let hf: HeightField | null = null;
+let ride: RideController | null = null;
+let started = false;
+let loading = false;
+let voiceEnabled = false;
+let trainer: TrainerLink = new SimulatedTrainer();
+let region = { lon: DEFAULT_START.lon, lat: DEFAULT_START.lat, radius: 1200 };
+let trackGeo: Array<[number, number]> = [];
+let trackTimer = 0;
+let lastSpeedAnnounce = 0;
+
+// ---------------------------------------------------------------------------
+// Boot
+// ---------------------------------------------------------------------------
+
+function boot(): void {
+  ui = new Ui({
+    onStart: (center, radius, inverted) => {
+      void startRide(center, radius, inverted);
+    },
+    onSearch: (query) => {
+      ui.setStartBusy('Recherche du lieu…');
+      searchPlace(query)
+        .then((hits) => ui.renderSearchResults(hits))
+        .catch((error: Error) => ui.toast(`Recherche impossible : ${error.message}`))
+        .finally(() => ui.setStartBusy(null));
+    },
+    onPickPlace: (hit) => {
+      pickPlace(hit.lon, hit.lat, hit.name.split(',').slice(0, 3).join(','));
+      pickerMap?.centerOn(hit.lon, hit.lat, 15);
+    },
+    onGeolocate: () => geolocate(),
+    onDefaultPlace: () => {
+      pickPlace(DEFAULT_START.lon, DEFAULT_START.lat, DEFAULT_START.label);
+      pickerMap?.centerOn(DEFAULT_START.lon, DEFAULT_START.lat, 14);
+    },
+    onPlayToggle: () => {
+      physics.running = !physics.running;
+      ui.setRunning(physics.running);
+    },
+    onStop: () => {
+      physics.running = false;
+      physics.speed = 0;
+      ui.setRunning(false);
+    },
+    onPowerDelta: (delta) => {
+      physics.adjustPower(delta);
+      ui.setPower(physics.power);
+    },
+    onPower: (value) => {
+      physics.power = value;
+      ui.setPower(value);
+    },
+    onTargetSpeed: (value) => {
+      physics.targetSpeedKmh = value;
+      ui.setPower(physics.power);
+    },
+    onTargetMode: (on) => {
+      physics.targetMode = on;
+      ui.setTargetMode(on);
+    },
+    onGradeOverride: (value) => {
+      physics.gradeOverride = value;
+    },
+    onChoose: (index) => ride?.take(index),
+    onTurn: (side) => selectSide(side),
+    onCamera: (settings) => scene.setCameraSettings(settings),
+    onQuality: (id) => applyQuality(id),
+    onShadows: (on) => {
+      scene.setQuality({ ...quality, shadows: on });
+      ui.toast(on ? 'Ombres activées' : 'Ombres désactivées');
+    },
+    onFullscreen: () => toggleFullscreen(),
+    onTrainer: () => void connectTrainer(),
+    onVoice: () => toggleVoice(),
+    onQuit: () => quitRide(),
+    onMapToggle: () => {
+      window.setTimeout(() => hudMap?.resize(), 240);
+    },
+  });
+
+  ui.showHud(false);
+  ui.setStartBusy('Chargement de la carte…');
+
+  pickerMap = new MapView(document.getElementById('pick-map')!, {
+    lon: DEFAULT_START.lon,
+    lat: DEFAULT_START.lat,
+    zoom: 13,
+    onClick: (lon, lat) => pickPlace(lon, lat, `${lat.toFixed(5)}, ${lon.toFixed(5)}`),
+  });
+
+  pickerMap.onReady(() => {
+    ui.setStartBusy(null);
+    pickPlace(DEFAULT_START.lon, DEFAULT_START.lat, DEFAULT_START.label);
+  });
+
+  window.addEventListener('resize', () => {
+    scene.resize();
+    hudMap?.resize();
+    pickerMap?.resize();
+  });
+  window.addEventListener('orientationchange', () => {
+    window.setTimeout(() => {
+      scene.resize();
+      hudMap?.resize();
+      pickerMap?.resize();
+    }, 220);
+  });
+
+  if ('wakeLock' in navigator) {
+    navigator.wakeLock.request('screen').catch(() => {
+      /* not critical */
+    });
+  }
+
+  requestAnimationFrame(loop);
+}
+
+let pickerMarkerLon: number | null = null;
+function pickPlace(lon: number, lat: number, label: string): void {
+  ui.setPick(lon, lat, label);
+  if (pickerMap) {
+    pickerMap.setPick(lon, lat);
+    if (pickerMarkerLon === null) pickerMap.centerOn(lon, lat, 15);
+    pickerMarkerLon = lon;
+  }
+}
+
+function geolocate(): void {
+  if (!navigator.geolocation) {
+    ui.toast("Géolocalisation non disponible dans ce navigateur.");
+    return;
+  }
+  ui.setStartBusy('Localisation en cours…');
+  navigator.geolocation.getCurrentPosition(
+    (position) => {
+      ui.setStartBusy(null);
+      const { longitude, latitude } = position.coords;
+      pickPlace(longitude, latitude, 'Ma position');
+      pickerMap?.centerOn(longitude, latitude, 16);
+    },
+    (error) => {
+      ui.setStartBusy(null);
+      ui.toast(`Position refusée : ${error.message}`);
+    },
+    { enableHighAccuracy: true, timeout: 12_000 },
+  );
+}
+
+// ---------------------------------------------------------------------------
+// World loading
+// ---------------------------------------------------------------------------
+
+async function startRide(
+  center: { lon: number; lat: number },
+  radius: number,
+  inverted: boolean,
+): Promise<void> {
+  if (loading) return;
+  loading = true;
+  try {
+    ui.setStartBusy('Recherche des routes réelles (OpenStreetMap)…');
+    const data = await fetchWorldData(center, radius, (message) => ui.setStartBusy(message));
+    if (data.roads.length === 0) {
+      throw new Error('Aucune route carrossable ici. Choisis un point plus habité.');
+    }
+
+    ui.setStartBusy('Téléchargement du relief réel (MNT)…');
+    await elevation.loadArea(center.lon, center.lat, radius + 300);
+
+    await buildWorld(data, center, radius);
+    const nearest = graph!.nearest({ x: 0, z: 0 });
+    if (!nearest) throw new Error('Impossible de trouver une route à ce point de départ.');
+
+    // A fallback source may have delivered a smaller area than requested.
+    region = { lon: center.lon, lat: center.lat, radius: data.radius };
+    physics.reset();
+    physics.running = true;
+    ui.setPower(physics.power);
+    ui.setTargetMode(physics.targetMode);
+    ui.setRunning(true);
+    trackGeo = [];
+
+    attachRide(nearest.edgeId, nearest.s, inverted ? -1 : 1);
+    setupHudMap(center);
+    started = true;
+    ui.showStart(false);
+    ui.showHud(true);
+    ui.setRoadName(ride?.roadLabel ?? '');
+    ui.toast(`${data.roads.length} routes réelles chargées · ${data.source}`);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    ui.setStartBusy(null);
+    ui.toast(`Échec du chargement : ${message}`, 7000);
+  } finally {
+    loading = false;
+  }
+}
+
+async function buildWorld(
+  data: WorldData,
+  center: { lon: number; lat: number },
+  radius: number,
+): Promise<void> {
+  proj = new LocalProjection(center.lon, center.lat);
+  world = data;
+  graph = RoadGraph.build(data.roads, proj);
+  if (graph.edges.length === 0) throw new Error('Réseau routier vide à cet endroit.');
+  hf = new HeightField(elevation, proj);
+
+  ui.setStartBusy('Assemblage du terrain et du décor…');
+  await hf.ensure(0, 0, Math.min(radius, 900));
+  scene.setupWorld(data, proj, hf, quality);
+  void radius;
+}
+
+function attachRide(edgeId: number, s: number, dir: 1 | -1): void {
+  if (!graph || !hf) return;
+  const listener: RideListener = {
+    onIntersection: (options, autoTakeIn) => {
+      ui.showChoice(options);
+      ui.updateCountdown(autoTakeIn);
+      showSigns(options);
+      announceIntersection(options);
+    },
+    onIntersectionCleared: () => {
+      ui.hideChoice();
+      scene.clearSigns();
+    },
+    onRoadChanged: (name) => {
+      ui.setRoadName(name);
+      void trackGeo;
+    },
+  };
+  ride = new RideController(graph, hf, physics, listener);
+  ride.startAt(edgeId, s, dir);
+}
+
+function showSigns(options: DirectionOption[]): void {
+  if (!ride || !graph || !hf) return;
+  const nodeId = ride.dir === 1 ? ride.edge.b : ride.edge.a;
+  const node = graph.node(nodeId);
+  const ground = hf.at(node.x, node.z) ?? ride.pose.altitude;
+  scene.showSigns(options, node.x, node.z, ground);
+}
+
+function setupHudMap(center: { lon: number; lat: number }): void {
+  if (!graph || !proj) return;
+  if (!hudMap) {
+    hudMap = new MapView(document.getElementById('map')!, {
+      lon: center.lon,
+      lat: center.lat,
+      zoom: 15,
+    });
+  }
+  hudMap.setRoads(graph, proj);
+  hudMap.setTrack(trackGeo);
+  hudMap.onReady(() => hudMap?.centerOn(center.lon, center.lat, 15));
+  hudMap.resize();
+}
+
+// ---------------------------------------------------------------------------
+// Ride loop
+// ---------------------------------------------------------------------------
+
+let lastUiPaint = 0;
+let lastMapPaint = 0;
+let lastBoundaryCheck = 0;
+
+function loop(): void {
+  requestAnimationFrame(loop);
+  const dt = Math.min(scene.tick(), 0.08);
+
+  if (!started || !ride || !hf || !proj || !graph) {
+    scene.update(dt, {
+      x: 0,
+      z: 0,
+      bearing: 0,
+      altitude: 0,
+      grade: 0,
+      lean: 0,
+    }, false);
+    scene.render();
+    return;
+  }
+
+  const pose = ride.update(dt);
+  const telemetry = physics.update(dt, pose.grade, pose.altitude);
+  telemetry.altitude = pose.altitude;
+  telemetry.grade = pose.grade;
+
+  scene.setDistance(physics.distance);
+  scene.update(dt, pose, physics.running);
+  scene.render();
+
+  const now = performance.now();
+
+  if (now - lastUiPaint > 90) {
+    lastUiPaint = now;
+    ui.updateTelemetry(telemetry);
+    if (ride.awaitingChoice) ui.updateCountdown(ride.countdownRemaining);
+    if (ride.awaitingChoice) ui.setRoadName(ride.roadLabel);
+  }
+
+  // Track + map
+  trackTimer += dt;
+  if (trackTimer > 1.2) {
+    trackTimer = 0;
+    const geo = proj.toGeo(pose.x, pose.z);
+    const last = trackGeo[trackGeo.length - 1];
+    if (!last || Math.hypot(last[0] - geo.lon, last[1] - geo.lat) > 0.00004) {
+      trackGeo.push([geo.lon, geo.lat]);
+      if (trackGeo.length > 4000) trackGeo.shift();
+      hudMap?.setTrack(trackGeo);
+    }
+  }
+
+  if (now - lastMapPaint > 400) {
+    lastMapPaint = now;
+    const geo = proj.toGeo(pose.x, pose.z);
+    hudMap?.setRider(geo.lon, geo.lat, pose.bearing);
+  }
+
+  // Send the real grade to a connected trainer.
+  if (trainer.kind === 'ftms' && trainer.connected) {
+    const ftms = trainer as FtmsTrainer;
+    void ftms.setSimulation(pose.grade + physics.gradeOverride);
+  }
+
+  // Extend the loaded region before the rider reaches its edge.
+  if (now - lastBoundaryCheck > 2500) {
+    lastBoundaryCheck = now;
+    const geo = proj.toGeo(pose.x, pose.z);
+    const dLat = (geo.lat - region.lat) * 111_320;
+    const dLon = (geo.lon - region.lon) * 111_320 * Math.cos((region.lat * Math.PI) / 180);
+    const distance = Math.hypot(dLat, dLon);
+    if (distance > region.radius * 0.6 && !loading) {
+      void reloadRegion(geo.lat, geo.lon);
+    }
+  }
+
+  // Occasional reminder of the current effort, spoken only if enabled.
+  if (voiceEnabled && physics.running && now - lastSpeedAnnounce > 60_000) {
+    lastSpeedAnnounce = now;
+    speak(`${Math.round(telemetry.speed * 3.6)} kilomètres heure, pente ${Math.round(telemetry.grade)} pour cent`);
+  }
+}
+
+async function reloadRegion(lat: number, lon: number): Promise<void> {
+  loading = true;
+  ui.setRegionLoading('Chargement de la zone suivante…');
+  const radius = region.radius;
+  try {
+    const data = await fetchWorldData({ lat, lon }, radius, (message) =>
+      ui.setRegionLoading(message),
+    );
+    if (data.roads.length === 0) throw new Error('zone sans route');
+    await elevation.loadArea(lon, lat, radius + 300);
+    await buildWorld(data, { lon, lat }, radius);
+    const nearest = graph!.nearest({ x: 0, z: 0 });
+    if (!nearest) throw new Error('aucune route proche');
+    region = { lon, lat, radius: data.radius };
+    attachRide(nearest.edgeId, nearest.s, 1);
+    if (hudMap && graph && proj) {
+      hudMap.setRoads(graph, proj);
+      hudMap.setTrack(trackGeo);
+    }
+    ui.toast('Zone suivante chargée.');
+  } catch (error) {
+    ui.toast(`Extension impossible : ${error instanceof Error ? error.message : error}`, 6000);
+  } finally {
+    loading = false;
+    ui.setRegionLoading(null);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Actions
+// ---------------------------------------------------------------------------
+
+function selectSide(side: 'left' | 'straight' | 'right'): void {
+  if (!ride || !ride.awaitingChoice) {
+    ui.toast('Aucune intersection : continue de pédaler.');
+    return;
+  }
+  const options = ride.options;
+  let best = -1;
+  let bestScore = Infinity;
+  options.forEach((option, index) => {
+    const s = sideOf(option);
+    const score = s === side ? 0 : s === 'straight' ? 1 : 2;
+    if (score < bestScore) {
+      bestScore = score;
+      best = index;
+    }
+  });
+  if (best >= 0) ride.take(best);
+}
+
+function applyQuality(id: QualityPreset['id']): void {
+  quality = QUALITY_PRESETS[id];
+  scene.setQuality(quality);
+  ui.toast(`Qualité ${quality.label.toLowerCase()}`);
+}
+
+function toggleFullscreen(): void {
+  const doc = document.documentElement;
+  if (document.fullscreenElement) {
+    void document.exitFullscreen();
+  } else if (doc.requestFullscreen) {
+    void doc.requestFullscreen().catch(() => ui.toast('Plein écran refusé par le navigateur.'));
+  }
+}
+
+function quitRide(): void {
+  started = false;
+  physics.running = false;
+  ride = null;
+  ui.showHud(false);
+  ui.showStart(true);
+  ui.setStartBusy(null);
+}
+
+async function connectTrainer(): Promise<void> {
+  if (trainer.kind === 'ftms' && trainer.connected) {
+    trainer.disconnect();
+    trainer = new SimulatedTrainer();
+    ui.setTrainerStatus('Home trainer déconnecté. Simulation locale active.');
+    ui.toast('Home trainer déconnecté');
+    return;
+  }
+  const ftms = new FtmsTrainer();
+  ftms.onStatus((status) => ui.setTrainerStatus(status));
+  ftms.onSample((sample) => {
+    if (sample.power !== undefined) {
+      physics.power = Math.round(sample.power);
+      ui.setPower(physics.power);
+    }
+  });
+  ui.setTrainerStatus('Recherche de home trainers FTMS à proximité…');
+  try {
+    await ftms.connect();
+    trainer = ftms;
+    ui.setTrainerStatus(
+      `Connecté à ${ftms.name}. La résistance peut suivre la pente réelle (FTMS, expérimental).`,
+    );
+    ui.toast(`Connecté : ${ftms.name}`);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    ui.setTrainerStatus(`Connexion impossible : ${message}. La simulation locale reste active.`);
+    ui.toast('Connexion home trainer impossible');
+  }
+}
+
+function toggleVoice(): void {
+  voiceEnabled = !voiceEnabled;
+  ui.setVoiceEnabled(voiceEnabled);
+  if (voiceEnabled) {
+    speak('Consignes vocales activées');
+    ui.toast('Consignes vocales activées');
+  }
+}
+
+function speak(text: string): void {
+  if (!('speechSynthesis' in window)) return;
+  const utterance = new SpeechSynthesisUtterance(text);
+  utterance.lang = 'fr-FR';
+  utterance.rate = 1.05;
+  window.speechSynthesis.cancel();
+  window.speechSynthesis.speak(utterance);
+}
+
+function announceIntersection(options: DirectionOption[]): void {
+  if (!voiceEnabled || options.length === 0) return;
+  const first = options[0];
+  const side = sideOf(first);
+  const label =
+    side === 'straight'
+      ? 'continue tout droit'
+      : side === 'left'
+        ? 'tourne à gauche'
+        : side === 'right'
+          ? 'tourne à droite'
+          : 'fais demi-tour';
+  speak(`Intersection. ${label}, sur ${first.name}.`);
+}
+
+boot();

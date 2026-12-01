@@ -1,0 +1,192 @@
+// Real elevation data (DEM).
+// Source: Terrarium tiles, AWS Open Data elevation-tiles-prod (public, CORS *).
+// Encoding: height = (R * 256 + G + B / 256) - 32768
+// Sub-tile bilinear interpolation gives ~3-5 m sampling at zoom 15 (mid latitudes).
+
+import { LocalProjection, DEG, clamp } from './geo';
+
+const TILE_SIZE = 256;
+const TILE_URL = (z: number, x: number, y: number) =>
+  `https://s3.amazonaws.com/elevation-tiles-prod/terrarium/${z}/${x}/${y}.png`;
+
+interface DemTile {
+  data: Float32Array;
+  used: number;
+}
+
+export interface ElevationStats {
+  loaded: number;
+  pending: number;
+  failed: number;
+}
+
+export class ElevationService {
+  readonly zoom: number;
+  private tiles = new Map<string, DemTile>();
+  private pending = new Map<string, Promise<boolean>>();
+  private tick = 0;
+  private failed = 0;
+  private concurrency = 6;
+  private active = 0;
+  maxTiles = 140;
+
+  constructor(zoom = 15) {
+    this.zoom = zoom;
+  }
+
+  private key(z: number, x: number, y: number): string {
+    return `${z}/${x}/${y}`;
+  }
+
+  private tileCoords(lon: number, lat: number, z = this.zoom) {
+    const n = 2 ** z;
+    const xf = ((lon + 180) / 360) * n;
+    const rad = clamp(lat, -85.05112878, 85.05112878) * DEG;
+    const yf = ((1 - Math.log(Math.tan(rad) + 1 / Math.cos(rad)) / Math.PI) / 2) * n;
+    return { xf, yf };
+  }
+
+  private async loadTile(z: number, x: number, y: number): Promise<boolean> {
+    const key = this.key(z, x, y);
+    if (this.tiles.has(key)) return true;
+    const inflight = this.pending.get(key);
+    if (inflight) return inflight;
+
+    const task = (async () => {
+      while (this.active >= this.concurrency) {
+        await new Promise((r) => setTimeout(r, 30));
+      }
+      this.active++;
+      try {
+        const res = await fetch(TILE_URL(z, x, y), { mode: 'cors', cache: 'force-cache' });
+        if (!res.ok) throw new Error(`DEM tile ${key} -> HTTP ${res.status}`);
+        const blob = await res.blob();
+        const bitmap = await createImageBitmap(blob);
+        const canvas = document.createElement('canvas');
+        canvas.width = TILE_SIZE;
+        canvas.height = TILE_SIZE;
+        const ctx = canvas.getContext('2d', { willReadFrequently: true });
+        if (!ctx) throw new Error('2D context unavailable');
+        ctx.drawImage(bitmap, 0, 0);
+        bitmap.close();
+        const img = ctx.getImageData(0, 0, TILE_SIZE, TILE_SIZE).data;
+        const data = new Float32Array(TILE_SIZE * TILE_SIZE);
+        for (let i = 0; i < data.length; i++) {
+          const r = img[i * 4];
+          const g = img[i * 4 + 1];
+          const b = img[i * 4 + 2];
+          data[i] = r * 256 + g + b / 256 - 32768;
+        }
+        this.tiles.set(key, { data, used: ++this.tick });
+        this.evict();
+        return true;
+      } catch {
+        this.failed++;
+        return false;
+      } finally {
+        this.active--;
+        this.pending.delete(key);
+      }
+    })();
+
+    this.pending.set(key, task);
+    return task;
+  }
+
+  private evict() {
+    if (this.tiles.size <= this.maxTiles) return;
+    const entries = [...this.tiles.entries()].sort((a, b) => a[1].used - b[1].used);
+    const remove = this.tiles.size - this.maxTiles;
+    for (let i = 0; i < remove; i++) this.tiles.delete(entries[i][0]);
+  }
+
+  /** Load every tile needed to cover `radius` metres around a point (plus margin). */
+  async loadArea(lon: number, lat: number, radius: number): Promise<void> {
+    const z = this.zoom;
+    const mPerPixel = (40075016.686 * Math.cos(lat * DEG)) / (TILE_SIZE * 2 ** z);
+    const margin = 2; // tiles of look-ahead so sampling is seamless at borders
+    const { xf, yf } = this.tileCoords(lon, lat, z);
+    const pad = Math.ceil(radius / (mPerPixel * TILE_SIZE)) + margin;
+    const cx = Math.floor(xf);
+    const cy = Math.floor(yf);
+    const jobs: Promise<boolean>[] = [];
+    for (let dy = -pad; dy <= pad; dy++) {
+      for (let dx = -pad; dx <= pad; dx++) {
+        jobs.push(this.loadTile(z, cx + dx, cy + dy));
+      }
+    }
+    await Promise.all(jobs);
+  }
+
+  hasTile(lon: number, lat: number): boolean {
+    const z = this.zoom;
+    const { xf, yf } = this.tileCoords(lon, lat, z);
+    const gx = xf * TILE_SIZE;
+    const gy = yf * TILE_SIZE;
+    for (let j = 0; j < 2; j++) {
+      for (let i = 0; i < 2; i++) {
+        const px = Math.floor(gx) + i;
+        const py = Math.floor(gy) + j;
+        const k = this.key(z, Math.floor(px / TILE_SIZE), Math.floor(py / TILE_SIZE));
+        if (!this.tiles.has(k)) return false;
+      }
+    }
+    return true;
+  }
+
+  private pixel(px: number, py: number): number | null {
+    const z = this.zoom;
+    const tx = Math.floor(px / TILE_SIZE);
+    const ty = Math.floor(py / TILE_SIZE);
+    const tile = this.tiles.get(this.key(z, tx, ty));
+    if (!tile) return null;
+    const lx = px - tx * TILE_SIZE;
+    const ly = py - ty * TILE_SIZE;
+    return tile.data[ly * TILE_SIZE + lx];
+  }
+
+  /** Bilinear ground height in metres, or null when the DEM is not loaded yet. */
+  sample(lon: number, lat: number): number | null {
+    const { xf, yf } = this.tileCoords(lon, lat);
+    const gx = xf * TILE_SIZE - 0.5;
+    const gy = yf * TILE_SIZE - 0.5;
+    const x0 = Math.floor(gx);
+    const y0 = Math.floor(gy);
+    const fx = gx - x0;
+    const fy = gy - y0;
+    const h00 = this.pixel(x0, y0);
+    const h10 = this.pixel(x0 + 1, y0);
+    const h01 = this.pixel(x0, y0 + 1);
+    const h11 = this.pixel(x0 + 1, y0 + 1);
+    if (h00 === null || h10 === null || h01 === null || h11 === null) return null;
+    return (
+      h00 * (1 - fx) * (1 - fy) +
+      h10 * fx * (1 - fy) +
+      h01 * (1 - fx) * fy +
+      h11 * fx * fy
+    );
+  }
+
+  /** Slope in percent along a bearing at a point (positive = uphill). */
+  slopePercent(lon: number, lat: number, bearingDeg: number, step = 4): number | null {
+    const rad = bearingDeg * DEG;
+    const dx = Math.sin(rad) * step;
+    const dz = -Math.cos(rad) * step;
+    const mPerDegLat = 111132;
+    const mPerDegLon = 111320 * Math.cos(lat * DEG);
+    const ahead = this.sample(lon + dx / mPerDegLon, lat - dz / mPerDegLat);
+    const behind = this.sample(lon - dx / mPerDegLon, lat + dz / mPerDegLat);
+    if (ahead === null || behind === null) return null;
+    return (100 * (ahead - behind)) / (2 * step);
+  }
+
+  get stats(): ElevationStats {
+    return { loaded: this.tiles.size, pending: this.pending.size, failed: this.failed };
+  }
+
+  /** Elevation of the start point once loaded (used for the HUD). */
+  baseHeight(proj: LocalProjection): number {
+    const { lon, lat } = proj.toGeo(0, 0);
+    return this.sample(lon, lat) ?? 0;
+  }
+}
