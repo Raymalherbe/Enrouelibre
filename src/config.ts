@@ -60,11 +60,12 @@ export const DEFAULT_START = {
 export const DEM_ZOOM = 15;
 
 /**
- * Fond de carte vectoriel OpenFreeMap : gratuit, sans inscription ni clé d'API.
- * (Les fonds raster CARTO exigent désormais une clé : les tuiles sans clé
- * reviennent filigranées « API KEY REQUIRED ».)
+ * Fond de carte raster OpenStreetMap, sans clé d'API.
+ * Les fonds CARTO exigent désormais une clé : sans clé, leurs tuiles reviennent
+ * filigranées « API KEY REQUIRED ». La politique d'usage OSM tolère un trafic
+ * d'application léger ; pour un usage intensif, héberger ses propres tuiles.
  */
-export const MAP_STYLE_URL = 'https://tiles.openfreemap.org/styles/liberty';
+export const MAP_RASTER_TILES = 'https://tile.openstreetmap.org/{z}/{x}/{y}.png';
 
 export const MAP_ATTRIBUTION =
-  '© <a href="https://openfreemap.org/">OpenFreeMap</a> · © <a href="https://openmaptiles.org/">OpenMapTiles</a> · © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> · relief : AWS Terrain Tiles';
+  '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> · relief : AWS Terrain Tiles';

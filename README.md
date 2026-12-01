@@ -68,7 +68,7 @@ pente réelle prise en compte, cadence calculée par braquet.
 - **Intersections** : nœuds de degré ≥ 3, options triées par écart de cap, panneaux
   3D flottants + panneaux tactiles, reprise automatique « tout droit » après 3,2 s,
   transition en courbe de Bézier (pas de téléportation), ralentissement en virage serré.
-- **Carte 2D** synchronisée : fond raster CARTO, réseau chargé, intersections, trace
+- **Carte 2D** synchronisée : fond raster OpenStreetMap (sans clé), réseau chargé, intersections, trace
   parcourue, marqueur orienté.
 - **Streaming** : chunks de terrain (320 m) construits/détruits autour du cycliste,
   cellules de décor (300 m) chargées/déchargées, LOD/résolution par preset.
@@ -101,7 +101,7 @@ pente réelle prise en compte, cadence calculée par braquet.
 | --- | --- | --- |
 | Routes, bâtiments, occupation du sol | **API OSM `/api/0.6/map`** en primaire (rayon ≤ 1,5 km), **miroirs Overpass** en repli (`kumi.systems`, `overpass-api.de`, `private.coffee`, `openstreetmap.fr`) | pas de clé ; usage raisonnable |
 | Relief | AWS Terrain Tiles (`elevation-tiles-prod`, Terrarium, SRTM) | Open Data, CORS ouvert |
-| Fond de carte 2D | CARTO basemaps (raster) | attribution obligatoire ; en production, prévoir ses propres tuiles ou une clé |
+| Fond de carte 2D | tuiles raster OpenStreetMap | sans clé, attribution obligatoire ; politique d'usage OSM = trafic léger, prévoir ses propres tuiles pour un usage intensif (les fonds CARTO exigent désormais une clé) |
 | Recherche de lieux | Nominatim | 1 requête/s max, User-Agent identifiable |
 
 Pourquoi deux sources : l'API OSM répond en ~2 s (5 Mo de XML pour 1,2 km) mais
