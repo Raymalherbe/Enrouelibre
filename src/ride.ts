@@ -2,7 +2,7 @@
 // offers the available directions (default: keep going straight) and blends the
 // turn smoothly instead of teleporting onto the new road.
 
-import { clamp, dampAngle } from './geo';
+import { bearingXZ, clamp, dampAngle } from './geo';
 import { DirectionOption, EdgePose, GraphEdge, RoadGraph } from './graph';
 import { HeightField } from './height';
 import { RidePhysics } from './physics';
@@ -115,14 +115,8 @@ export class RideController {
     }
 
     const logical = this.graph.pose(this.edge, this.s, this.dir);
-    const targetBearing = logical.bearing;
-
-    // Smooth visual heading, and lean out of the heading change rate.
-    const prevBearing = this.bearing;
-    if (!this.transition) {
-      this.bearing = dampAngle(this.bearing, targetBearing, 8, dt);
-    }
-    this.bearingRate += ((this.bearing - prevBearing) / Math.max(dt, 1e-3) - this.bearingRate) * Math.min(1, dt * 5);
+    const prevX = this.lastX;
+    const prevZ = this.lastZ;
 
     let x = logical.x;
     let z = logical.z;
@@ -140,9 +134,21 @@ export class RideController {
       const p2z = logical.z;
       x = (1 - u) * (1 - u) * p0x + 2 * (1 - u) * u * p1x + u * u * p2x;
       z = (1 - u) * (1 - u) * p0z + 2 * (1 - u) * u * p1z + u * u * p2z;
-      this.bearing = dampAngle(tr.fromBearing, logical.bearing, 7, dt);
       if (tr.t >= 1) this.transition = null;
     }
+
+    // The rider faces the direction it actually travels in. Steering the visual
+    // heading towards the smoothed road tangent made the bike slide sideways
+    // through sharp turns and junction arcs, where the two directions differ.
+    const dx = x - prevX;
+    const dz = z - prevZ;
+    const prevBearing = this.bearing;
+    if (Math.hypot(dx, dz) > 1e-4) {
+      this.bearing = dampAngle(this.bearing, bearingXZ(dx, dz), 18, dt);
+    }
+    // Lean out of the heading change rate.
+    this.bearingRate +=
+      ((this.bearing - prevBearing) / Math.max(dt, 1e-3) - this.bearingRate) * Math.min(1, dt * 5);
 
     this.lastX = x;
     this.lastZ = z;

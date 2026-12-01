@@ -59,8 +59,12 @@ export const DEFAULT_START = {
 
 export const DEM_ZOOM = 15;
 
-export const MAP_RASTER_TILES =
-  'https://basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}.png';
+/**
+ * Fond de carte vectoriel OpenFreeMap : gratuit, sans inscription ni clé d'API.
+ * (Les fonds raster CARTO exigent désormais une clé : les tuiles sans clé
+ * reviennent filigranées « API KEY REQUIRED ».)
+ */
+export const MAP_STYLE_URL = 'https://tiles.openfreemap.org/styles/liberty';
 
 export const MAP_ATTRIBUTION =
-  '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> · © <a href="https://carto.com/attributions">CARTO</a> · relief : AWS Terrain Tiles';
+  '© <a href="https://openfreemap.org/">OpenFreeMap</a> · © <a href="https://openmaptiles.org/">OpenMapTiles</a> · © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> · relief : AWS Terrain Tiles';

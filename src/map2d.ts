@@ -3,7 +3,7 @@
 
 import * as maplibregl from 'maplibre-gl';
 import type { Feature, FeatureCollection } from 'geojson';
-import { MAP_ATTRIBUTION, MAP_RASTER_TILES } from './config';
+import { MAP_ATTRIBUTION, MAP_STYLE_URL } from './config';
 import { LocalProjection } from './geo';
 import { RoadGraph } from './graph';
 
@@ -13,29 +13,6 @@ export interface MapViewOptions {
   zoom: number;
   onClick?: (lon: number, lat: number) => void;
   showAttribution?: boolean;
-}
-
-function rasterStyle(): maplibregl.StyleSpecification {
-  return {
-    version: 8,
-    sources: {
-      basemap: {
-        type: 'raster',
-        tiles: [MAP_RASTER_TILES],
-        tileSize: 256,
-        attribution: MAP_ATTRIBUTION,
-        maxzoom: 19,
-      },
-    },
-    layers: [
-      {
-        id: 'basemap',
-        type: 'raster',
-        source: 'basemap',
-        paint: { 'raster-saturation': -0.15, 'raster-brightness-max': 0.92 },
-      },
-    ],
-  };
 }
 
 const emptyCollection = (): FeatureCollection => ({ type: 'FeatureCollection', features: [] });
@@ -56,7 +33,7 @@ export class MapView {
   ) {
     this.map = new maplibregl.Map({
       container,
-      style: rasterStyle(),
+      style: MAP_STYLE_URL,
       center: [options.lon, options.lat],
       zoom: options.zoom,
       dragRotate: false,
