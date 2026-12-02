@@ -111,7 +111,8 @@ export class TerrainLayer {
     const heights = new Float32Array(n * n);
     for (let iz = 0; iz < n; iz++) {
       for (let ix = 0; ix < n; ix++) {
-        const h = this.hf.at(x0 + ix * step, z0 + iz * step);
+        // Ground only: a bridge deck must not lift the terrain into a dam.
+        const h = this.hf.groundAt(x0 + ix * step, z0 + iz * step);
         if (h === null) {
           this.building.delete(key);
           return; // retried on a later frame once the DEM tile arrives

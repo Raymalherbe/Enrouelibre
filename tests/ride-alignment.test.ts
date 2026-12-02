@@ -7,6 +7,7 @@
 // No browser and no Three.js: the ride controller, the road graph and the
 // camera clamp maths are pure TypeScript. Run with `npm run test:headless`.
 
+import { deckFor } from '../src/decks';
 import { angleDiffDeg, bearingXZ, LocalProjection } from '../src/geo';
 import { RoadGraph } from '../src/graph';
 import { HeightField } from '../src/height';
@@ -319,6 +320,84 @@ function runLockedDirectionCheck(): void {
   );
 }
 
+/**
+ * A bridge (`bridge=yes`) must be ridden on its deck, not draped into the river
+ * the DEM says is underneath, while the terrain keeps the river bed.
+ */
+function runBridgeDeckCheck(): void {
+  const channel = (lon: number, lat: number): number => {
+    const w = PROJ.toWorld(lon, lat);
+    return Math.abs(w.x) < 22 ? 90 : 100;
+  };
+  const makeHf = () =>
+    new HeightField(
+      { sample: channel } as unknown as ConstructorParameters<typeof HeightField>[0],
+      PROJ,
+    );
+
+  const graph = RoadGraph.build(
+    ways([
+      { id: 30, pts: [[-70, 0], [70, 0]], tags: { highway: 'residential', bridge: 'yes' } },
+    ]),
+    PROJ,
+  );
+  const edge = graph.edges.find((e) => e.bridge);
+  if (!edge) throw new Error('pont : la route bridge=yes n’est pas marquée comme pont');
+
+  const hf = makeHf();
+  const deck = deckFor(edge, (x, z) => hf.groundAt(x, z));
+  if (!deck) throw new Error('pont : aucun tablier calculé');
+  hf.setDecks([deck]);
+
+  if (hf.groundAt(0, 0) !== 90) throw new Error('pont : le MNT ne descend pas sous le pont');
+  const onDeck = hf.at(0, 0);
+  if (onDeck === null || Math.abs(onDeck - 100) > 0.05) {
+    throw new Error(`pont : tablier à ${String(onDeck)} m au-dessus de la rivière, attendu 100 m`);
+  }
+  if (hf.at(0, 12) !== 90) {
+    throw new Error(`pont : le tablier déborde (${String(hf.at(0, 12))} m à 12 m de l’axe)`);
+  }
+
+  const crossing = (heightField: HeightField): number => {
+    const physics = new RidePhysics();
+    physics.running = true;
+    physics.targetMode = true;
+    physics.targetSpeedKmh = 20;
+    physics.speed = 6;
+    const ride = new RideController(graph, heightField, physics, {
+      onIntersection: () => {},
+      onIntersectionCleared: () => {},
+      onRoadChanged: () => {},
+    });
+    const near = graph.nearest({ x: -60, z: 0 });
+    if (!near) throw new Error('pont : aucune route au départ');
+    const dir: 1 | -1 = Math.abs(angleDiffDeg(near.pose.bearing, 90)) < 90 ? 1 : -1;
+    ride.startAt(near.edgeId, near.s, dir);
+    let lowest = Infinity;
+    for (let i = 0; i < Math.round(14 / DT); i++) {
+      physics.update(DT, 0, 100);
+      const pose = ride.update(DT);
+      if (Math.abs(pose.x) < 20) lowest = Math.min(lowest, pose.altitude);
+    }
+    return lowest;
+  };
+
+  const withDeck = crossing(hf);
+  const withoutDeck = crossing(makeHf());
+  if (withDeck < 99.5) {
+    throw new Error(`pont : le vélo descend à ${withDeck.toFixed(1)} m sur le tablier`);
+  }
+  if (withoutDeck > 91) {
+    throw new Error(
+      `pont : référence sans tablier à ${withoutDeck.toFixed(1)} m, le banc de test ne prouve rien`,
+    );
+  }
+
+  console.log(
+    `pont : OK (tablier à 100 m au-dessus d’une rivière à 90 m, vélo à ${withDeck.toFixed(1)} m mini, ${withoutDeck.toFixed(1)} m sans tablier)`,
+  );
+}
+
 function runOcclusionChecks(): void {
   const boxes: BuildingBox[] = [
     { minX: 2, maxX: 9, minY: 0, maxY: 12, minZ: -4, maxZ: 4 },
@@ -413,6 +492,7 @@ for (const r of results) {
 
 runOcclusionChecks();
 runLockedDirectionCheck();
+runBridgeDeckCheck();
 
 // A 90° corner drawn as a single OSM vertex makes the tangent jump in one
 // frame, so a couple of frames of lag is unavoidable there. What must never

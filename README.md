@@ -31,7 +31,9 @@ Test headless, sans navigateur ni WebGL : il fait rouler le contrôleur de balad
 un réseau routier synthétique (virage à 90° dans une route, épingle, carrefour en T,
 croisement en croix, croisement oblique, traversée tout droit) et vérifie que le cap du
 cycliste suit la direction réellement parcourue, pas la tangente de la route. Il couvre
-aussi le calcul de collision de la caméra avec les bâtiments.
+aussi le calcul de collision de la caméra avec les bâtiments, le suivi d'une flèche
+de direction verrouillée et la traversée d'un pont (le vélo reste sur le tablier
+alors que le MNT descend de 10 m sous lui).
 
 > Le Bluetooth (home trainer FTMS), la géolocalisation et le service worker PWA exigent
 > **HTTPS**. En HTTP simple sur une IP locale, seule la simulation fonctionne : c'est le
@@ -77,6 +79,10 @@ pente réelle prise en compte, cadence calculée par braquet.
   `landuse`/`natural`, la pente et l'altitude.
 - **Cycliste** : vélo + coureur procéduraux, IK 2 os sur les pédales, roues et
   pédalier synchronisés à la distance, inclinaison en virage, assiette selon la pente.
+- **Ponts** : les voies taguées `bridge=yes` reçoivent un tablier en béton (dalle +
+garde-corps) tendu entre les altitudes des deux culées. La route et le cycliste
+suivent ce tablier, tandis que le terrain garde la rivière ou le fond de vallée
+en dessous : plus de route qui plonge dans l'eau.
 - **Intersections** : nœuds de degré ≥ 3, options triées par écart de cap, panneaux
   3D flottants + panneaux tactiles, reprise automatique « tout droit » après 3,2 s,
   transition en courbe de Bézier (pas de téléportation), ralentissement en virage serré.
@@ -93,8 +99,11 @@ pente réelle prise en compte, cadence calculée par braquet.
   conformes à la spécification, mais chaque trainer expose un sous-ensemble différent.
   À valider avec un vélo connecté ; la simulation reste le mode par défaut.
 - **Pas de mobilier urbain fin** : clôtures, haies, murets, panneaux routiers OSM,
-  églises/monuments détaillés, lampadaires, ponts modélisés : absents. Les ponts sont
-  juste une route drapée (pas d'ouvrage).
+  églises/monuments détaillés, lampadaires : absents.
+- **Ponts approximatifs** : tablier droit entre les altitudes des deux extrémités de
+  la voie, sans piles, câbles ni courbure réelle ; une voie taguée `bridge=yes` qui
+  déborde de l'ouvrage dans OSM donne un tablier trop long. Les tunnels ne sont pas
+  modélisés — la route traverse la colline.
 - **Sens uniques non respectés** : on peut prendre n'importe quelle branche (choix libre
   demandé dans le cahier des charges). Les ronds-points sont traités comme des
   intersections, sans logique de voie/anneau.
@@ -143,6 +152,8 @@ src/graph.ts          graphe routier, options d'intersection, projection au plus
 src/landcover.ts      classification landuse/natural, point-dans-polygone
 src/terrain.ts        chunks de terrain streamés + couleurs
 src/roads3d.ts        rubans de route drapés sur le MNT + disques d'intersection
+src/decks.ts          tabliers de pont : profil, largeur, hauteur en un point (pur)
+src/bridges.ts        dalle et garde-corps des ponts (géométrie Three.js)
 src/details.ts        bâtiments (façades/toits/portes), arbres instanciés, eau
 src/cyclist.ts        vélo + coureur, IK des jambes, animation
 src/physics.ts        puissance / gravité / traînée, braquets, télémétrie
@@ -175,7 +186,8 @@ le jeton utilisé pour pousser le fichier de workflow ait la permission
 ## Suite prévue
 
 1. Valider le FTMS sur un vrai home trainer (puissance, cadence, résistance à la pente).
-2. Ouvrages d'art (ponts, tunnels), murets/haies depuis OSM.
+2. Murets, haies et clôtures depuis `barrier=*`, puis tunnels (portails + obscurité)
+   et piles de pont.
 3. Streamer le réseau routier en tuiles plutôt que par rayon, pour des sorties de 100 km.
 4. Modes one-way + guidage d'itinéraire (choisir une destination).
 5. Profil de sortie partageable (GPX + trace).

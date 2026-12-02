@@ -10,6 +10,7 @@ import { HeightField } from './height';
 import { LandCover } from './landcover';
 import { LocalProjection } from './geo';
 import { RoadGraph } from './graph';
+import { BridgeLayer } from './bridges';
 import { RoadLayer } from './roads3d';
 import { TerrainLayer } from './terrain';
 import { WorldData } from './osm';
@@ -43,6 +44,7 @@ export class Scene3D {
   readonly camera: THREE.PerspectiveCamera;
   private terrain: TerrainLayer;
   private roads = new RoadLayer();
+  private bridges = new BridgeLayer();
   private details: DetailLayer;
   private cyclist = new Cyclist();
   private sky: THREE.Mesh;
@@ -77,12 +79,12 @@ export class Scene3D {
 
     // Placeholder layers; rebuilt once real data arrives.
     this.terrain = new TerrainLayer(
-      { at: () => 0, ensure: async () => {} } as unknown as HeightField,
+      { at: () => 0, groundAt: () => 0, ensure: async () => {} } as unknown as HeightField,
       new LandCover([]),
       quality,
     );
     this.details = new DetailLayer(
-      { at: () => 0, ensure: async () => {} } as unknown as HeightField,
+      { at: () => 0, groundAt: () => 0, ensure: async () => {} } as unknown as HeightField,
       new LandCover([]),
       quality,
     );
@@ -166,6 +168,11 @@ export class Scene3D {
     this.scene.add(this.terrain.group, this.roads.group, this.details.group);
 
     const graph = RoadGraph.build(world.roads, proj);
+    // Bridge decks before the roads: the ribbons and the rider must follow the
+    // deck instead of being draped into the river underneath.
+    const decks = this.bridges.build(graph, hf);
+    hf.setDecks(decks);
+    this.scene.add(this.bridges.group);
     this.roads.build(graph, hf);
     this.details.prepare(world, proj);
 
@@ -380,9 +387,15 @@ export class Scene3D {
   }
 
   private clearWorld(): void {
-    this.scene.remove(this.terrain.group, this.roads.group, this.details.group);
+    this.scene.remove(
+      this.terrain.group,
+      this.roads.group,
+      this.details.group,
+      this.bridges.group,
+    );
     this.terrain.dispose();
     this.roads.destroy();
+    this.bridges.dispose();
     this.details.dispose();
     this.clearSigns();
     this.roads = new RoadLayer();

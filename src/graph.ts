@@ -26,6 +26,8 @@ export interface GraphEdge {
   pts: WorldPoint[];
   cum: number[];
   length: number;
+  /** OSM `bridge` tag: the edge gets a deck instead of a DEM-draped ribbon. */
+  bridge: boolean;
 }
 
 export interface EdgePose {
@@ -75,6 +77,11 @@ function roadWidth(tags: Record<string, string>): number {
 }
 
 const coordKey = (geo: GeoPoint) => `${geo.lat.toFixed(7)},${geo.lon.toFixed(7)}`;
+
+function isBridge(tags: Record<string, string>): boolean {
+  const value = tags.bridge;
+  return value !== undefined && value !== 'no' && value !== 'false' && value !== '0';
+}
 
 export class RoadGraph {
   nodes: GraphNode[] = [];
@@ -147,6 +154,7 @@ export class RoadGraph {
           pts,
           cum,
           length,
+          bridge: isBridge(way.tags),
         });
         if (!g.nodes[a].edges.includes(id)) g.nodes[a].edges.push(id);
         if (!g.nodes[b].edges.includes(id)) g.nodes[b].edges.push(id);

@@ -408,7 +408,7 @@ export class DetailLayer {
       const heights: number[] = [];
       let missing = false;
       for (const p of ring) {
-        const h = this.hf.at(p.x, p.z);
+        const h = this.hf.groundAt(p.x, p.z);
         if (h === null) {
           missing = true;
           break;
@@ -549,7 +549,7 @@ export class DetailLayer {
 
   private addWater(builder: Builder, areas: AreaPoly[], rivers: WorldPoint[][]): void {
     for (const area of areas) {
-      const heights = area.ring.map((p) => this.hf.at(p.x, p.z));
+      const heights = area.ring.map((p) => this.hf.groundAt(p.x, p.z));
       if (heights.some((h) => h === null)) continue;
       let level = Infinity;
       for (const h of heights) level = Math.min(level, h as number);
@@ -575,7 +575,7 @@ export class DetailLayer {
       let prevL: THREE.Vector3 | null = null;
       let prevR: THREE.Vector3 | null = null;
       for (let i = 0; i < river.length; i++) {
-        const h = this.hf.at(river[i].x, river[i].z);
+        const h = this.hf.groundAt(river[i].x, river[i].z);
         if (h === null) continue;
         const prevP = river[Math.max(0, i - 1)];
         const nextP = river[Math.min(river.length - 1, i + 1)];
@@ -600,7 +600,7 @@ export class DetailLayer {
     const broadleaf: Array<{ item: TreeItem; y: number }> = [];
     const conifer: Array<{ item: TreeItem; y: number }> = [];
     for (const t of trees) {
-      const h = this.hf.at(t.x, t.z);
+      const h = this.hf.groundAt(t.x, t.z);
       if (h === null) continue;
       (t.conifer ? conifer : broadleaf).push({ item: t, y: h });
     }
