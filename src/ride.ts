@@ -33,14 +33,15 @@ interface Transition {
   duration: number;
 }
 
-const AUTO_CONTINUE_SECONDS = 3.2;
+const AUTO_CONTINUE_SECONDS = 2;
 
 /**
  * Junction behaviour: the rider eases off and crosses the junction at walking
- * pace while the direction choices are shown. It never comes to a standstill,
- * and power/cadence/distance keep being computed from the real speed.
+ * pace while the direction choices are shown. It never comes to a standstill.
+ * Only the distance covered slows down: the telemetry keeps the simulated
+ * speed (power / target speed / home trainer), never the junction crawl.
  */
-const JUNCTION_WALK_SPEED = 1.7; // m/s ≈ 6 km/h
+const JUNCTION_WALK_SPEED = 1.7; // m/s ≈ 6 km/h, travel only
 /** Braking starts this far before a junction that offers a choice. */
 const JUNCTION_APPROACH = 30; // m
 /** Walking pace is reached here, before the choice window opens. */
@@ -66,8 +67,17 @@ export class RideController {
   private boundaryHandler: (() => void) | null = null;
   /** Options of the junction being approached (null when none offers a choice). */
   private junctionOptions: DirectionOption[] | null = null;
-  /** Speed the rider was doing before easing off for a junction. */
+  /** Travel speed used before easing off for a junction. */
   private cruiseSpeed = 0;
+  /**
+   * Ground speed of the bike, independent from `physics.speed`: junctions and
+   * sharp turns slow the ride down, but the HUD keeps the simulation.
+   */
+  private travelSpeed = 0;
+  /** Recovers to 1 after a sharp turn. */
+  private turnFactor = 1;
+  /** Direction locked with the HUD arrows: followed at every junction. */
+  private autoSide: 'left' | 'straight' | 'right' | null = null;
 
   constructor(
     private graph: RoadGraph,
@@ -89,6 +99,8 @@ export class RideController {
     this.lastZ = pose.z;
     this.transition = null;
     this.junctionOptions = null;
+    this.turnFactor = 1;
+    this.travelSpeed = this.physics.speed;
     this.cruiseSpeed = this.physics.speed;
     this.clearOptions();
     this.listener.onRoadChanged(this.roadLabel);
@@ -122,11 +134,15 @@ export class RideController {
 
   update(dt: number): RidePose {
     if (this.physics.running) {
+      this.turnFactor = Math.min(1, this.turnFactor + dt * 0.8);
+      this.travelSpeed = this.physics.speed * this.turnFactor;
       this.prepareJunction();
-      this.s = Math.min(this.edge.length, this.s + this.physics.speed * dt);
+      this.s = Math.min(this.edge.length, this.s + this.travelSpeed * dt);
       if (this.s >= this.edge.length && !this.awaitingChoice) {
         this.arrive();
       }
+    } else {
+      this.travelSpeed = 0;
     }
 
     if (this.awaitingChoice) {
@@ -184,7 +200,7 @@ export class RideController {
       this.lastAlt = ground;
     }
     this.grade = this.hf.slope(x, z, this.bearing);
-    this.lean = clamp(this.bearingRate * this.physics.speed * 0.045, -0.42, 0.42);
+    this.lean = clamp(this.bearingRate * this.travelSpeed * 0.045, -0.42, 0.42);
 
     return {
       x,
@@ -213,9 +229,13 @@ export class RideController {
     this.dir = opt.dir;
     this.s = Math.min(1.5, this.edge.length * 0.1);
 
-    // Slower through sharp turns.
+    // Slower through sharp turns — the bike, not the displayed power/speed.
+    // A locked arrow is followed at speed: no junction or turn slowdown at all.
     const sharp = Math.min(1, Math.abs(opt.delta) / 100);
-    this.physics.speed *= 1 - 0.55 * sharp;
+    if (!this.autoSide) {
+      this.turnFactor = Math.min(this.turnFactor, 1 - 0.55 * sharp);
+      this.travelSpeed *= 1 - 0.55 * sharp;
+    }
 
     this.transition = {
       fromX,
@@ -237,10 +257,17 @@ export class RideController {
    * open the choice window while the rider is already rolling at walking pace.
    */
   private prepareJunction(): void {
+    // With a locked arrow the rider keeps his speed and just follows it.
+    if (this.autoSide) {
+      this.junctionOptions = null;
+      this.cruiseSpeed = this.travelSpeed;
+      return;
+    }
+
     const remaining = this.edge.length - this.s;
     if (remaining > JUNCTION_APPROACH) {
       this.junctionOptions = null;
-      this.cruiseSpeed = this.physics.speed;
+      this.cruiseSpeed = this.travelSpeed;
       return;
     }
 
@@ -251,7 +278,7 @@ export class RideController {
       // handles it as before.
       if (options.length <= 1) return;
       this.junctionOptions = options;
-      this.cruiseSpeed = Math.max(this.physics.speed, JUNCTION_WALK_SPEED);
+      this.cruiseSpeed = Math.max(this.travelSpeed, JUNCTION_WALK_SPEED);
     }
 
     // Ease off over the approach, then hold walking pace through the junction.
@@ -261,7 +288,7 @@ export class RideController {
       1,
     );
     const cap = JUNCTION_WALK_SPEED + Math.max(0, this.cruiseSpeed - JUNCTION_WALK_SPEED) * t;
-    this.physics.speed = Math.min(this.physics.speed, Math.max(JUNCTION_WALK_SPEED, cap));
+    this.travelSpeed = Math.min(this.travelSpeed, Math.max(JUNCTION_WALK_SPEED, cap));
 
     if (remaining <= JUNCTION_WINDOW && !this.awaitingChoice) {
       this.openChoice(this.junctionOptions);
@@ -287,6 +314,14 @@ export class RideController {
       return;
     }
 
+    if (this.autoSide) {
+      // Locked arrow: take that direction without asking, at full speed.
+      this.s = this.edge.length;
+      this.options = options;
+      this.take(bestIndexFor(this.autoSide, options));
+      return;
+    }
+
     if (options.length === 1) {
       this.options = options;
       this.countdown = 0.05;
@@ -298,13 +333,18 @@ export class RideController {
     this.options = options;
     this.countdown = AUTO_CONTINUE_SECONDS;
     this.listener.onIntersection(options, AUTO_CONTINUE_SECONDS);
-    this.speedDropForJunction();
     if (this.boundaryHandler) this.boundaryHandler();
   }
 
-  private speedDropForJunction(): void {
-    // Riders naturally ease off into a junction; keep it gentle.
-    this.physics.speed *= 0.9;
+  /** Lock a direction from the HUD arrows (null = ask at every junction). */
+  setAutoSide(side: 'left' | 'straight' | 'right' | null): void {
+    this.autoSide = side;
+    this.junctionOptions = null;
+    if (side && this.awaitingChoice) this.take(bestIndexFor(side, this.options));
+  }
+
+  get lockedSide(): 'left' | 'straight' | 'right' | null {
+    return this.autoSide;
   }
 
   private clearOptions(): void {
@@ -341,4 +381,22 @@ export class RideController {
 
 function easeInOut(t: number): number {
   return t < 0.5 ? 2 * t * t : 1 - (-2 * t + 2) ** 2 / 2;
+}
+
+/** Index of the option that best matches a locked arrow (default: straightest). */
+function bestIndexFor(
+  side: 'left' | 'straight' | 'right',
+  options: DirectionOption[],
+): number {
+  let best = 0;
+  let bestScore = Infinity;
+  options.forEach((option, index) => {
+    const actual = RideController.sideOf(option);
+    const score = actual === side ? 0 : actual === 'straight' ? 1 : 2;
+    if (score < bestScore) {
+      bestScore = score;
+      best = index;
+    }
+  });
+  return best;
 }

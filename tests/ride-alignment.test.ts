@@ -54,8 +54,10 @@ interface CaseResult {
   misaligned: number;
   /** Metres covered while the junction choice was open (must not be 0). */
   choiceDistance: number;
-  /** Fastest speed reached while the junction choice was open. */
-  maxChoosingSpeed: number;
+  /** Fastest ground speed while the junction choice was open (walking pace). */
+  maxChoosingTravel: number;
+  /** Slowest simulated speed while the choice was open (must stay at target). */
+  minChoosingPhysics: number;
 }
 
 function runCase(def: CaseDef): CaseResult {
@@ -94,7 +96,8 @@ function runCase(def: CaseDef): CaseResult {
   let distance = 0;
   let sharpTurns = 0;
   let choiceDistance = 0;
-  let maxChoosingSpeed = 0;
+  let maxChoosingTravel = 0;
+  let minChoosingPhysics = Infinity;
 
   const frames = Math.round(def.seconds / DT);
   // Decide only after a moment, like a rider reading the junction: the choice
@@ -105,7 +108,8 @@ function runCase(def: CaseDef): CaseResult {
     const choosing = ride.awaitingChoice;
     if (choosing) {
       waiting++;
-      maxChoosingSpeed = Math.max(maxChoosingSpeed, physics.speed);
+      // The simulation keeps its speed; only the bike crawls to the junction.
+      minChoosingPhysics = Math.min(minChoosingPhysics, physics.speed);
       if (waiting > decisionDelay) {
         const options = ride.options;
         let index = 0;
@@ -138,7 +142,10 @@ function runCase(def: CaseDef): CaseResult {
       sumError += error * step;
       sumStep += step;
       distance += step;
-      if (choosing) choiceDistance += step;
+      if (choosing) {
+        choiceDistance += step;
+        maxChoosingTravel = Math.max(maxChoosingTravel, step / DT);
+      }
     }
     prevX = pose.x;
     prevZ = pose.z;
@@ -155,7 +162,8 @@ function runCase(def: CaseDef): CaseResult {
     maxSlip,
     misaligned,
     choiceDistance,
-    maxChoosingSpeed,
+    maxChoosingTravel,
+    minChoosingPhysics: Number.isFinite(minChoosingPhysics) ? minChoosingPhysics : 0,
   };
 }
 
@@ -228,6 +236,88 @@ const cases: CaseDef[] = [
     seconds: 26,
   },
 ];
+
+/**
+ * A locked arrow must be followed at every junction, with no choice shown and
+ * no walking-pace slowdown: the bike keeps the simulated speed.
+ */
+function runLockedDirectionCheck(): void {
+  const graph = RoadGraph.build(
+    ways([
+      { id: 20, pts: [[-80, 0], [0, 0], [80, 0]] },
+      { id: 21, pts: [[0, -80], [0, 0], [0, 80]] },
+    ]),
+    PROJ,
+  );
+  const hf = new HeightField(
+    { sample: () => GROUND } as unknown as ConstructorParameters<typeof HeightField>[0],
+    PROJ,
+  );
+  const physics = new RidePhysics();
+  physics.running = true;
+  physics.targetMode = true;
+  physics.targetSpeedKmh = 24;
+  physics.speed = 6;
+
+  let asked = 0;
+  let frame = 0;
+  let changedAt = -999;
+  const ride = new RideController(graph, hf, physics, {
+    onIntersection: () => {
+      asked++;
+    },
+    onIntersectionCleared: () => {},
+    onRoadChanged: () => {
+      changedAt = frame;
+    },
+  });
+  const near = graph.nearest({ x: -30, z: 0 });
+  if (!near) throw new Error('flèche verrouillée : aucune route au départ');
+  const dir: 1 | -1 = Math.abs(angleDiffDeg(near.pose.bearing, 90)) < 90 ? 1 : -1;
+  ride.startAt(near.edgeId, near.s, dir);
+  // The branch at x=0 heads north (-z), i.e. to the left when riding east.
+  ride.setAutoSide('left');
+
+  let minTravel = Infinity;
+  let minPhysics = Infinity;
+  let z = 0;
+  let prev = ride.position;
+  for (let i = 0; i < Math.round(13 / DT); i++) {
+    frame = i;
+    physics.update(DT, 0, GROUND);
+    const pose = ride.update(DT);
+    const step = Math.hypot(pose.x - prev.x, pose.z - prev.z);
+    // The curved turn itself briefly compresses the distance covered, so the
+    // junction approach is measured outside the second that follows it.
+    const inTurn = i - changedAt < Math.round(1.8 / DT);
+    if (i > 30 && !inTurn && step > 0.02) {
+      minTravel = Math.min(minTravel, step / DT);
+      minPhysics = Math.min(minPhysics, physics.speed);
+    }
+    prev = { x: pose.x, z: pose.z };
+    z = pose.z;
+  }
+
+  if (asked !== 0) {
+    throw new Error(`flèche verrouillée : ${asked} choix demandés malgré la direction verrouillée`);
+  }
+  if (z > -20) {
+    throw new Error(`flèche verrouillée : direction non suivie (z=${z.toFixed(1)}, attendu < -20)`);
+  }
+  if (minTravel < 2.5) {
+    throw new Error(
+      `flèche verrouillée : ralentissement à ${(minTravel * 3.6).toFixed(1)} km/h au carrefour`,
+    );
+  }
+  if (minPhysics < 5) {
+    throw new Error(
+      `flèche verrouillée : vitesse simulée tombée à ${(minPhysics * 3.6).toFixed(1)} km/h`,
+    );
+  }
+  console.log(
+    `flèche verrouillée : OK (virage suivi, z=${z.toFixed(0)} m, ${(minTravel * 3.6).toFixed(0)} km/h mini, aucun choix demandé)`,
+  );
+}
 
 function runOcclusionChecks(): void {
   const boxes: BuildingBox[] = [
@@ -316,11 +406,13 @@ for (const r of results) {
       `${String(r.sharpTurns).padStart(8)} ${(r.maxError.toFixed(1) + '°').padStart(11)} ` +
       `${(r.meanError.toFixed(2) + '°').padStart(11)} ${(r.maxSlip * 100).toFixed(1).padStart(9)} % ` +
       `${r.misaligned.toFixed(2).padStart(6)} m ` +
-      `${r.choiceDistance.toFixed(1).padStart(5)} m · ${(r.maxChoosingSpeed * 3.6).toFixed(1)} km/h`,
+      `${r.choiceDistance.toFixed(1).padStart(5)} m · ${(r.maxChoosingTravel * 3.6).toFixed(1)} km/h · ` +
+      `sim ${(r.minChoosingPhysics * 3.6).toFixed(1)} km/h`,
   );
 }
 
 runOcclusionChecks();
+runLockedDirectionCheck();
 
 // A 90° corner drawn as a single OSM vertex makes the tangent jump in one
 // frame, so a couple of frames of lag is unavoidable there. What must never
@@ -344,13 +436,19 @@ for (const r of results) {
   if (r.misaligned > MAX_MISALIGNED_M) {
     problems.push(`${r.misaligned.toFixed(2)} m ridden more than 15° off the travel direction`);
   }
-  // A junction must slow the rider to walking pace without stopping it.
+  // A junction must slow the bike to walking pace without stopping it, while
+  // the telemetry keeps the simulated speed.
   if (r.junctions > 0 && r.choiceDistance < 1) {
     problems.push(`rider stood still at the junction (${r.choiceDistance.toFixed(2)} m covered)`);
   }
-  if (r.junctions > 0 && r.maxChoosingSpeed > 2.2) {
+  if (r.junctions > 0 && r.maxChoosingTravel > 2.2) {
     problems.push(
-      `junction entered at ${(r.maxChoosingSpeed * 3.6).toFixed(1)} km/h, not at walking pace`,
+      `junction entered at ${(r.maxChoosingTravel * 3.6).toFixed(1)} km/h, not at walking pace`,
+    );
+  }
+  if (r.junctions > 0 && r.minChoosingPhysics < 5) {
+    problems.push(
+      `simulated speed fell to ${(r.minChoosingPhysics * 3.6).toFixed(1)} km/h at a junction`,
     );
   }
   if (problems.length > 0) {

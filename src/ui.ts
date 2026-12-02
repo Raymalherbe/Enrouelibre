@@ -91,6 +91,9 @@ export class Ui {
   private chkTarget = must<HTMLInputElement>('chk-target');
   private slGrade = must<HTMLInputElement>('sl-grade');
   private valGrade = must('val-grade');
+  private turnLeft = must<HTMLButtonElement>('turn-left');
+  private turnStraight = must<HTMLButtonElement>('turn-straight');
+  private turnRight = must<HTMLButtonElement>('turn-right');
 
   private choice = must('choice');
   private choiceButtons = must('choice-buttons');
@@ -125,6 +128,7 @@ export class Ui {
     this.bindSimBar();
     this.bindSettings();
     this.bindChrome();
+    this.setTurns(false, null);
   }
 
   // ------------------------------------------------------------------ picker
@@ -255,9 +259,26 @@ export class Ui {
       this.handlers.onGradeOverride(value);
     });
 
-    must('turn-left').addEventListener('click', () => this.handlers.onTurn('left'));
-    must('turn-right').addEventListener('click', () => this.handlers.onTurn('right'));
-    must('turn-straight').addEventListener('click', () => this.handlers.onTurn('straight'));
+    this.turnLeft.addEventListener('click', () => this.handlers.onTurn('left'));
+    this.turnRight.addEventListener('click', () => this.handlers.onTurn('right'));
+    this.turnStraight.addEventListener('click', () => this.handlers.onTurn('straight'));
+  }
+
+  /**
+   * The arrows are grey while the rider rolls, live at a junction, and the one
+   * locked by the user stays green until he presses it again.
+   */
+  setTurns(choosing: boolean, locked: 'left' | 'straight' | 'right' | null): void {
+    const buttons = {
+      left: this.turnLeft,
+      straight: this.turnStraight,
+      right: this.turnRight,
+    };
+    for (const side of ['left', 'straight', 'right'] as const) {
+      const button = buttons[side];
+      button.disabled = !choosing && locked === null;
+      button.classList.toggle('on', locked === side);
+    }
   }
 
   setRunning(running: boolean): void {

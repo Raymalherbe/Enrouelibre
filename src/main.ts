@@ -40,6 +40,7 @@ let voiceEnabled = false;
 let trainer: TrainerLink = new SimulatedTrainer();
 let region = { lon: DEFAULT_START.lon, lat: DEFAULT_START.lat, radius: 1200 };
 let trackGeo: Array<[number, number]> = [];
+let autoSide: 'left' | 'straight' | 'right' | null = null;
 let trackTimer = 0;
 let lastSpeedAnnounce = 0;
 
@@ -97,7 +98,7 @@ function boot(): void {
       physics.gradeOverride = value;
     },
     onChoose: (index) => ride?.take(index),
-    onTurn: (side) => selectSide(side),
+    onTurn: (side) => setAutoTurn(side),
     onCamera: (settings) => scene.setCameraSettings(settings),
     onQuality: (id) => applyQuality(id),
     onShadows: (on) => {
@@ -279,6 +280,7 @@ function attachRide(edgeId: number, s: number, dir: 1 | -1): void {
     },
   };
   ride = new RideController(graph, hf, physics, listener);
+  ride.setAutoSide(autoSide);
   ride.startAt(edgeId, s, dir);
 }
 
@@ -344,6 +346,7 @@ function loop(): void {
   if (now - lastUiPaint > 90) {
     lastUiPaint = now;
     ui.updateTelemetry(telemetry);
+    ui.setTurns(ride.awaitingChoice, autoSide);
     if (ride.awaitingChoice) ui.updateCountdown(ride.countdownRemaining);
     if (ride.awaitingChoice) ui.setRoadName(ride.roadLabel);
   }
@@ -435,23 +438,25 @@ async function reloadRegion(lat: number, lon: number): Promise<void> {
 // Actions
 // ---------------------------------------------------------------------------
 
-function selectSide(side: 'left' | 'straight' | 'right'): void {
-  if (!ride || !ride.awaitingChoice) {
-    ui.toast('Aucune intersection : continue de pédaler.');
-    return;
-  }
-  const options = ride.options;
-  let best = -1;
-  let bestScore = Infinity;
-  options.forEach((option, index) => {
-    const s = sideOf(option);
-    const score = s === side ? 0 : s === 'straight' ? 1 : 2;
-    if (score < bestScore) {
-      bestScore = score;
-      best = index;
-    }
-  });
-  if (best >= 0) ride.take(best);
+const SIDE_TEXT: Record<'left' | 'straight' | 'right', string> = {
+  left: 'à gauche',
+  straight: 'tout droit',
+  right: 'à droite',
+};
+
+/**
+ * The HUD arrows are a standing instruction: pressing one locks that direction
+ * (green until pressed again). While locked the rider keeps his speed through
+ * junctions and follows the arrow without being asked.
+ */
+function setAutoTurn(side: 'left' | 'straight' | 'right'): void {
+  autoSide = autoSide === side ? null : side;
+  ride?.setAutoSide(autoSide);
+  ui.setTurns(ride?.awaitingChoice ?? false, autoSide);
+  ui.toast(
+    autoSide ? `Direction verrouillée : ${SIDE_TEXT[autoSide]}` : 'Choix à chaque carrefour',
+    2000,
+  );
 }
 
 function applyQuality(id: QualityPreset['id']): void {
@@ -473,6 +478,8 @@ function quitRide(): void {
   started = false;
   physics.running = false;
   ride = null;
+  autoSide = null;
+  ui.setTurns(false, null);
   ui.showHud(false);
   ui.showStart(true);
   ui.setStartBusy(null);

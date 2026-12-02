@@ -72,16 +72,16 @@
             <input id="sl-grade" type="range" min="-12" max="15" step="0.5" value="0" />
           </div>
           <div class="turns">
-            <button id="turn-left">↰ Gauche</button>
-            <button id="turn-straight" class="primary">↑ Tout droit</button>
-            <button id="turn-right">↱ Droite</button>
+            <button id="turn-left" disabled>↰ Gauche</button>
+            <button id="turn-straight" disabled>↑ Tout droit</button>
+            <button id="turn-right" disabled>↱ Droite</button>
           </div>
         </div>
 
         <div id="choice" class="hidden">
           <div id="choice-title">Intersection — choisis ta direction</div>
           <div id="choice-buttons"></div>
-          <div id="choice-hint">Sans choix : tout droit dans <b id="choice-countdown">3</b> s</div>
+          <div id="choice-hint">Sans choix : tout droit dans <b id="choice-countdown">2</b> s</div>
         </div>
 
         <div id="settings" class="panel hidden">
