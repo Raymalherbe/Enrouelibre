@@ -19,6 +19,8 @@ export interface WorldData {
   buildings: RawWay[];
   areas: RawWay[];
   waterways: RawWay[];
+  /** `barrier=*` ways: walls, hedges, fences. */
+  barriers: RawWay[];
   trees: GeoPoint[];
   center: GeoPoint;
   radius: number;
@@ -69,6 +71,7 @@ interface Classified {
   buildings: RawWay[];
   areas: RawWay[];
   waterways: RawWay[];
+  barriers: RawWay[];
 }
 
 /** Sort raw ways into the buckets the 3D world needs. */
@@ -77,6 +80,7 @@ function classify(ways: RawWay[]): Classified {
   const buildings: RawWay[] = [];
   const areas: RawWay[] = [];
   const waterways: RawWay[] = [];
+  const barriers: RawWay[] = [];
 
   for (const way of ways) {
     if (way.coords.length < 2) continue;
@@ -95,6 +99,10 @@ function classify(ways: RawWay[]): Classified {
       waterways.push(way);
       continue;
     }
+    if (tags.barrier && tags.barrier !== 'no') {
+      barriers.push(way);
+      continue;
+    }
     if (isArea && (tags.landuse || tags.leisure || tags['area:highway'] || tags.amenity)) {
       areas.push(way);
       continue;
@@ -103,7 +111,7 @@ function classify(ways: RawWay[]): Classified {
       areas.push(way);
     }
   }
-  return { roads, buildings, areas, waterways };
+  return { roads, buildings, areas, waterways, barriers };
 }
 
 export function buildQuery(lat: number, lon: number, radius: number): string {
@@ -117,6 +125,7 @@ export function buildQuery(lat: number, lon: number, radius: number): string {
   way(around:${r},${lat},${lon})[waterway];
   way(around:${r},${lat},${lon})[natural~"^(water|wood|scrub|grassland|bare_rock|sand|beach|wetland|heath|scree|cliff)$"];
   way(around:${r},${lat},${lon})["area:highway"];
+  way(around:${r},${lat},${lon})[barrier];
   node(around:${r},${lat},${lon})[natural=tree];
 );
 out geom;`;

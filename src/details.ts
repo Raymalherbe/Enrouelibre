@@ -3,14 +3,24 @@
 // Details are bucketed into cells and streamed in/out with distance.
 
 import * as THREE from 'three';
+import {
+  BarrierStyle,
+  barrierStyleOf,
+  buildRoadIndex,
+  clampToRoadside,
+  wallGeometry,
+} from './barriers';
 import { QualityPreset } from './config';
 import { HeightField } from './height';
 import { AreaPoly, LandCover, SURFACE } from './landcover';
 import { LocalProjection, WorldPoint } from './geo';
 import { WorldData } from './osm';
+import { resamplePolyline } from './polyline';
 import { BuildingBox, cameraPoint, CAMERA_MARGIN, Point3 } from './occluders';
 
 const CELL = 300;
+/** Length of a barrier piece attached to one detail cell, in metres. */
+const BARRIER_CHUNK = 72;
 
 interface BuildingItem {
   ring: WorldPoint[];
@@ -26,11 +36,17 @@ interface TreeItem {
   conifer: boolean;
 }
 
+interface BarrierItem {
+  pts: WorldPoint[];
+  style: BarrierStyle;
+}
+
 interface CellData {
   buildings: BuildingItem[];
   trees: TreeItem[];
   waters: AreaPoly[];
   rivers: WorldPoint[][];
+  barriers: BarrierItem[];
 }
 
 interface Cell {
@@ -195,6 +211,12 @@ export class DetailLayer {
   private quality: QualityPreset;
 
   private buildingMaterial = createBuildingMaterial();
+  private barrierMaterial = new THREE.MeshStandardMaterial({
+    vertexColors: true,
+    roughness: 0.95,
+    metalness: 0.02,
+    side: THREE.DoubleSide,
+  });
   private waterMaterial = new THREE.MeshStandardMaterial({
     color: 0x2d5f76,
     roughness: 0.12,
@@ -232,7 +254,7 @@ export class DetailLayer {
     const ensure = (key: string): CellData => {
       let d = this.data.get(key);
       if (!d) {
-        d = { buildings: [], trees: [], waters: [], rivers: [] };
+        d = { buildings: [], trees: [], waters: [], rivers: [], barriers: [] };
         this.data.set(key, d);
       }
       return d;
@@ -285,6 +307,35 @@ export class DetailLayer {
       if (pts.length < 2) continue;
       const mid = pts[Math.floor(pts.length / 2)];
       ensure(cellOf(mid.x, mid.z)).rivers.push(pts);
+    }
+
+    // --- Walls, hedges and fences ------------------------------------------
+    // The road index keeps them off the carriageway: an OSM barrier mapped on
+    // the road axis (or a hedge drawn into the lane) is pushed to the kerb.
+    const roads = buildRoadIndex(world.roads, proj);
+    for (const way of world.barriers ?? []) {
+      const style = barrierStyleOf(way.tags);
+      if (!style) continue;
+      if (way.coords.length < 2) continue;
+      const raw = way.coords.map((c) => proj.toWorld(c.lon, c.lat));
+      const line = clampToRoadside(resamplePolyline(raw, 3), roads);
+      if (line.length < 2) continue;
+
+      // Long ways are split so each piece streams with its own cell.
+      let start = 0;
+      let run = 0;
+      for (let i = 1; i < line.length; i++) {
+        run += Math.hypot(line[i].x - line[i - 1].x, line[i].z - line[i - 1].z);
+        const last = i === line.length - 1;
+        if (run < BARRIER_CHUNK && !last) continue;
+        const chunk = line.slice(start, i + 1);
+        if (chunk.length >= 2) {
+          const mid = chunk[Math.floor(chunk.length / 2)];
+          ensure(cellOf(mid.x, mid.z)).barriers.push({ pts: chunk, style });
+        }
+        start = i;
+        run = 0;
+      }
     }
 
     // --- Trees: OSM nodes + procedural forests ---------------------------
@@ -373,6 +424,7 @@ export class DetailLayer {
 
     this.addBuildings(builder, data.buildings, boxes);
     this.addWater(water, data.waters, data.rivers);
+    this.addBarriers(group, data.barriers, geometries);
 
     if (builder.pos.length > 0) {
       const geometry = builder.toGeometry();
@@ -547,6 +599,39 @@ export class DetailLayer {
     builder.quad(a, b, c, d, [[0, 0], [0, 2.1], [1, 2.1], [1, 0]], doorColor, 0);
   }
 
+  private addBarriers(
+    group: THREE.Group,
+    items: BarrierItem[],
+    geometries: THREE.BufferGeometry[],
+  ): void {
+    if (items.length === 0) return;
+    const positions: number[] = [];
+    const colors: number[] = [];
+    for (const item of items) {
+      const mesh = wallGeometry(item.pts, item.style, (x, z) => this.hf.groundAt(x, z));
+      for (let i = 0; i < mesh.positions.length; i++) {
+        positions.push(mesh.positions[i]);
+        colors.push(mesh.colors[i]);
+      }
+    }
+    if (positions.length === 0) return;
+
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+    geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+    geometry.computeVertexNormals();
+    geometry.computeBoundingSphere();
+    geometries.push(geometry);
+
+    const mesh = new THREE.Mesh(geometry, this.barrierMaterial);
+    mesh.name = 'barriers';
+    mesh.castShadow = true;
+    mesh.receiveShadow = true;
+    mesh.matrixAutoUpdate = false;
+    mesh.updateMatrix();
+    group.add(mesh);
+  }
+
   private addWater(builder: Builder, areas: AreaPoly[], rivers: WorldPoint[][]): void {
     for (const area of areas) {
       const heights = area.ring.map((p) => this.hf.groundAt(p.x, p.z));
@@ -693,6 +778,7 @@ export class DetailLayer {
   dispose(): void {
     this.clear();
     this.buildingMaterial.dispose();
+    this.barrierMaterial.dispose();
     this.waterMaterial.dispose();
     this.trunkGeometry.dispose();
     this.leafGeometry.dispose();

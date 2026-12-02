@@ -70,7 +70,8 @@ const ROAD_WIDTH: Record<string, number> = {
   bridleway: 2.4,
 };
 
-function roadWidth(tags: Record<string, string>): number {
+/** Carriageway width of an OSM road way, from `width` or the highway class. */
+export function roadWidth(tags: Record<string, string>): number {
   const tagged = Number.parseFloat(tags.width ?? '');
   if (Number.isFinite(tagged) && tagged > 1 && tagged < 40) return tagged;
   return ROAD_WIDTH[tags.highway] ?? 5;

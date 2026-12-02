@@ -4,34 +4,7 @@
 import * as THREE from 'three';
 import { HeightField } from './height';
 import { RoadGraph, GraphEdge } from './graph';
-import { WorldPoint } from './geo';
-
-interface Resampled {
-  pts: WorldPoint[];
-}
-
-function resample(points: WorldPoint[], step: number): WorldPoint[] {
-  if (points.length === 0) return [];
-  const out: WorldPoint[] = [{ ...points[0] }];
-  let carry = 0;
-  for (let i = 1; i < points.length; i++) {
-    const a = points[i - 1];
-    const b = points[i];
-    const segLen = Math.hypot(b.x - a.x, b.z - a.z);
-    if (segLen < 1e-4) continue;
-    let d = step - carry;
-    while (d <= segLen) {
-      const t = d / segLen;
-      out.push({ x: a.x + (b.x - a.x) * t, z: a.z + (b.z - a.z) * t });
-      d += step;
-    }
-    carry = segLen - (d - step);
-  }
-  const last = points[points.length - 1];
-  const tail = out[out.length - 1];
-  if (Math.hypot(last.x - tail.x, last.z - tail.z) > 0.5) out.push({ ...last });
-  return out;
-}
+import { resamplePolyline } from './polyline';
 
 const PAVED = new Set([
   'motorway',
@@ -113,8 +86,8 @@ export class RoadLayer {
     colors: number[],
     indices: number[],
   ): void {
-    const samples: Resampled = { pts: resample(edge.pts, 3) };
-    if (samples.pts.length < 2) return;
+    const pts = resamplePolyline(edge.pts, 3);
+    if (pts.length < 2) return;
 
     const paved = PAVED.has(edge.highway);
     const tone = paved
@@ -125,7 +98,6 @@ export class RoadLayer {
     const b = paved ? tone * 1.06 : tone - 0.08;
 
     const base = positions.length / 3;
-    const pts = samples.pts;
     const half = edge.width / 2;
 
     for (let i = 0; i < pts.length; i++) {

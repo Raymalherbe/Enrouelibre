@@ -7,6 +7,13 @@
 // No browser and no Three.js: the ride controller, the road graph and the
 // camera clamp maths are pure TypeScript. Run with `npm run test:headless`.
 
+import {
+  barrierStyleOf,
+  buildRoadIndex,
+  clampToRoadside,
+  ROAD_CLEARANCE,
+  wallGeometry,
+} from '../src/barriers';
 import { deckFor } from '../src/decks';
 import { angleDiffDeg, bearingXZ, LocalProjection } from '../src/geo';
 import { RoadGraph } from '../src/graph';
@@ -398,6 +405,97 @@ function runBridgeDeckCheck(): void {
   );
 }
 
+/**
+ * Walls, hedges and fences: only real barrier types get a volume, and every
+ * volume is pushed off the carriageway and stays on the ground.
+ */
+function runBarrierChecks(): void {
+  const hedge = barrierStyleOf({ barrier: 'hedge' });
+  if (!hedge || hedge.kind !== 'hedge') throw new Error('clôture : haie non reconnue');
+  const wall = barrierStyleOf({ barrier: 'wall', height: '2.6' });
+  if (!wall || wall.kind !== 'wall' || Math.abs(wall.height - 2.6) > 1e-6) {
+    throw new Error(`clôture : muret mal interprété (${JSON.stringify(wall)})`);
+  }
+  const fence = barrierStyleOf({ barrier: 'fence' });
+  if (!fence || fence.kind !== 'fence' || fence.thickness > 0.3) {
+    throw new Error('clôture : barrière non reconnue ou trop épaisse');
+  }
+  for (const value of ['gate', 'bollard', 'no', 'entrance']) {
+    if (barrierStyleOf({ barrier: value }) !== null) {
+      throw new Error(`clôture : « ${value} » ne devrait pas produire de mur`);
+    }
+  }
+  if (barrierStyleOf({ highway: 'residential' }) !== null) {
+    throw new Error('clôture : une route sans barrier a produit un mur');
+  }
+
+  // A barrier mapped on the road axis must end up outside the carriageway.
+  const roads = buildRoadIndex(
+    ways([{ id: 40, pts: [[-80, 0], [80, 0]], tags: { highway: 'residential' } }]),
+    PROJ,
+  );
+  const hit = roads.nearest(0, 0);
+  if (!hit) throw new Error('clôture : aucune route indexée');
+  const limit = hit.half + ROAD_CLEARANCE;
+  const onAxis = clampToRoadside(
+    [{ x: -20, z: 0 }, { x: 0, z: 0 }, { x: 20, z: 0 }],
+    roads,
+  );
+  for (const p of onAxis) {
+    if (Math.abs(p.z) < limit - 1e-3) {
+      throw new Error(`clôture : point resté à ${p.z.toFixed(2)} m de l’axe (minimum ${limit})`);
+    }
+  }
+  const inside = clampToRoadside([{ x: 0, z: 1.2 }], roads);
+  if (Math.abs(inside[0].z) < limit - 1e-3) {
+    throw new Error('clôture : une haie tracée dans la voie n’a pas été repoussée');
+  }
+  const kept = clampToRoadside([{ x: 0, z: 12 }], roads);
+  if (kept[0].z !== 12) {
+    throw new Error(`clôture : un mur déjà hors chaussée a bougé (z=${kept[0].z})`);
+  }
+
+  // The extruded volume must start under the ground, stop at the style height
+  // and never reach the carriageway.
+  const flat = () => 100;
+  const line = onAxis;
+  const mesh = wallGeometry(line, wall, flat);
+  if (mesh.positions.length === 0 || mesh.positions.length % 9 !== 0) {
+    throw new Error('clôture : géométrie vide ou incomplète');
+  }
+  if (mesh.positions.length !== mesh.colors.length) {
+    throw new Error('clôture : couleurs et positions désynchronisées');
+  }
+  for (let i = 0; i < mesh.positions.length; i += 3) {
+    const y = mesh.positions[i + 1];
+    const z = mesh.positions[i + 2];
+    if (!Number.isFinite(y) || !Number.isFinite(z)) throw new Error('clôture : NaN dans la géométrie');
+    if (Math.abs(z) < hit.half) {
+      throw new Error(`clôture : un sommet empiète sur la chaussée (z=${Math.abs(z).toFixed(2)} m)`);
+    }
+    if (y < 100 - 0.55) throw new Error(`clôture : base à ${y.toFixed(2)} m, non enterrée`);
+    if (y > 100 + wall.height + 0.05) {
+      throw new Error(`clôture : sommet à ${y.toFixed(2)} m, au-dessus de la hauteur du muret`);
+    }
+  }
+
+  // On a slope the wall must still hug the ground at both of its ends.
+  const slope = (x: number) => 100 + x * 0.2;
+  const sloped = wallGeometry([{ x: 0, z: 0 }, { x: 10, z: 0 }], wall, slope);
+  for (let i = 0; i < sloped.positions.length; i += 3) {
+    const x = sloped.positions[i];
+    const y = sloped.positions[i + 1];
+    const ground = slope(x);
+    if (y < ground - 0.55 || y > ground + wall.height + 0.05) {
+      throw new Error(`clôture : mur décollé du terrain en pente (y=${y.toFixed(2)} pour ${ground.toFixed(2)})`);
+    }
+  }
+
+  console.log(
+    `clôtures : OK (haie, muret 2,6 m, barrière, portails ignorés, muret à ${limit.toFixed(2)} m de l’axe, volume enterré et collé à la pente)`,
+  );
+}
+
 function runOcclusionChecks(): void {
   const boxes: BuildingBox[] = [
     { minX: 2, maxX: 9, minY: 0, maxY: 12, minZ: -4, maxZ: 4 },
@@ -493,6 +591,7 @@ for (const r of results) {
 runOcclusionChecks();
 runLockedDirectionCheck();
 runBridgeDeckCheck();
+runBarrierChecks();
 
 // A 90° corner drawn as a single OSM vertex makes the tangent jump in one
 // frame, so a couple of frames of lag is unavoidable there. What must never

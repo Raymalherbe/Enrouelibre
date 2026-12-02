@@ -7,8 +7,9 @@
 
 import * as THREE from 'three';
 import { BridgeDeck, deckFor, DECK_SIDE } from './decks';
-import { GraphEdge, RoadGraph } from './graph';
+import { RoadGraph } from './graph';
 import { HeightField } from './height';
+import { tangentAt } from './polyline';
 
 /** Deck slab top, below the road ribbon (which sits at deck + 0.22). */
 const DECK_TOP = 0.16;
@@ -27,17 +28,6 @@ interface Point3 {
   x: number;
   y: number;
   z: number;
-}
-
-function tangentAt(pts: { x: number; z: number }[], i: number): { x: number; z: number } {
-  const prev = pts[Math.max(0, i - 1)];
-  const next = pts[Math.min(pts.length - 1, i + 1)];
-  let tx = next.x - prev.x;
-  let tz = next.z - prev.z;
-  const len = Math.hypot(tx, tz) || 1;
-  tx /= len;
-  tz /= len;
-  return { x: tx, z: tz };
 }
 
 export class BridgeLayer {
@@ -70,7 +60,7 @@ export class BridgeLayer {
       const deck = deckFor(edge, (x, z) => hf.groundAt(x, z), DECK_SIDE);
       if (!deck) continue;
       decks.push(deck);
-      this.addDeck(edge, deck, positions, colors);
+      this.addDeck(deck, positions, colors);
     }
 
     if (positions.length > 0) {
@@ -93,12 +83,7 @@ export class BridgeLayer {
     return decks;
   }
 
-  private addDeck(
-    edge: GraphEdge,
-    deck: BridgeDeck,
-    positions: number[],
-    colors: number[],
-  ): void {
+  private addDeck(deck: BridgeDeck, positions: number[], colors: number[]): void {
     const pts = deck.pts;
     const half = deck.halfWidth;
     const topAt = (i: number) =>
@@ -151,7 +136,6 @@ export class BridgeLayer {
       }
     }
 
-    void edge;
   }
 
   dispose(): void {
