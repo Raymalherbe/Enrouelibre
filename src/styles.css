@@ -324,23 +324,46 @@ button.icon {
   accent-color: #9ee83f;
 }
 
-.turns {
+/* ------------------------ flèches de direction ------------------------ */
+
+/* Hors des panneaux, au-dessus d'eux : elles restent accessibles au pouce et
+   jamais recouvertes par le panneau de carrefour ou la carte. */
+#turns {
+  position: absolute;
+  left: 50%;
+  bottom: calc(10px + var(--safe-b));
+  transform: translateX(-50%);
+  width: min(360px, calc(100vw - 20px - var(--safe-l) - var(--safe-r)));
   display: flex;
   gap: 6px;
-  margin-top: 8px;
+  padding: 6px;
+  border-radius: 16px;
+  z-index: 26;
 }
 
-.turns button {
+#turns button {
   flex: 1;
-  font-size: 12px;
-  padding: 8px 6px;
+  min-height: 48px;
+  font-size: 13px;
+  padding: 8px 4px;
+  white-space: nowrap;
 }
 
-.turns button:disabled {
+#turns button:disabled {
   opacity: 0.3;
 }
 
-.turns button.on {
+/* Grise mais active : la direction peut être verrouillée à tout moment. */
+#turns button.idle {
+  opacity: 0.55;
+}
+
+/* À un carrefour, les flèches s'allument sans imposer de choix. */
+#turns button.live {
+  border-color: rgba(182, 242, 74, 0.55);
+}
+
+#turns button.on {
   background: linear-gradient(150deg, #c9ff5e, #8ee026);
   color: #10220a;
   border-color: transparent;
@@ -405,7 +428,8 @@ button.icon {
 #choice {
   position: absolute;
   left: 50%;
-  bottom: calc(14px + var(--safe-b));
+  bottom: calc(84px + var(--safe-b));
+  z-index: 24;
   transform: translateX(-50%);
   width: min(620px, 92vw);
   padding: 12px;
@@ -860,5 +884,18 @@ code {
   .picker {
     width: min(320px, calc(100vw - 24px));
     padding: 12px;
+  }
+}
+
+/* Écran étroit : une bande est réservée en bas pour les flèches, les panneaux
+   de simulation et de carte remontent au-dessus. */
+@media (max-width: 1000px) {
+  #sim,
+  #map-panel {
+    bottom: calc(78px + var(--safe-b));
+  }
+
+  #turns {
+    width: min(460px, calc(100vw - 16px - var(--safe-l) - var(--safe-r)));
   }
 }

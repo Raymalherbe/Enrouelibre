@@ -265,8 +265,9 @@ export class Ui {
   }
 
   /**
-   * The arrows are grey while the rider rolls, live at a junction, and the one
-   * locked by the user stays green until he presses it again.
+   * The arrows are usable for the whole ride: a muted arrow is idle, a bright
+   * one is live at a junction, and the direction locked by the user stays green
+   * until he presses it again — even when the next junction offers no choice.
    */
   setTurns(choosing: boolean, locked: 'left' | 'straight' | 'right' | null): void {
     const buttons = {
@@ -276,8 +277,15 @@ export class Ui {
     };
     for (const side of ['left', 'straight', 'right'] as const) {
       const button = buttons[side];
-      button.disabled = !choosing && locked === null;
+      // Never disabled: a direction can be locked at any time, from the very
+      // start and between junctions, so a panel can no longer keep the arrows
+      // out of reach on a phone.
+      button.disabled = false;
       button.classList.toggle('on', locked === side);
+      button.classList.toggle('idle', locked !== side && !choosing);
+      button.classList.toggle('live', locked !== side && choosing);
+      button.setAttribute('aria-pressed', locked === side ? 'true' : 'false');
+      button.title = locked === side ? 'Appuie pour déverrouiller' : 'Verrouiller cette direction';
     }
   }
 

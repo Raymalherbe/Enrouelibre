@@ -71,11 +71,16 @@
             <label>Pente simulée <b id="val-grade">0 %</b></label>
             <input id="sl-grade" type="range" min="-12" max="15" step="0.5" value="0" />
           </div>
-          <div class="turns">
-            <button id="turn-left" disabled>↰ Gauche</button>
-            <button id="turn-straight" disabled>↑ Tout droit</button>
-            <button id="turn-right" disabled>↱ Droite</button>
-          </div>
+        </div>
+
+        <!-- Flèches de direction : disponibles pendant tout le roulage, hors
+             des panneaux, pour rester accessibles au pouce sur mobile. -->
+        <div id="turns" class="panel">
+          <button id="turn-left" class="idle" title="Verrouiller cette direction">↰ Gauche</button>
+          <button id="turn-straight" class="idle" title="Verrouiller cette direction">
+            ↑ Tout droit
+          </button>
+          <button id="turn-right" class="idle" title="Verrouiller cette direction">↱ Droite</button>
         </div>
 
         <div id="choice" class="hidden">
