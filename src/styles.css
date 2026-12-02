@@ -889,7 +889,7 @@ code {
 
 /* Écran étroit : une bande est réservée en bas pour les flèches, les panneaux
    de simulation et de carte remontent au-dessus. */
-@media (max-width: 1000px) {
+@media (max-width: 1100px) {
   #sim,
   #map-panel {
     bottom: calc(78px + var(--safe-b));
