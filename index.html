@@ -13,8 +13,8 @@
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <link rel="manifest" href="/Enrouelibre/manifest.webmanifest" />
     <link rel="icon" href="/Enrouelibre/icon.svg" type="image/svg+xml" />
-    <script type="module" crossorigin src="/Enrouelibre/assets/index-Q6Baz_1O.js"></script>
-    <link rel="stylesheet" crossorigin href="/Enrouelibre/assets/index-BMn4JaRq.css">
+    <script type="module" crossorigin src="/Enrouelibre/assets/index-Dy8_NtQg.js"></script>
+    <link rel="stylesheet" crossorigin href="/Enrouelibre/assets/index-AYyfmPRt.css">
   </head>
   <body>
     <div id="app">
@@ -127,6 +127,7 @@
         <div id="region-loading" class="hidden">
           <div class="spinner"></div>
           <p id="region-loading-text">Chargement de la zone suivante…</p>
+          <div id="region-bar" class="loadbar hidden"><i id="region-fill"></i></div>
         </div>
         <div id="rotate-hint" class="hidden">↻ Passe ton téléphone en paysage pour l'expérience complète</div>
       </div>
@@ -156,7 +157,11 @@
           <p class="hint">
             Routes et carte : © OpenStreetMap (ODbL). Relief : SRTM via AWS Terrain Tiles.
           </p>
-          <div id="boot-status">Initialisation…</div>
+          <div class="boot-line">
+            <span id="boot-status">Initialisation…</span>
+            <b id="boot-percent"></b>
+          </div>
+          <div id="boot-bar" class="loadbar hidden"><i id="boot-fill"></i></div>
         </div>
       </div>
     </div>
