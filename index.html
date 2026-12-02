@@ -1,0 +1,165 @@
+<!doctype html>
+<html lang="fr">
+  <head>
+    <meta charset="utf-8" />
+    <title>Home Trainer 3D — routes réelles</title>
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover"
+    />
+    <meta name="theme-color" content="#0b0f14" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <link rel="manifest" href="/Enrouelibre/manifest.webmanifest" />
+    <link rel="icon" href="/Enrouelibre/icon.svg" type="image/svg+xml" />
+    <script type="module" crossorigin src="/Enrouelibre/assets/index-BePAhZRi.js"></script>
+    <link rel="stylesheet" crossorigin href="/Enrouelibre/assets/index-BMn4JaRq.css">
+  </head>
+  <body>
+    <div id="app">
+      <canvas id="gl"></canvas>
+
+      <!-- ================= HUD de roulage ================= -->
+      <div id="hud" class="hidden">
+        <div id="stats">
+          <div class="stat stat-main">
+            <span id="st-speed">0,0</span><small>km/h</small>
+          </div>
+          <div class="stat"><span id="st-power">0</span><small>W</small></div>
+          <div class="stat"><span id="st-cadence">0</span><small>rpm</small></div>
+          <div class="stat"><span id="st-grade">0,0</span><small>% pente</small></div>
+          <div class="stat"><span id="st-alt">0</span><small>m alt.</small></div>
+          <div class="stat"><span id="st-dist">0,00</span><small>km</small></div>
+          <div class="stat"><span id="st-time">0:00</span><small>temps</small></div>
+          <div class="stat"><span id="st-gain">0</span><small>m D+</small></div>
+        </div>
+
+        <div id="topright">
+          <button id="btn-voice" class="icon" title="Consignes vocales">🔈</button>
+          <button id="btn-settings" class="icon" title="Réglages">⚙</button>
+          <button id="btn-map-toggle" class="icon" title="Carte">🗺</button>
+          <button id="btn-fullscreen" class="icon" title="Plein écran">⛶</button>
+        </div>
+
+        <div id="road-badge"><span id="road-name">—</span></div>
+
+        <div id="map-panel">
+          <div id="map"></div>
+          <button id="map-collapse" title="Réduire la carte">▸</button>
+        </div>
+
+        <div id="sim" class="panel">
+          <div class="sim-top">
+            <button id="sim-play" class="primary play" title="Démarrer / pause">▶</button>
+            <button id="sim-stop" title="Arrêt">⏹</button>
+            <button id="sim-slower" class="step" title="Moins de puissance">−</button>
+            <button id="sim-faster" class="step" title="Plus de puissance">＋</button>
+            <div class="sim-readout">
+              <b id="sim-power">160 W</b><span id="sim-mode">puissance libre</span>
+            </div>
+          </div>
+          <div class="slider-row">
+            <label>Puissance <b id="val-power">160 W</b></label>
+            <input id="sl-power" type="range" min="0" max="600" step="5" value="160" />
+          </div>
+          <div class="slider-row">
+            <label>Vitesse cible <b id="val-speed">25 km/h</b></label>
+            <input id="sl-speed" type="range" min="5" max="60" step="1" value="25" />
+          </div>
+          <label class="chk"><input id="chk-target" type="checkbox" /> Vitesse imposée</label>
+          <div class="slider-row">
+            <label>Pente simulée <b id="val-grade">0 %</b></label>
+            <input id="sl-grade" type="range" min="-12" max="15" step="0.5" value="0" />
+          </div>
+          <div class="turns">
+            <button id="turn-left">↰ Gauche</button>
+            <button id="turn-straight" class="primary">↑ Tout droit</button>
+            <button id="turn-right">↱ Droite</button>
+          </div>
+        </div>
+
+        <div id="choice" class="hidden">
+          <div id="choice-title">Intersection — choisis ta direction</div>
+          <div id="choice-buttons"></div>
+          <div id="choice-hint">Sans choix : tout droit dans <b id="choice-countdown">3</b> s</div>
+        </div>
+
+        <div id="settings" class="panel hidden">
+          <div class="panel-head">
+            <h2>Réglages</h2>
+            <button id="settings-close" class="icon">✕</button>
+          </div>
+          <div class="slider-row">
+            <label>Qualité graphique</label>
+            <div class="seg" id="quality-seg">
+              <button data-q="low">Basse</button>
+              <button data-q="medium" class="on">Moyenne</button>
+              <button data-q="high">Haute</button>
+            </div>
+          </div>
+          <div class="slider-row">
+            <label>Caméra — recul <b id="val-camdist">5,5 m</b></label>
+            <input id="sl-camdist" type="range" min="2.5" max="12" step="0.1" value="5.5" />
+          </div>
+          <div class="slider-row">
+            <label>Caméra — hauteur <b id="val-camheight">2,1 m</b></label>
+            <input id="sl-camheight" type="range" min="0.8" max="6" step="0.1" value="2.1" />
+          </div>
+          <div class="slider-row">
+            <label>Caméra — angle <b id="val-campitch">8°</b></label>
+            <input id="sl-campitch" type="range" min="-10" max="30" step="1" value="8" />
+          </div>
+          <div class="slider-row">
+            <label>Champ de vision <b id="val-fov">68°</b></label>
+            <input id="sl-fov" type="range" min="50" max="90" step="1" value="68" />
+          </div>
+          <label class="chk"><input id="chk-shadows" type="checkbox" /> Ombres du soleil</label>
+          <button id="btn-trainer" class="wide">Connecter un home trainer Bluetooth (FTMS)</button>
+          <p class="hint" id="trainer-status">
+            Simulation sans matériel active. La connexion Bluetooth FTMS est préparée dans le code
+            (voir <code>src/trainer.ts</code>) mais expérimentale.
+          </p>
+          <button id="btn-quit" class="wide danger">Changer de point de départ</button>
+        </div>
+
+        <div id="toast"></div>
+        <div id="region-loading" class="hidden">
+          <div class="spinner"></div>
+          <p id="region-loading-text">Chargement de la zone suivante…</p>
+        </div>
+        <div id="rotate-hint" class="hidden">↻ Passe ton téléphone en paysage pour l'expérience complète</div>
+      </div>
+
+      <!-- ================= Écran de départ ================= -->
+      <div id="start">
+        <div id="pick-map"></div>
+        <div class="picker">
+          <h1>Home Trainer <b>3D</b></h1>
+          <p class="tagline">Pédale sur les vraies routes du monde, avec le vrai relief.</p>
+          <div class="search">
+            <input id="search-input" type="search" placeholder="Ville, village, col…" />
+            <button id="btn-search">Chercher</button>
+          </div>
+          <div id="search-results"></div>
+          <div class="row">
+            <button id="btn-geoloc">📍 Ma position</button>
+            <button id="btn-default">⭐ Alpe d'Huez</button>
+          </div>
+          <label class="chk"><input id="chk-sense" type="checkbox" /> Inverser le sens de départ</label>
+          <div class="slider-row">
+            <label>Rayon de chargement <b id="val-radius">1,2 km</b></label>
+            <input id="sl-radius" type="range" min="600" max="2500" step="100" value="1200" />
+          </div>
+          <p id="pick-info">Touche la carte pour placer le départ.</p>
+          <button id="btn-start" class="wide primary" disabled>Démarrer la balade</button>
+          <p class="hint">
+            Routes et carte : © OpenStreetMap (ODbL). Relief : SRTM via AWS Terrain Tiles.
+          </p>
+          <div id="boot-status">Initialisation…</div>
+        </div>
+      </div>
+    </div>
+
+  </body>
+</html>
