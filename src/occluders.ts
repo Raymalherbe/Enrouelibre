@@ -102,6 +102,11 @@ export interface Point3 {
  * Wanted camera position, pulled in front of the first building between the
  * rider and that position. Wall faces keep a margin so near clipping planes and
  * the wall itself never fill the screen.
+ *
+ * Shorter than the minimum framing distance, the camera slides *up* the wall
+ * rather than backing through it: the wall is closer than that minimum, so
+ * keeping the fraction would bury the camera inside the façade and fill the
+ * screen with a wall.
  */
 export function cameraPoint(
   boxes: readonly BuildingBox[],
@@ -115,11 +120,26 @@ export function cameraPoint(
 ): Point3 {
   const hit = firstBlocked(boxes, ax, ay, az, bx, by, bz, margin);
   if (hit === null) return { x: bx, y: by, z: bz };
+
   const distance = Math.hypot(bx - ax, by - ay, bz - az);
-  const keep = Math.max(MIN_CAMERA_FRACTION, hit - margin / Math.max(distance, 0.001));
+  const safe = Math.max(0.02, hit - margin / Math.max(distance, 0.001));
+  if (safe >= MIN_CAMERA_FRACTION) {
+    return {
+      x: ax + (bx - ax) * safe,
+      y: ay + (by - ay) * safe,
+      z: az + (bz - az) * safe,
+    };
+  }
+
+  const ground = Math.hypot(bx - ax, bz - az);
+  const keepX = ax + (bx - ax) * safe;
+  const keepZ = az + (bz - az) * safe;
+  const reach = MIN_CAMERA_FRACTION * distance;
+  const horizontal = ground * safe;
+  const rise = Math.sqrt(Math.max(0, reach * reach - horizontal * horizontal));
   return {
-    x: ax + (bx - ax) * keep,
-    y: ay + (by - ay) * keep,
-    z: az + (bz - az) * keep,
+    x: keepX,
+    y: ay + rise * (by >= ay ? 1 : -1),
+    z: keepZ,
   };
 }

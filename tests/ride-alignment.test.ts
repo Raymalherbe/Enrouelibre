@@ -261,7 +261,29 @@ function runOcclusionChecks(): void {
     throw new Error(`occlusion: a clear view was shortened to x=${free.x.toFixed(2)}`);
   }
 
-  console.log('occlusion caméra : OK (mur, toit, dos tourné, deux murs alignés, recul)');
+  // Tight alley at the longest pull-back: the façade is closer than the 20 %
+  // minimum. Backing up to that minimum would bury the camera in the wall, so
+  // it must stay in front of the façade and rise above the rider's head.
+  const tight: BuildingBox[] = [{ minX: 1, maxX: 30, minY: 90, maxY: 130, minZ: -8, maxZ: 8 }];
+  const squeezed = cameraPoint(tight, 0, 101.35, 0, 12, 102.7, 0);
+  if (squeezed.x > 1) {
+    throw new Error(
+      `occlusion: camera kept at x=${squeezed.x.toFixed(2)}, inside the façade (x=1)`,
+    );
+  }
+  if (squeezed.y < 101.35 + 1.5) {
+    throw new Error(
+      `occlusion: camera only lifted to y=${squeezed.y.toFixed(2)}, at the rider's head`,
+    );
+  }
+  const reach = Math.hypot(squeezed.x, squeezed.y - 101.35, squeezed.z);
+  if (Math.abs(reach - 2.4) > 0.05) {
+    throw new Error(`occlusion: camera settled ${reach.toFixed(2)} m from the rider, not 2.4 m`);
+  }
+
+  console.log(
+    'occlusion caméra : OK (mur, toit, dos tourné, deux murs alignés, recul, ruelle étroite)',
+  );
 }
 
 const results = cases.map(runCase);
