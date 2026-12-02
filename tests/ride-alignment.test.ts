@@ -1,0 +1,327 @@
+// Headless regression test for the two reported problems:
+//   1. the cyclist must keep facing the direction it actually travels, even in
+//      sharp bends inside a road and when crossing a junction (it used to slide
+//      sideways there);
+//   2. the chase camera must never end up inside a building.
+//
+// No browser and no Three.js: the ride controller, the road graph and the
+// camera clamp maths are pure TypeScript. Run with `npm run test:headless`.
+
+import { angleDiffDeg, bearingXZ, LocalProjection } from '../src/geo';
+import { RoadGraph } from '../src/graph';
+import { HeightField } from '../src/height';
+import { RidePhysics } from '../src/physics';
+import { RideController } from '../src/ride';
+import type { RawWay } from '../src/osm';
+import { BuildingBox, cameraPoint, firstBlocked } from '../src/occluders';
+
+const PROJ = new LocalProjection(6.0303, 45.0553);
+const DT = 1 / 60;
+const GROUND = 100;
+
+type WayDef = { id: number; pts: [number, number][]; tags?: Record<string, string> };
+
+function ways(defs: WayDef[]): RawWay[] {
+  return defs.map((def) => ({
+    id: def.id,
+    tags: def.tags ?? { highway: 'residential' },
+    coords: def.pts.map(([x, z]) => PROJ.toGeo(x, z)),
+  }));
+}
+
+interface CaseDef {
+  name: string;
+  defs: WayDef[];
+  /** World point to start near. */
+  start: [number, number];
+  /** Heading the rider should start with, degrees. */
+  heading: number;
+  /** 'sharpest' takes the sharpest offered turn, 'straight' keeps going straight. */
+  steer: 'sharpest' | 'straight';
+  seconds: number;
+}
+
+interface CaseResult {
+  name: string;
+  frames: number;
+  distance: number;
+  junctions: number;
+  sharpTurns: number;
+  maxError: number;
+  meanError: number;
+  maxSlip: number;
+  /** Metres ridden while more than 15° away from the travel direction. */
+  misaligned: number;
+}
+
+function runCase(def: CaseDef): CaseResult {
+  const graph = RoadGraph.build(ways(def.defs), PROJ);
+  const hf = new HeightField(
+    { sample: () => GROUND } as unknown as ConstructorParameters<typeof HeightField>[0],
+    PROJ,
+  );
+  const physics = new RidePhysics();
+  physics.running = true;
+  physics.targetMode = true;
+  physics.targetSpeedKmh = 24;
+  physics.speed = 6;
+
+  let junctions = 0;
+  const ride = new RideController(graph, hf, physics, {
+    onIntersection: () => {
+      junctions++;
+    },
+    onIntersectionCleared: () => {},
+    onRoadChanged: () => {},
+  });
+
+  const near = graph.nearest({ x: def.start[0], z: def.start[1] });
+  if (!near) throw new Error(`${def.name}: no road near the start point`);
+  const dir: 1 | -1 = Math.abs(angleDiffDeg(near.pose.bearing, def.heading)) < 90 ? 1 : -1;
+  ride.startAt(near.edgeId, near.s, dir);
+
+  let prevX = ride.position.x;
+  let prevZ = ride.position.z;
+  let maxError = 0;
+  let sumError = 0;
+  let sumStep = 0;
+  let maxSlip = 0;
+  let misaligned = 0;
+  let distance = 0;
+  let sharpTurns = 0;
+
+  const frames = Math.round(def.seconds / DT);
+  for (let i = 0; i < frames; i++) {
+    if (ride.awaitingChoice) {
+      const options = ride.options;
+      let index = 0;
+      let sharpest = 0;
+      options.forEach((option, k) => {
+        if (Math.abs(option.delta) > Math.abs(options[sharpest].delta)) sharpest = k;
+      });
+      if (def.steer === 'sharpest' && Math.abs(options[sharpest].delta) >= 45) {
+        index = sharpest;
+        sharpTurns++;
+      }
+      ride.take(index);
+    }
+
+    physics.update(DT, 0, GROUND);
+    const pose = ride.update(DT);
+
+    const dx = pose.x - prevX;
+    const dz = pose.z - prevZ;
+    const step = Math.hypot(dx, dz);
+    if (step > 0.02) {
+      // The bike's forward axis must point along the distance actually covered.
+      const travel = bearingXZ(dx, dz);
+      const error = Math.abs(angleDiffDeg(pose.bearing, travel));
+      maxError = Math.max(maxError, error);
+      maxSlip = Math.max(maxSlip, Math.sin((error * Math.PI) / 180));
+      if (error > 15) misaligned += step;
+      sumError += error * step;
+      sumStep += step;
+      distance += step;
+    }
+    prevX = pose.x;
+    prevZ = pose.z;
+  }
+
+  return {
+    name: def.name,
+    frames,
+    distance,
+    junctions,
+    sharpTurns,
+    maxError,
+    meanError: sumStep > 0 ? sumError / sumStep : 0,
+    maxSlip,
+    misaligned,
+  };
+}
+
+const cases: CaseDef[] = [
+  {
+    // A single OSM way with a right-angle kink: no junction, just a sharp bend.
+    name: 'virage 90° dans une route',
+    defs: [{ id: 1, pts: [[-60, 0], [60, 0], [60, -70]] }],
+    start: [-50, 0],
+    heading: 90,
+    steer: 'straight',
+    seconds: 22,
+  },
+  {
+    // Hairpin inside one way (tight radius, ~150° direction change).
+    name: 'épingle serrée',
+    defs: [{ id: 2, pts: [[-60, 20], [40, 20], [62, 26], [58, 38], [30, 36], [-20, 34]] }],
+    start: [-50, 20],
+    heading: 90,
+    steer: 'straight',
+    seconds: 24,
+  },
+  {
+    // T junction: the rider turns left onto the branch.
+    name: 'carrefour en T (virage)',
+    defs: [
+      { id: 3, pts: [[-80, 0], [0, 0], [80, 0]] },
+      { id: 4, pts: [[0, 0], [0, 80]] },
+    ],
+    start: [-60, 0],
+    heading: 90,
+    steer: 'sharpest',
+    seconds: 20,
+  },
+  {
+    // Cross junction: sharpest option is a 90° turn across oncoming traffic.
+    name: 'croisement en croix (90°)',
+    defs: [
+      { id: 5, pts: [[-80, 0], [0, 0], [80, 0]] },
+      { id: 6, pts: [[0, -80], [0, 0], [0, 80]] },
+    ],
+    start: [-60, 0],
+    heading: 90,
+    steer: 'sharpest',
+    seconds: 20,
+  },
+  {
+    // Oblique crossing: gentler than 90°, so the blend is exercised too.
+    name: 'croisement oblique (~55°)',
+    defs: [
+      { id: 7, pts: [[-80, 0], [0, 0], [80, 0]] },
+      { id: 8, pts: [[-55, -78], [0, 0], [55, 78]] },
+    ],
+    start: [-60, 0],
+    heading: 90,
+    steer: 'sharpest',
+    seconds: 20,
+  },
+  {
+    // Crossing straight on, then the next junction, 25 s of rolling.
+    name: 'traversée tout droit',
+    defs: [
+      { id: 9, pts: [[-60, 0], [0, 0], [60, 0], [120, 0]] },
+      { id: 10, pts: [[0, -60], [0, 0], [0, 60]] },
+      { id: 11, pts: [[60, -60], [60, 0], [60, 60]] },
+    ],
+    start: [-50, 0],
+    heading: 90,
+    steer: 'straight',
+    seconds: 26,
+  },
+];
+
+function runOcclusionChecks(): void {
+  const boxes: BuildingBox[] = [
+    { minX: 2, maxX: 9, minY: 0, maxY: 12, minZ: -4, maxZ: 4 },
+    { minX: 20, maxX: 28, minY: 0, maxY: 9, minZ: -4, maxZ: 4 },
+  ];
+
+  // Line of sight straight into the first façade: the camera must stop before it.
+  const hit = firstBlocked(boxes, 0, 1.4, 0, 6, 2.1, 0, 0.5);
+  if (hit === null) throw new Error('occlusion: the wall between rider and camera was missed');
+  const camX = 0 + (6 - 0) * hit;
+  if (camX > 2) {
+    throw new Error(`occlusion: camera ends at x=${camX.toFixed(2)}, inside the wall at x=2`);
+  }
+
+  // Same segment raised above the roof: the view is clear.
+  if (firstBlocked(boxes, 0, 30, 0, 6, 32, 0, 0.5) !== null) {
+    throw new Error('occlusion: a segment above the roofs was flagged as blocked');
+  }
+
+  // Looking away from the building: clear.
+  if (firstBlocked(boxes, 0, 1.4, 0, -6, 2.1, 0, 0.5) !== null) {
+    throw new Error('occlusion: a segment looking away from the building was blocked');
+  }
+
+  // Nearest of two aligned boxes wins.
+  // Array order must not win: the nearest façade along the ray is the one at x=2.
+  const nearest = firstBlocked(
+    [{ minX: 10, maxX: 12, minY: 0, maxY: 20, minZ: -2, maxZ: 2 }, ...boxes],
+    0,
+    1.4,
+    0,
+    30,
+    2.1,
+    0,
+    0.2,
+  );
+  if (nearest === null || nearest < 0.05 || nearest > 0.07) {
+    throw new Error(`occlusion: expected the nearest façade (t≈0.06), got ${String(nearest)}`);
+  }
+
+  // The function actually used by the scene: the final camera point must sit on
+  // the rider's side of the wall, never inside the building.
+  const pulled = cameraPoint(boxes, 0, 1.4, 0, 8, 2.1, 0);
+  if (pulled.x > 2) {
+    throw new Error(`occlusion: camera kept at x=${pulled.x.toFixed(2)}, behind the façade (x=2)`);
+  }
+  const free = cameraPoint(boxes, 0, 30, 0, 8, 32, 0);
+  if (free.x !== 8) {
+    throw new Error(`occlusion: a clear view was shortened to x=${free.x.toFixed(2)}`);
+  }
+
+  console.log('occlusion caméra : OK (mur, toit, dos tourné, deux murs alignés, recul)');
+}
+
+const results = cases.map(runCase);
+
+console.log(
+  '\nCas                        distance  carrefours  virages  erreur max  erreur moy  glisse max  décalé',
+);
+for (const r of results) {
+  console.log(
+    `${r.name.padEnd(26)} ${r.distance.toFixed(0).padStart(6)} m ${String(r.junctions).padStart(10)} ` +
+      `${String(r.sharpTurns).padStart(8)} ${(r.maxError.toFixed(1) + '°').padStart(11)} ` +
+      `${(r.meanError.toFixed(2) + '°').padStart(11)} ${(r.maxSlip * 100).toFixed(1).padStart(9)} % ` +
+      `${r.misaligned.toFixed(2).padStart(6)} m`,
+  );
+}
+
+runOcclusionChecks();
+
+// A 90° corner drawn as a single OSM vertex makes the tangent jump in one
+// frame, so a couple of frames of lag is unavoidable there. What must never
+// happen again is the bike sliding sideways for metres: the mean error and the
+// distance ridden while badly misaligned are the meaningful guards, plus a
+// hard ceiling that catches a 180° flip.
+const MEAN_ERROR_DEG = 1.5;
+const MAX_ERROR_DEG = 100;
+const MAX_MISALIGNED_M = 1.5;
+
+let failures = 0;
+for (const r of results) {
+  const problems: string[] = [];
+  if (r.distance < 50) problems.push(`only ${r.distance.toFixed(0)} m ridden`);
+  if (r.maxError > MAX_ERROR_DEG) {
+    problems.push(`heading flipped ${r.maxError.toFixed(1)}° away from the travel direction`);
+  }
+  if (r.meanError > MEAN_ERROR_DEG) {
+    problems.push(`mean heading error ${r.meanError.toFixed(2)}° > ${MEAN_ERROR_DEG}°`);
+  }
+  if (r.misaligned > MAX_MISALIGNED_M) {
+    problems.push(`${r.misaligned.toFixed(2)} m ridden more than 15° off the travel direction`);
+  }
+  if (problems.length > 0) {
+    failures++;
+    console.error(`ÉCHEC — ${r.name} : ${problems.join(' ; ')}`);
+  }
+}
+
+const junctionCases = results.filter((r) => r.junctions > 0).length;
+const sharpCases = results.filter((r) => r.sharpTurns > 0).length;
+if (junctionCases < 3) {
+  failures++;
+  console.error(`ÉCHEC — seulement ${junctionCases} cas ont traversé un carrefour`);
+}
+if (sharpCases < 2) {
+  failures++;
+  console.error(`ÉCHEC — seulement ${sharpCases} cas ont pris un virage serré`);
+}
+
+if (failures > 0) {
+  throw new Error(`${failures} vérification(s) en échec.`);
+}
+console.log(
+  `\nAlignement OK sur ${results.length} cas (${sharpCases} avec virage serré, ${junctionCases} avec carrefour).`,
+);

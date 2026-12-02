@@ -8,6 +8,7 @@ import { HeightField } from './height';
 import { AreaPoly, LandCover, SURFACE } from './landcover';
 import { LocalProjection, WorldPoint } from './geo';
 import { WorldData } from './osm';
+import { BuildingBox, cameraPoint, CAMERA_MARGIN, Point3 } from './occluders';
 
 const CELL = 300;
 
@@ -188,6 +189,9 @@ export class DetailLayer {
   private cells = new Map<string, Cell>();
   private building = new Set<string>();
   private data = new Map<string, CellData>();
+  /** Building volumes of the streamed cells, for the camera collision. */
+  private boxesByCell = new Map<string, BuildingBox[]>();
+  private boxCache: BuildingBox[] | null = null;
   private quality: QualityPreset;
 
   private buildingMaterial = createBuildingMaterial();
@@ -221,6 +225,8 @@ export class DetailLayer {
   /** Bucket all OSM details into cells once, at load time. */
   prepare(world: WorldData, proj: LocalProjection): void {
     this.data.clear();
+    this.boxesByCell.clear();
+    this.boxCache = null;
 
     const cellOf = (x: number, z: number) => `${Math.floor(x / CELL)},${Math.floor(z / CELL)}`;
     const ensure = (key: string): CellData => {
@@ -363,8 +369,9 @@ export class DetailLayer {
     const geometries: THREE.BufferGeometry[] = [];
     const builder = new Builder();
     const water = new Builder();
+    const boxes: BuildingBox[] = [];
 
-    this.addBuildings(builder, data.buildings);
+    this.addBuildings(builder, data.buildings, boxes);
     this.addWater(water, data.waters, data.rivers);
 
     if (builder.pos.length > 0) {
@@ -390,10 +397,12 @@ export class DetailLayer {
 
     this.group.add(group);
     this.cells.set(key, { group, geometries });
+    this.boxesByCell.set(key, boxes);
+    this.boxCache = null;
     this.building.delete(key);
   }
 
-  private addBuildings(builder: Builder, items: BuildingItem[]): void {
+  private addBuildings(builder: Builder, items: BuildingItem[], boxes: BuildingBox[]): void {
     for (const b of items) {
       const ring = ensureCCW(b.ring);
       const heights: number[] = [];
@@ -444,6 +453,19 @@ export class DetailLayer {
 
       // Door on the longest wall
       this.addDoor(builder, ring, base, wall);
+
+      // Volume for the chase-camera collision (roof included).
+      let minX = Infinity;
+      let maxX = -Infinity;
+      let minZ = Infinity;
+      let maxZ = -Infinity;
+      for (const p of ring) {
+        minX = Math.min(minX, p.x);
+        maxX = Math.max(maxX, p.x);
+        minZ = Math.min(minZ, p.z);
+        maxZ = Math.max(maxZ, p.z);
+      }
+      boxes.push({ minX, maxX, minZ, maxZ, minY: base, maxY: top + 3.8 });
     }
   }
 
@@ -631,12 +653,41 @@ export class DetailLayer {
       if (obj instanceof THREE.InstancedMesh) obj.dispose();
     });
     this.cells.delete(key);
+    if (this.boxesByCell.delete(key)) this.boxCache = null;
   }
 
   clear(): void {
     for (const [key, cell] of this.cells) this.removeCell(key, cell);
     this.cells.clear();
     this.building.clear();
+    this.boxesByCell.clear();
+    this.boxCache = null;
+  }
+
+  /**
+   * Wanted camera position, pulled in front of the first building between the
+   * rider and that position: the chase camera slides along the façade instead of
+   * ending up inside a house.
+   */
+  clampView(
+    ax: number,
+    ay: number,
+    az: number,
+    bx: number,
+    by: number,
+    bz: number,
+    margin = CAMERA_MARGIN,
+  ): Point3 {
+    return cameraPoint(this.buildingBoxes(), ax, ay, az, bx, by, bz, margin);
+  }
+
+  private buildingBoxes(): BuildingBox[] {
+    if (!this.boxCache) {
+      const flat: BuildingBox[] = [];
+      for (const boxes of this.boxesByCell.values()) flat.push(...boxes);
+      this.boxCache = flat;
+    }
+    return this.boxCache;
   }
 
   dispose(): void {

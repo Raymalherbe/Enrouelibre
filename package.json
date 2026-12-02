@@ -9,7 +9,8 @@
     "build": "tsc --noEmit && vite build",
     "build:pages": "tsc --noEmit && vite build --mode pages",
     "preview": "vite preview --host 0.0.0.0",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "test:headless": "tsc -p tsconfig.test.json && vite build --ssr tests/ride-alignment.test.ts --outDir .test-build --emptyOutDir --logLevel warn && node .test-build/ride-alignment.test.js"
   },
   "dependencies": {
     "maplibre-gl": "^6.20.0",

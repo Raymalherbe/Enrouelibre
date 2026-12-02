@@ -93,10 +93,14 @@ export function damp(current: number, target: number, lambda: number, dt: number
   return lerp(current, target, 1 - Math.exp(-lambda * dt));
 }
 
-/** Smooth angle damping along the shortest arc. */
+/**
+ * Frame-rate independent smoothing of an angle, along the shortest arc.
+ * Angles are in DEGREES, like every bearing in this project: mixing radians in
+ * here made the rider crawl back into line (0.5 deg per frame) instead of
+ * following the road, which is what made the bike look sideways in bends.
+ */
 export function dampAngle(current: number, target: number, lambda: number, dt: number): number {
-  const d = wrapPi(target - current);
-  return current + d * (1 - Math.exp(-lambda * dt));
+  return current + angleDiffDeg(target, current) * (1 - Math.exp(-lambda * dt));
 }
 
 export function clamp(v: number, lo: number, hi: number): number {

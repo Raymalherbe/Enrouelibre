@@ -280,15 +280,21 @@ export class Scene3D {
     const s = this.settings;
     const pitchRad = (s.pitch * Math.PI) / 180;
 
-    const desiredX = pose.x - fx * s.distance;
-    const desiredZ = pose.z - fz * s.distance;
-    let desiredY = pose.altitude + s.height + Math.tan(pitchRad) * s.distance * 0.35;
+    const anchorY = pose.altitude + 1.35;
+    const wantedX = pose.x - fx * s.distance;
+    const wantedZ = pose.z - fz * s.distance;
+    let wantedY = pose.altitude + s.height + Math.tan(pitchRad) * s.distance * 0.35;
 
     // Never clip through the ground behind the rider.
-    const groundBehind = this.world?.hf.at(desiredX, desiredZ);
+    const groundBehind = this.world?.hf.at(wantedX, wantedZ);
     const groundHere = this.world?.hf.at(pose.x, pose.z) ?? pose.altitude;
-    const floor = Math.max(groundBehind ?? groundHere, groundHere) + 0.7;
-    desiredY = Math.max(desiredY, floor);
+    wantedY = Math.max(wantedY, Math.max(groundBehind ?? groundHere, groundHere) + 0.7);
+
+    // …and never through a house: pull the camera in front of the first wall.
+    const desired = this.clampCamera(pose.x, anchorY, pose.z, wantedX, wantedY, wantedZ);
+    const desiredX = desired.x;
+    const desiredY = desired.y;
+    const desiredZ = desired.z;
 
     if (!this.camInitialised) {
       this.camera.position.set(desiredX, desiredY, desiredZ);
@@ -310,11 +316,38 @@ export class Scene3D {
       this.camLook.z += (lookZ - this.camLook.z) * lk;
     }
 
+    // The smoothing above lags behind a fast turn: hard-clamp the final
+    // position too, so a wall is never crossed even for a few frames.
+    const safe = this.clampCamera(
+      pose.x,
+      anchorY,
+      pose.z,
+      this.camera.position.x,
+      this.camera.position.y,
+      this.camera.position.z,
+    );
+    this.camera.position.set(safe.x, safe.y, safe.z);
+
     this.camera.lookAt(this.camLook);
     if (Math.abs(this.camera.fov - s.fov) > 0.05) {
       this.camera.fov = s.fov;
       this.camera.updateProjectionMatrix();
     }
+  }
+
+  /**
+   * Shorten the rider -> camera segment when a building stands in the way, so
+   * the camera slides in front of the façade instead of ending up inside it.
+   */
+  private clampCamera(
+    ax: number,
+    ay: number,
+    az: number,
+    bx: number,
+    by: number,
+    bz: number,
+  ): { x: number; y: number; z: number } {
+    return this.details.clampView(ax, ay, az, bx, by, bz);
   }
 
   setCameraSettings(settings: Partial<CameraSettings>): void {

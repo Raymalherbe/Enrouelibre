@@ -21,6 +21,18 @@ Build de production :
 npm run build && npm run preview -- --host
 ```
 
+## Vérification
+
+```bash
+npm run test:headless
+```
+
+Test headless, sans navigateur ni WebGL : il fait rouler le contrôleur de balade sur
+un réseau routier synthétique (virage à 90° dans une route, épingle, carrefour en T,
+croisement en croix, croisement oblique, traversée tout droit) et vérifie que le cap du
+cycliste suit la direction réellement parcourue, pas la tangente de la route. Il couvre
+aussi le calcul de collision de la caméra avec les bâtiments.
+
 > Le Bluetooth (home trainer FTMS), la géolocalisation et le service worker PWA exigent
 > **HTTPS**. En HTTP simple sur une IP locale, seule la simulation fonctionne : c'est le
 > mode attendu pour tester les routes, le relief et les intersections.
