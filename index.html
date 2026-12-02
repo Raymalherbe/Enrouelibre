@@ -126,6 +126,7 @@
         <div id="region-loading" class="hidden">
           <div class="spinner"></div>
           <p id="region-loading-text">Chargement de la zone suivante…</p>
+          <div id="region-bar" class="loadbar hidden"><i id="region-fill"></i></div>
         </div>
         <div id="rotate-hint" class="hidden">↻ Passe ton téléphone en paysage pour l'expérience complète</div>
       </div>
@@ -155,7 +156,11 @@
           <p class="hint">
             Routes et carte : © OpenStreetMap (ODbL). Relief : SRTM via AWS Terrain Tiles.
           </p>
-          <div id="boot-status">Initialisation…</div>
+          <div class="boot-line">
+            <span id="boot-status">Initialisation…</span>
+            <b id="boot-percent"></b>
+          </div>
+          <div id="boot-bar" class="loadbar hidden"><i id="boot-fill"></i></div>
         </div>
       </div>
     </div>

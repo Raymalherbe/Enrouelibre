@@ -52,6 +52,10 @@ interface CaseResult {
   maxSlip: number;
   /** Metres ridden while more than 15° away from the travel direction. */
   misaligned: number;
+  /** Metres covered while the junction choice was open (must not be 0). */
+  choiceDistance: number;
+  /** Fastest speed reached while the junction choice was open. */
+  maxChoosingSpeed: number;
 }
 
 function runCase(def: CaseDef): CaseResult {
@@ -89,21 +93,33 @@ function runCase(def: CaseDef): CaseResult {
   let misaligned = 0;
   let distance = 0;
   let sharpTurns = 0;
+  let choiceDistance = 0;
+  let maxChoosingSpeed = 0;
 
   const frames = Math.round(def.seconds / DT);
+  // Decide only after a moment, like a rider reading the junction: the choice
+  // window must be rolled through at walking pace, not frozen on the spot.
+  const decisionDelay = Math.round(1.8 / DT);
+  let waiting = 0;
   for (let i = 0; i < frames; i++) {
-    if (ride.awaitingChoice) {
-      const options = ride.options;
-      let index = 0;
-      let sharpest = 0;
-      options.forEach((option, k) => {
-        if (Math.abs(option.delta) > Math.abs(options[sharpest].delta)) sharpest = k;
-      });
-      if (def.steer === 'sharpest' && Math.abs(options[sharpest].delta) >= 45) {
-        index = sharpest;
-        sharpTurns++;
+    const choosing = ride.awaitingChoice;
+    if (choosing) {
+      waiting++;
+      maxChoosingSpeed = Math.max(maxChoosingSpeed, physics.speed);
+      if (waiting > decisionDelay) {
+        const options = ride.options;
+        let index = 0;
+        let sharpest = 0;
+        options.forEach((option, k) => {
+          if (Math.abs(option.delta) > Math.abs(options[sharpest].delta)) sharpest = k;
+        });
+        if (def.steer === 'sharpest' && Math.abs(options[sharpest].delta) >= 45) {
+          index = sharpest;
+          sharpTurns++;
+        }
+        ride.take(index);
+        waiting = 0;
       }
-      ride.take(index);
     }
 
     physics.update(DT, 0, GROUND);
@@ -122,6 +138,7 @@ function runCase(def: CaseDef): CaseResult {
       sumError += error * step;
       sumStep += step;
       distance += step;
+      if (choosing) choiceDistance += step;
     }
     prevX = pose.x;
     prevZ = pose.z;
@@ -137,6 +154,8 @@ function runCase(def: CaseDef): CaseResult {
     meanError: sumStep > 0 ? sumError / sumStep : 0,
     maxSlip,
     misaligned,
+    choiceDistance,
+    maxChoosingSpeed,
   };
 }
 
@@ -289,14 +308,15 @@ function runOcclusionChecks(): void {
 const results = cases.map(runCase);
 
 console.log(
-  '\nCas                        distance  carrefours  virages  erreur max  erreur moy  glisse max  décalé',
+  '\nCas                        distance  carrefours  virages  erreur max  erreur moy  glisse max  décalé  au carrefour',
 );
 for (const r of results) {
   console.log(
     `${r.name.padEnd(26)} ${r.distance.toFixed(0).padStart(6)} m ${String(r.junctions).padStart(10)} ` +
       `${String(r.sharpTurns).padStart(8)} ${(r.maxError.toFixed(1) + '°').padStart(11)} ` +
       `${(r.meanError.toFixed(2) + '°').padStart(11)} ${(r.maxSlip * 100).toFixed(1).padStart(9)} % ` +
-      `${r.misaligned.toFixed(2).padStart(6)} m`,
+      `${r.misaligned.toFixed(2).padStart(6)} m ` +
+      `${r.choiceDistance.toFixed(1).padStart(5)} m · ${(r.maxChoosingSpeed * 3.6).toFixed(1)} km/h`,
   );
 }
 
@@ -323,6 +343,15 @@ for (const r of results) {
   }
   if (r.misaligned > MAX_MISALIGNED_M) {
     problems.push(`${r.misaligned.toFixed(2)} m ridden more than 15° off the travel direction`);
+  }
+  // A junction must slow the rider to walking pace without stopping it.
+  if (r.junctions > 0 && r.choiceDistance < 1) {
+    problems.push(`rider stood still at the junction (${r.choiceDistance.toFixed(2)} m covered)`);
+  }
+  if (r.junctions > 0 && r.maxChoosingSpeed > 2.2) {
+    problems.push(
+      `junction entered at ${(r.maxChoosingSpeed * 3.6).toFixed(1)} km/h, not at walking pace`,
+    );
   }
   if (problems.length > 0) {
     failures++;

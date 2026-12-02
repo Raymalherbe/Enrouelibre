@@ -149,6 +149,46 @@ interface ParsedOsm {
   ways: RawWay[];
 }
 
+export type DownloadProgress = (fraction: number | 'unknown') => void;
+
+/**
+ * Read a response body as text while reporting how much of it has arrived.
+ * Overpass sometimes answers chunked without a length: then the fraction is
+ * 'unknown' and the UI shows an activity bar instead of a fake percentage.
+ */
+async function readBodyWithProgress(
+  res: Response,
+  onProgress?: DownloadProgress,
+): Promise<string> {
+  if (!onProgress || !res.body) {
+    const text = await res.text();
+    onProgress?.(text.length > 0 ? 1 : 'unknown');
+    return text;
+  }
+  const declared = Number(res.headers.get('content-length') ?? 0);
+  const reader = res.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let received = 0;
+  onProgress(declared > 0 ? 0 : 'unknown');
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    if (!value) continue;
+    chunks.push(value);
+    received += value.byteLength;
+    // The header counts compressed bytes, so stay just short of 100 %.
+    onProgress(declared > 0 ? Math.min(0.99, received / declared) : 'unknown');
+  }
+  const merged = new Uint8Array(received);
+  let offset = 0;
+  for (const chunk of chunks) {
+    merged.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  onProgress(1);
+  return new TextDecoder().decode(merged);
+}
+
 /**
  * Small dedicated parser: the API answers with ~5 MB of XML for a 1.2 km disc,
  * which is much faster to walk with regexes than to turn into a DOM.
@@ -187,6 +227,7 @@ async function fetchFromOsmApi(
   radius: number,
   onStatus?: (message: string) => void,
   signal?: AbortSignal,
+  onProgress?: DownloadProgress,
 ): Promise<WorldData> {
   const dLat = radius / 111_320;
   const dLon = radius / (111_320 * Math.cos((center.lat * Math.PI) / 180));
@@ -194,7 +235,7 @@ async function fetchFromOsmApi(
     .map((v) => v.toFixed(6))
     .join(',');
 
-  onStatus?.('OpenStreetMap — téléchargement de la zone (API OSM)…');
+  onStatus?.('Routes OSM · API OSM');
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 60_000);
   const onAbort = () => controller.abort();
@@ -208,7 +249,7 @@ async function fetchFromOsmApi(
       const text = await res.text().catch(() => '');
       throw new Error(`API OSM ${res.status}${text ? ` — ${text.slice(0, 140).replace(/\s+/g, ' ')}` : ''}`);
     }
-    const xml = await res.text();
+    const xml = await readBodyWithProgress(res, onProgress);
     const parsed = parseOsmXml(xml);
     if (parsed.ways.length === 0) throw new Error('API OSM : zone vide');
     const buckets = classify(parsed.ways);
@@ -242,6 +283,7 @@ async function queryMirror(
   mirror: string,
   query: string,
   signal: AbortSignal,
+  onProgress?: DownloadProgress,
 ): Promise<OverpassElement[]> {
   const res = await fetch(mirror, {
     method: 'POST',
@@ -253,7 +295,10 @@ async function queryMirror(
     const text = await res.text().catch(() => '');
     throw new Error(`${mirror} → ${res.status}. ${text.slice(0, 120).replace(/\s+/g, ' ')}`);
   }
-  const json = (await res.json()) as { elements?: OverpassElement[]; remark?: string };
+  const json = JSON.parse(await readBodyWithProgress(res, onProgress)) as {
+    elements?: OverpassElement[];
+    remark?: string;
+  };
   if (!json.elements) throw new Error(`${json.remark ?? `${mirror} : réponse inattendue`}`);
   return json.elements;
 }
@@ -263,6 +308,7 @@ async function fetchFromOverpass(
   radius: number,
   onStatus?: (message: string) => void,
   signal?: AbortSignal,
+  onProgress?: DownloadProgress,
 ): Promise<WorldData> {
   const query = buildQuery(center.lat, center.lon, radius);
   const errors: string[] = [];
@@ -270,13 +316,13 @@ async function fetchFromOverpass(
   for (const mirror of MIRRORS) {
     if (signal?.aborted) throw new Error('Requête annulée');
     const host = new URL(mirror).hostname;
-    onStatus?.(`OpenStreetMap — interrogation de ${host}…`);
+    onStatus?.(`Routes OSM · ${host}`);
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), MIRROR_TIMEOUT_MS);
     const onAbort = () => controller.abort();
     signal?.addEventListener('abort', onAbort);
     try {
-      const elements = await queryMirror(mirror, query, controller.signal);
+      const elements = await queryMirror(mirror, query, controller.signal, onProgress);
       const ways: RawWay[] = [];
       const trees: GeoPoint[] = [];
       for (const el of elements) {
@@ -322,29 +368,30 @@ export async function fetchWorldData(
   center: GeoPoint,
   radius: number,
   onStatus?: (message: string) => void,
+  onProgress?: DownloadProgress,
   signal?: AbortSignal,
 ): Promise<WorldData> {
   const errors: string[] = [];
 
   if (radius <= OSM_API_MAX_RADIUS) {
     try {
-      return await fetchFromOsmApi(center, radius, onStatus, signal);
+      return await fetchFromOsmApi(center, radius, onStatus, signal, onProgress);
     } catch (error) {
       errors.push(error instanceof Error ? error.message : String(error));
-      onStatus?.('API OSM indisponible — essai des miroirs Overpass…');
+      onStatus?.('API OSM indisponible · essai Overpass…');
     }
   }
 
   try {
-    return await fetchFromOverpass(center, radius, onStatus, signal);
+    return await fetchFromOverpass(center, radius, onStatus, signal, onProgress);
   } catch (error) {
     errors.push(error instanceof Error ? error.message : String(error));
   }
 
   if (radius > OSM_API_MAX_RADIUS) {
     try {
-      onStatus?.('Miroirs saturés — tentative via l’API OSM (zone réduite)…');
-      return await fetchFromOsmApi({ ...center }, OSM_API_MAX_RADIUS, onStatus, signal);
+      onStatus?.('Miroirs saturés · nouvelle tentative via l’API OSM…');
+      return await fetchFromOsmApi({ ...center }, OSM_API_MAX_RADIUS, onStatus, signal, onProgress);
     } catch (error) {
       errors.push(error instanceof Error ? error.message : String(error));
     }

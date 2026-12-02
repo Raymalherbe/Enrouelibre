@@ -193,16 +193,29 @@ async function startRide(
   if (loading) return;
   loading = true;
   try {
-    ui.setStartBusy('Recherche des routes réelles (OpenStreetMap)…');
-    const data = await fetchWorldData(center, radius, (message) => ui.setStartBusy(message));
+    ui.setStartBusy('Routes OpenStreetMap…');
+    ui.setStartProgress(0);
+    const data = await fetchWorldData(
+      center,
+      radius,
+      (message) => ui.setStartBusy(message),
+      (fraction) =>
+        ui.setStartProgress(fraction === 'unknown' ? 'unknown' : 0.02 + fraction * 0.55),
+    );
     if (data.roads.length === 0) {
       throw new Error('Aucune route carrossable ici. Choisis un point plus habité.');
     }
 
-    ui.setStartBusy('Téléchargement du relief réel (MNT)…');
-    await elevation.loadArea(center.lon, center.lat, radius + 300);
+    ui.setStartBusy('Relief réel (MNT)…');
+    ui.setStartProgress(0.58);
+    await elevation.loadArea(center.lon, center.lat, radius + 300, (done, total) =>
+      ui.setStartProgress(0.58 + 0.34 * (done / total)),
+    );
 
+    ui.setStartBusy('Assemblage du décor 3D…');
+    ui.setStartProgress(0.94);
     await buildWorld(data, center, radius);
+    ui.setStartProgress(1);
     const nearest = graph!.nearest({ x: 0, z: 0 });
     if (!nearest) throw new Error('Impossible de trouver une route à ce point de départ.');
 
@@ -242,7 +255,6 @@ async function buildWorld(
   if (graph.edges.length === 0) throw new Error('Réseau routier vide à cet endroit.');
   hf = new HeightField(elevation, proj);
 
-  ui.setStartBusy('Assemblage du terrain et du décor…');
   await hf.ensure(0, 0, Math.min(radius, 900));
   scene.setupWorld(data, proj, hf, quality);
   void radius;
@@ -382,14 +394,25 @@ function loop(): void {
 
 async function reloadRegion(lat: number, lon: number): Promise<void> {
   loading = true;
-  ui.setRegionLoading('Chargement de la zone suivante…');
+  ui.setRegionLoading('Zone suivante · routes OSM');
+  ui.setRegionProgress(0);
   const radius = region.radius;
   try {
-    const data = await fetchWorldData({ lat, lon }, radius, (message) =>
-      ui.setRegionLoading(message),
+    const data = await fetchWorldData(
+      { lat, lon },
+      radius,
+      (message) => ui.setRegionLoading(message),
+      (fraction) =>
+        ui.setRegionProgress(fraction === 'unknown' ? 'unknown' : 0.02 + fraction * 0.55),
     );
     if (data.roads.length === 0) throw new Error('zone sans route');
-    await elevation.loadArea(lon, lat, radius + 300);
+    ui.setRegionLoading('Zone suivante · relief (MNT)');
+    ui.setRegionProgress(0.58);
+    await elevation.loadArea(lon, lat, radius + 300, (done, total) =>
+      ui.setRegionProgress(0.58 + 0.32 * (done / total)),
+    );
+    ui.setRegionLoading('Zone suivante · décor 3D');
+    ui.setRegionProgress(0.92);
     await buildWorld(data, { lon, lat }, radius);
     const nearest = graph!.nearest({ x: 0, z: 0 });
     if (!nearest) throw new Error('aucune route proche');

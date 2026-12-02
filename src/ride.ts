@@ -35,6 +35,19 @@ interface Transition {
 
 const AUTO_CONTINUE_SECONDS = 3.2;
 
+/**
+ * Junction behaviour: the rider eases off and crosses the junction at walking
+ * pace while the direction choices are shown. It never comes to a standstill,
+ * and power/cadence/distance keep being computed from the real speed.
+ */
+const JUNCTION_WALK_SPEED = 1.7; // m/s ≈ 6 km/h
+/** Braking starts this far before a junction that offers a choice. */
+const JUNCTION_APPROACH = 30; // m
+/** Walking pace is reached here, before the choice window opens. */
+const JUNCTION_APPROACH_END = 9; // m
+/** The choice window opens this early: it is exactly the walking-pace roll-through. */
+const JUNCTION_WINDOW = JUNCTION_WALK_SPEED * AUTO_CONTINUE_SECONDS; // ≈ 5.4 m
+
 export class RideController {
   edge: GraphEdge;
   dir: 1 | -1 = 1;
@@ -51,6 +64,10 @@ export class RideController {
   private grade = 0;
   private altitude = 0;
   private boundaryHandler: (() => void) | null = null;
+  /** Options of the junction being approached (null when none offers a choice). */
+  private junctionOptions: DirectionOption[] | null = null;
+  /** Speed the rider was doing before easing off for a junction. */
+  private cruiseSpeed = 0;
 
   constructor(
     private graph: RoadGraph,
@@ -71,6 +88,8 @@ export class RideController {
     this.lastX = pose.x;
     this.lastZ = pose.z;
     this.transition = null;
+    this.junctionOptions = null;
+    this.cruiseSpeed = this.physics.speed;
     this.clearOptions();
     this.listener.onRoadChanged(this.roadLabel);
   }
@@ -102,15 +121,18 @@ export class RideController {
   }
 
   update(dt: number): RidePose {
+    if (this.physics.running) {
+      this.prepareJunction();
+      this.s = Math.min(this.edge.length, this.s + this.physics.speed * dt);
+      if (this.s >= this.edge.length && !this.awaitingChoice) {
+        this.arrive();
+      }
+    }
+
     if (this.awaitingChoice) {
       this.countdown -= dt;
       if (this.countdown <= 0) {
         this.take(0);
-      }
-    } else if (this.physics.running) {
-      this.s += this.physics.speed * dt;
-      if (this.s >= this.edge.length) {
-        this.arrive();
       }
     }
 
@@ -205,8 +227,52 @@ export class RideController {
       duration: 0.45 + 0.5 * sharp,
     };
 
+    this.junctionOptions = null;
     this.clearOptions();
     this.listener.onRoadChanged(this.roadLabel);
+  }
+
+  /**
+   * Slow down on the approach to a junction that really offers a choice, then
+   * open the choice window while the rider is already rolling at walking pace.
+   */
+  private prepareJunction(): void {
+    const remaining = this.edge.length - this.s;
+    if (remaining > JUNCTION_APPROACH) {
+      this.junctionOptions = null;
+      this.cruiseSpeed = this.physics.speed;
+      return;
+    }
+
+    if (!this.junctionOptions) {
+      const node = this.dir === 1 ? this.edge.b : this.edge.a;
+      const options = this.graph.optionsAt(node, this.edge.id, this.bearing);
+      // A dead end or a single continuation needs no slowing down: arrive()
+      // handles it as before.
+      if (options.length <= 1) return;
+      this.junctionOptions = options;
+      this.cruiseSpeed = Math.max(this.physics.speed, JUNCTION_WALK_SPEED);
+    }
+
+    // Ease off over the approach, then hold walking pace through the junction.
+    const t = clamp(
+      (remaining - JUNCTION_APPROACH_END) / (JUNCTION_APPROACH - JUNCTION_APPROACH_END),
+      0,
+      1,
+    );
+    const cap = JUNCTION_WALK_SPEED + Math.max(0, this.cruiseSpeed - JUNCTION_WALK_SPEED) * t;
+    this.physics.speed = Math.min(this.physics.speed, Math.max(JUNCTION_WALK_SPEED, cap));
+
+    if (remaining <= JUNCTION_WINDOW && !this.awaitingChoice) {
+      this.openChoice(this.junctionOptions);
+    }
+  }
+
+  private openChoice(options: DirectionOption[]): void {
+    this.options = options;
+    this.countdown = AUTO_CONTINUE_SECONDS;
+    this.listener.onIntersection(options, AUTO_CONTINUE_SECONDS);
+    if (this.boundaryHandler) this.boundaryHandler();
   }
 
   private arrive(): void {

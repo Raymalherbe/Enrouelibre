@@ -100,8 +100,16 @@ export class ElevationService {
     for (let i = 0; i < remove; i++) this.tiles.delete(entries[i][0]);
   }
 
-  /** Load every tile needed to cover `radius` metres around a point (plus margin). */
-  async loadArea(lon: number, lat: number, radius: number): Promise<void> {
+  /**
+   * Load every tile needed to cover `radius` metres around a point (plus margin).
+   * `onProgress` receives (finished, total) so the UI can show a real bar.
+   */
+  async loadArea(
+    lon: number,
+    lat: number,
+    radius: number,
+    onProgress?: (done: number, total: number) => void,
+  ): Promise<void> {
     const z = this.zoom;
     const mPerPixel = (40075016.686 * Math.cos(lat * DEG)) / (TILE_SIZE * 2 ** z);
     const margin = 2; // tiles of look-ahead so sampling is seamless at borders
@@ -110,9 +118,17 @@ export class ElevationService {
     const cx = Math.floor(xf);
     const cy = Math.floor(yf);
     const jobs: Promise<boolean>[] = [];
+    const total = (pad * 2 + 1) ** 2;
+    let done = 0;
     for (let dy = -pad; dy <= pad; dy++) {
       for (let dx = -pad; dx <= pad; dx++) {
-        jobs.push(this.loadTile(z, cx + dx, cy + dy));
+        jobs.push(
+          this.loadTile(z, cx + dx, cy + dy).then((ok) => {
+            done++;
+            onProgress?.(done, total);
+            return ok;
+          }),
+        );
       }
     }
     await Promise.all(jobs);

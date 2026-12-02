@@ -60,6 +60,9 @@ export class Ui {
   private start = must('start');
   private hud = must('hud');
   private bootStatus = must('boot-status');
+  private bootBar = must('boot-bar');
+  private bootFill = must('boot-fill');
+  private bootPercent = must('boot-percent');
   private pickInfo = must('pick-info');
   private btnStart = must<HTMLButtonElement>('btn-start');
   private searchInput = must<HTMLInputElement>('search-input');
@@ -110,6 +113,8 @@ export class Ui {
   private toastTimer: number | null = null;
   private regionLoading = must('region-loading');
   private regionLoadingText = must('region-loading-text');
+  private regionBar = must('region-bar');
+  private regionFill = must('region-fill');
   private rotateHint = must('rotate-hint');
   private voiceButton = must<HTMLButtonElement>('btn-voice');
   private mapPanel = must('map-panel');
@@ -190,6 +195,28 @@ export class Ui {
   setStartBusy(message: string | null): void {
     this.btnStart.disabled = message !== null || !this.pick;
     this.bootStatus.textContent = message ?? '';
+    if (message === null) this.setStartProgress(null);
+  }
+
+  /**
+   * Download state of the start-screen load: a 0..1 fraction, `'unknown'`
+   * while the server sends no length, or null to hide the bar.
+   */
+  setStartProgress(value: number | 'unknown' | null): void {
+    this.paintBar(this.bootBar, this.bootFill, value);
+    this.bootPercent.textContent =
+      typeof value === 'number' ? `${Math.round(Math.max(0, Math.min(1, value)) * 100)} %` : '';
+  }
+
+  setRegionProgress(value: number | 'unknown' | null): void {
+    this.paintBar(this.regionBar, this.regionFill, value);
+  }
+
+  private paintBar(bar: HTMLElement, fill: HTMLElement, value: number | 'unknown' | null): void {
+    bar.classList.toggle('hidden', value === null);
+    bar.classList.toggle('unknown', value === 'unknown');
+    fill.style.width =
+      typeof value === 'number' ? `${Math.round(Math.max(0, Math.min(1, value)) * 100)}%` : '';
   }
 
   showStart(visible: boolean): void {
@@ -370,6 +397,7 @@ export class Ui {
   setRegionLoading(message: string | null): void {
     this.regionLoading.classList.toggle('hidden', message === null);
     if (message) this.regionLoadingText.textContent = message;
+    else this.setRegionProgress(null);
   }
 
   toast(message: string, ms = 3200): void {
