@@ -24,6 +24,7 @@ import { RideController } from '../src/ride';
 import { classify, type RawWay } from '../src/osm';
 import { BuildingBox, cameraPoint, firstBlocked } from '../src/occluders';
 import { runBocageChecks } from './bocage-check';
+import { runRouteChecks } from './guide-check';
 
 const PROJ = new LocalProjection(6.0303, 45.0553);
 const DT = 1 / 60;
@@ -841,6 +842,7 @@ runSignDistanceCheck();
 runBridgeDeckCheck();
 runBarrierChecks();
 runGpxChecks();
+runRouteChecks();
 
 // A 90° corner drawn as a single OSM vertex makes the tangent jump in one
 // frame, so a couple of frames of lag is unavoidable there. What must never

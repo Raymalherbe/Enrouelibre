@@ -43,7 +43,9 @@ alors que le MNT descend de 10 m sous lui).
 
 1. Chercher une ville / un col (Nominatim), cliquer sur la carte, ou « Ma position ».
 2. Régler le **rayon de chargement** (600 m à 2,5 km).
-3. Cocher « Inverser le sens de départ » si besoin, puis **Démarrer la balade**.
+3. Facultatif : charger un **parcours GPX** (montre, Strava, Komoot…) — le départ se
+   place sur son premier point et le cycliste suit la trace aux carrefours.
+4. Cocher « Inverser le sens de départ » si besoin, puis **Démarrer la balade**.
 
 Le chargement est annoncé étape par étape (Overpass → MNT → assemblage 3D).\
 En arrivant à 60 % du rayon, la zone suivante est automatiquement rechargée
@@ -94,6 +96,13 @@ pente réelle prise en compte, cadence calculée par braquet.
   10 m d'une haie, d'un mur ou d'une clôture déjà cartographiés, si bien qu'aucune haie
   n'est doublée. Les tuiles absentes (mer, bordure) sont ignorées sans casser les tronçons,
   et un échec réseau abandonne la lecture au lieu d'inventer des haies.
+- **Parcours GPX importé** (écran de départ) : un fichier `.gpx` (trace `trkpt` ou
+  route `rtept`, GPX 1.0/1.1) est lu sur l'appareil, sans envoi. Le départ se place
+  sur son premier point et, à chaque carrefour, la branche dont la route reste la
+  plus proche de la trace sur 180 m est prise automatiquement à la place du choix
+  en 2 s. La trace est reprojetée à chaque rechargement de zone, le guidage reprend
+  donc au bon endroit ; un message prévient au-delà de 40 m d'écart et la fin du
+  parcours est détectée à 30 m du dernier point.
 - **Sortie GPX** : la trace réellement parcourue est enregistrée dès le départ (un point
   tous les 5 m, altitude du MNT, horodatage) et téléchargée en GPX 1.1 depuis ⚙
   (« Télécharger la sortie »), pour l'ouvrir dans un logiciel de cartographie ou de sport.
@@ -134,6 +143,12 @@ en dessous : plus de route qui plonge dans l'eau.
   sur l'accotement n'est pas prise pour la haie (le gris neutre est rejeté), mais une
   ombre de talus reste possible. Licence ouverte IGN : l'imagerie est limitée à la
   France, ailleurs les tuiles manquent et le calque reste vide.
+- **Parcours GPX : il faut que le réseau routier d'OSM couvre la trace** : un sentier
+  absent des données chargées, une voie privée ou un raccourci hors route ne peuvent
+  pas être suivis — le carrefour est alors laissé au choix et un message le signale.
+  Le guidage compare des géométries à 180 m, il ne recalcule pas d'itinéraire et ne
+  connaît ni les sens uniques ni les interdictions ; une trace très dense est ramenée
+  à 20 000 points.
 - **Ponts approximatifs** : tablier droit entre les altitudes des deux extrémités de
   la voie, sans piles, câbles ni courbure réelle ; une voie taguée `bridge=yes` qui
   déborde de l'ouvrage dans OSM donne un tablier trop long. Les tunnels ne sont pas
@@ -182,6 +197,7 @@ src/config.ts         presets de qualité, constantes, sources de tuiles
 src/bocage.ts         haies lues sur l'orthophoto IGN (calque optionnel, OSM prioritaire)
 src/geo.ts            projection locale (x=est, z=sud), caps, lissages
 src/gpx.ts            trace de la sortie : échantillonnage par distance, export GPX (pur)
+src/guide.ts          suivi d'un parcours GPX importé : choix de branche au carrefour (pur)
 src/elevation.ts      MNT Terrarium : tuiles, cache LRU, échantillonnage bilinéaire
 src/height.ts         façade de hauteur partagée (terrain, routes, cycliste)
 src/osm.ts            Overpass (miroirs), parsing, recherche Nominatim

@@ -29,6 +29,8 @@ export interface UiHandlers {
   onShadows(on: boolean): void;
   onBocage(on: boolean): void;
   onExportGpx(): void;
+  onRouteFile(file: File): void;
+  onClearRoute(): void;
   onFullscreen(): void;
   onTrainer(): void;
   onVoice(): void;
@@ -118,6 +120,7 @@ export class Ui {
 
   private toastEl = must('toast');
   private toastTimer: number | null = null;
+  private gpxRoute = must('gpx-route');
   private regionLoading = must('region-loading');
   private regionLoadingText = must('region-loading-text');
   private regionBar = must('region-bar');
@@ -159,6 +162,16 @@ export class Ui {
 
     must('btn-geoloc').addEventListener('click', () => this.handlers.onGeolocate());
     must('btn-default').addEventListener('click', () => this.handlers.onDefaultPlace());
+
+    const gpxFile = must<HTMLInputElement>('gpx-file');
+    gpxFile.addEventListener('change', () => {
+      const file = gpxFile.files?.[0];
+      if (!file) return;
+      this.handlers.onRouteFile(file);
+      // Allow choosing the same file again after a failed import.
+      gpxFile.value = '';
+    });
+    must('btn-route-clear').addEventListener('click', () => this.handlers.onClearRoute());
 
     const updateRadius = () => {
       const metres = Number(this.slRadius.value);
@@ -409,6 +422,14 @@ export class Ui {
 
   setBocageStatus(text: string): void {
     this.bocageStatus.textContent = text;
+  }
+
+  /** Summary of the imported GPX track, or the default hint when none is loaded. */
+  setRouteInfo(text: string | null): void {
+    this.gpxRoute.textContent =
+      text ?? 'Aucun parcours chargé : chaque carrefour te propose ses directions.';
+    this.gpxRoute.classList.toggle('loaded', text !== null);
+    must('btn-route-clear').classList.toggle('hidden', text === null);
   }
 
   setVoiceEnabled(on: boolean): void {

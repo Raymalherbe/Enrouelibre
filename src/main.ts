@@ -15,8 +15,9 @@ import {
 import { DEFAULT_START, DEM_ZOOM, QUALITY_PRESETS, QualityPreset } from './config';
 import { ElevationService } from './elevation';
 import { LocalProjection } from './geo';
-import { RideTrack, gpxFileName, toGpx } from './gpx';
+import { GpxRoute, RideTrack, gpxFileName, parseGpx, routeLength, toGpx } from './gpx';
 import { DirectionOption, RoadGraph } from './graph';
+import { RouteGuide, routeToWorld } from './guide';
 import { HeightField } from './height';
 import { MapView } from './map2d';
 import { fetchWorldData, searchPlace, WorldData } from './osm';
@@ -49,6 +50,11 @@ let voiceEnabled = false;
 let trainer: TrainerLink = new SimulatedTrainer();
 let region = { lon: DEFAULT_START.lon, lat: DEFAULT_START.lat, radius: 1200 };
 const rideTrack = new RideTrack();
+/** GPX imported on the start screen: the track the cyclist follows. */
+let route: GpxRoute | null = null;
+let guide: RouteGuide | null = null;
+let guideEnded = false;
+let lastGuideWarning = 0;
 let autoSide: 'left' | 'straight' | 'right' | null = null;
 let trackTimer = 0;
 let lastSpeedAnnounce = 0;
@@ -125,6 +131,8 @@ function boot(): void {
     },
     onBocage: (on) => void setBocage(on),
     onExportGpx: () => exportGpx(),
+    onRouteFile: (file) => void loadRouteFile(file),
+    onClearRoute: () => clearRoute(),
     onFullscreen: () => toggleFullscreen(),
     onTrainer: () => void connectTrainer(),
     onVoice: () => toggleVoice(),
@@ -305,6 +313,24 @@ function attachRide(edgeId: number, s: number, dir: 1 | -1): void {
   const listener: RideListener = {
     onJunctionAhead: (options) => showSigns(options),
     onIntersection: (options, autoTakeIn) => {
+      // An imported GPX takes the junction instead of asking: its branch is
+      // the one staying closest to the track.
+      if (guide && ride) {
+        const index = guide.choose(options, graph!);
+        if (index >= 0) {
+          const option = options[index];
+          const side = sideOf(option);
+          const words = side === 'uturn' ? 'demi-tour' : SIDE_TEXT[side];
+          ride.take(index);
+          ui.toast(`Parcours GPX : ${words} sur ${option.name}`, 2400);
+          if (voiceEnabled) speak(`Parcours : ${words} sur ${option.name}`);
+          return;
+        }
+        if (performance.now() - lastGuideWarning > 15_000) {
+          lastGuideWarning = performance.now();
+          ui.toast('Tu as quitté le parcours GPX : carrefour laissé au choix.', 4000);
+        }
+      }
       ui.showChoice(options);
       ui.updateCountdown(autoTakeIn);
       showSigns(options);
@@ -319,9 +345,22 @@ function attachRide(edgeId: number, s: number, dir: 1 | -1): void {
       ui.setRoadName(name);
     },
   };
+  // A locked HUD arrow would override the imported track at every junction.
+  if (route) autoSide = null;
   ride = new RideController(graph, hf, physics, listener);
   ride.setAutoSide(autoSide);
   ride.startAt(edgeId, s, dir);
+  attachGuide();
+}
+
+/** Project the imported track into the current world and catch the rider up. */
+function attachGuide(): void {
+  guide = null;
+  guideEnded = false;
+  if (!route || !proj || !ride) return;
+  guide = new RouteGuide(routeToWorld(route.points, proj));
+  const start = ride.position;
+  guide.seek(start.x, start.z);
 }
 
 /** Junction whose signs are already standing (avoids rebuilding them twice). */
@@ -394,6 +433,17 @@ function loop(): void {
     ui.setTurns(ride.awaitingChoice, autoSide);
     if (ride.awaitingChoice) ui.updateCountdown(ride.countdownRemaining);
     if (ride.awaitingChoice) ui.setRoadName(ride.roadLabel);
+  }
+
+  // Follow the imported GPX track; once its end is reached the junctions are
+  // offered again.
+  if (guide) {
+    guide.advance(pose.x, pose.z);
+    if (!guideEnded && guide.finishedAt(pose.x, pose.z)) {
+      guideEnded = true;
+      guide = null;
+      ui.toast('Parcours GPX terminé : les carrefours te sont à nouveau proposés.', 5000);
+    }
   }
 
   // Track + map
@@ -649,6 +699,42 @@ function toggleFullscreen(): void {
   } else if (doc.requestFullscreen) {
     void doc.requestFullscreen().catch(() => ui.toast('Plein écran refusé par le navigateur.'));
   }
+}
+
+/** Read a GPX file chosen on the start screen: it becomes the track to follow. */
+async function loadRouteFile(file: File): Promise<void> {
+  try {
+    const parsed = parseGpx(await file.text());
+    route = parsed;
+    guide = null;
+    guideEnded = false;
+    const start = parsed.points[0];
+    pickPlace(start.lon, start.lat, parsed.name);
+    pickerMap?.centerOn(start.lon, start.lat, 14);
+    const km = routeLength(parsed.points) / 1000;
+    ui.setRouteInfo(
+      `« ${parsed.name} » · ${km.toFixed(1).replace('.', ',')} km · ` +
+        `${parsed.points.length} points. Départ placé sur le début du parcours ; ` +
+        'les carrefours sont pris automatiquement.',
+    );
+    ui.toast(`Parcours « ${parsed.name} » chargé`, 3200);
+  } catch (error) {
+    route = null;
+    guide = null;
+    ui.setRouteInfo(null);
+    ui.toast(
+      `GPX non chargé : ${error instanceof Error ? error.message : String(error)}`,
+      6000,
+    );
+  }
+}
+
+function clearRoute(): void {
+  route = null;
+  guide = null;
+  guideEnded = false;
+  ui.setRouteInfo(null);
+  ui.toast('Parcours GPX retiré : choix libre aux carrefours');
 }
 
 /**

@@ -1,0 +1,165 @@
+// Route guidance for an imported GPX track: at every junction the ride takes
+// the branch whose road stays closest to the track for the next few hundred
+// metres, instead of asking the rider. Pure geometry, no Three.js.
+
+import { GeoPoint, LocalProjection } from './geo';
+import { DirectionOption, RoadGraph } from './graph';
+
+export interface RoutePoint {
+  x: number;
+  z: number;
+}
+
+/** Road compared beyond each junction, in metres. */
+export const ROUTE_LOOKAHEAD = 180;
+/** Track kept as the target ahead of the rider, in metres. */
+export const ROUTE_WINDOW = 400;
+/** Beyond this distance the track is considered left behind, in metres. */
+export const OFF_ROUTE = 40;
+/** Closer than this to the last point, the route is over, in metres. */
+export const ROUTE_END = 30;
+
+const SAMPLE_STEP = 10;
+const SEEK_AHEAD = 250;
+
+export function routeToWorld(points: readonly GeoPoint[], proj: LocalProjection): RoutePoint[] {
+  return points.map((point) => proj.toWorld(point.lon, point.lat));
+}
+
+/** Distance from (x, z) to the track between two point indices, in metres. */
+export function distanceToRoute(
+  route: readonly RoutePoint[],
+  x: number,
+  z: number,
+  from = 0,
+  to = route.length - 1,
+): number {
+  if (route.length === 0) return Infinity;
+  if (route.length === 1) return Math.hypot(route[0].x - x, route[0].z - z);
+  let best = Infinity;
+  for (let i = Math.max(0, from); i < Math.min(to, route.length - 1); i++) {
+    const a = route[i];
+    const b = route[i + 1];
+    const vx = b.x - a.x;
+    const vz = b.z - a.z;
+    const length2 = vx * vx + vz * vz;
+    let t = length2 > 1e-9 ? ((x - a.x) * vx + (z - a.z) * vz) / length2 : 0;
+    t = t < 0 ? 0 : t > 1 ? 1 : t;
+    const distance = Math.hypot(x - (a.x + vx * t), z - (a.z + vz * t));
+    if (distance < best) best = distance;
+  }
+  return best;
+}
+
+export class RouteGuide {
+  readonly route: RoutePoint[];
+  /** Index of the track point the rider is heading for. */
+  cursor = 0;
+
+  constructor(route: RoutePoint[]) {
+    this.route = route;
+  }
+
+  /** First position of the ride: nearest point on the whole track. */
+  seek(x: number, z: number): void {
+    let best = 0;
+    let bestDistance = Infinity;
+    for (let i = 0; i < this.route.length; i++) {
+      const distance = Math.hypot(this.route[i].x - x, this.route[i].z - z);
+      if (distance < bestDistance) {
+        bestDistance = distance;
+        best = i;
+      }
+    }
+    this.cursor = best;
+  }
+
+  /**
+   * Move the cursor forward as the rider advances. Never jumps backwards, and
+   * stays put when the rider is far from the track, so a wrong turn does not
+   * throw the guidance to the end of the ride.
+   */
+  advance(x: number, z: number): void {
+    const limit = Math.min(this.route.length - 1, this.cursor + SEEK_AHEAD);
+    let best = this.cursor;
+    let bestDistance = distanceToRoute(this.route, x, z, this.cursor, limit + 1);
+    for (let i = this.cursor; i <= limit; i++) {
+      const distance = Math.hypot(this.route[i].x - x, this.route[i].z - z);
+      if (distance < bestDistance) {
+        bestDistance = distance;
+        best = i;
+      }
+    }
+    if (bestDistance <= OFF_ROUTE * 2) this.cursor = best;
+  }
+
+  /** Distance from the rider to the track, in metres. */
+  distance(x: number, z: number): number {
+    return distanceToRoute(this.route, x, z, this.cursor, this.windowEnd(this.cursor));
+  }
+
+  /** True when the rider has reached the end of the imported track. */
+  finishedAt(x: number, z: number): boolean {
+    const last = this.route[this.route.length - 1];
+    return (
+      this.cursor >= this.route.length - 3 &&
+      Math.hypot(last.x - x, last.z - z) <= ROUTE_END
+    );
+  }
+
+  /** Length left on the track from the cursor, in metres. */
+  get remainingMetres(): number {
+    let total = 0;
+    for (let i = this.cursor; i < this.route.length - 1; i++) {
+      total += Math.hypot(this.route[i + 1].x - this.route[i].x, this.route[i + 1].z - this.route[i].z);
+    }
+    return total;
+  }
+
+  /**
+   * Index of the junction option that follows the track, or -1 when no branch
+   * comes close enough (the rider has left the route).
+   */
+  choose(options: readonly DirectionOption[], graph: RoadGraph): number {
+    if (this.route.length < 2 || options.length === 0) return -1;
+    const to = this.windowEnd(this.cursor);
+    let bestIndex = -1;
+    let bestScore = Infinity;
+    options.forEach((option, index) => {
+      const edge = graph.edge(option.edgeId);
+      const limit = Math.min(edge.length, ROUTE_LOOKAHEAD);
+      let total = 0;
+      let samples = 0;
+      for (let s = SAMPLE_STEP; s <= limit + 1e-6; s += SAMPLE_STEP) {
+        const pose = graph.pose(edge, s, option.dir);
+        total += distanceToRoute(this.route, pose.x, pose.z, this.cursor, to);
+        samples++;
+      }
+      if (samples === 0) {
+        const pose = graph.pose(edge, Math.min(edge.length, 1), option.dir);
+        total += distanceToRoute(this.route, pose.x, pose.z, this.cursor, to);
+        samples = 1;
+      }
+      const score = total / samples;
+      if (score < bestScore) {
+        bestScore = score;
+        bestIndex = index;
+      }
+    });
+    return bestScore <= OFF_ROUTE ? bestIndex : -1;
+  }
+
+  /** Track index reached after `ROUTE_WINDOW` metres, for the target window. */
+  private windowEnd(from: number): number {
+    let metres = 0;
+    let index = Math.max(0, from);
+    while (index < this.route.length - 1 && metres < ROUTE_WINDOW) {
+      metres += Math.hypot(
+        this.route[index + 1].x - this.route[index].x,
+        this.route[index + 1].z - this.route[index].z,
+      );
+      index++;
+    }
+    return index;
+  }
+}

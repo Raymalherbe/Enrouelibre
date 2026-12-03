@@ -1,7 +1,7 @@
 // Ride export: the trace the rider actually covered, sampled by distance so the
 // file stays small, and written as GPX 1.1 for any mapping or cycling app.
 
-import { haversine } from './geo';
+import { GeoPoint, haversine } from './geo';
 
 export interface TrackPoint {
   lon: number;
@@ -102,4 +102,88 @@ export function toGpx(points: readonly TrackPoint[], meta: TrackMeta): string {
 export function gpxFileName(time: number): string {
   const iso = isoTime(time);
   return `enrouelibre-${iso.slice(0, 10)}-${iso.slice(11, 16).replace(':', '')}.gpx`;
+}
+
+// ------------------------------------------------------------------ import
+
+/** A trace read from a GPX file: what the cyclist will follow. */
+export interface GpxRoute {
+  name: string;
+  points: GeoPoint[];
+}
+
+/** Kept for guidance only: denser fixes bring nothing to a junction choice. */
+export const MAX_ROUTE_POINTS = 20000;
+
+function readCoord(attrs: string, key: 'lat' | 'lon'): number | null {
+  const match = new RegExp(`\\b${key}\\s*=\\s*["']([-+0-9.eE]+)["']`, 'i').exec(attrs);
+  if (!match) return null;
+  const value = Number.parseFloat(match[1]);
+  return Number.isFinite(value) ? value : null;
+}
+
+function decodeXml(text: string): string {
+  return text.replace(/&(#x?[0-9a-fA-F]+|[a-z]+);/g, (whole, code: string) => {
+    const named: Record<string, string> = {
+      amp: '&',
+      lt: '<',
+      gt: '>',
+      quot: '"',
+      apos: "'",
+    };
+    if (code.startsWith('#x') || code.startsWith('#X')) {
+      const value = Number.parseInt(code.slice(2), 16);
+      return Number.isFinite(value) ? String.fromCodePoint(value) : whole;
+    }
+    if (code.startsWith('#')) {
+      const value = Number.parseInt(code.slice(1), 10);
+      return Number.isFinite(value) ? String.fromCodePoint(value) : whole;
+    }
+    return named[code] ?? whole;
+  });
+}
+
+/**
+ * Read a GPX 1.0/1.1 file: `trkpt` (recorded track) first, `rtept` (route), and
+ * `wpt` (waypoints) as a last resort. Elevation and time are ignored: the ride
+ * takes its altitude from the terrain and its time from the phone. Throws when
+ * the file holds no usable trace instead of pretending it loaded.
+ */
+export function parseGpx(xml: string): GpxRoute {
+  const trkName = /<trk\b[^>]*>[\s\S]*?<name>([\s\S]*?)<\/name>/i.exec(xml);
+  const metaName = /<metadata\b[^>]*>[\s\S]*?<name>([\s\S]*?)<\/name>/i.exec(xml);
+  const rawName = decodeXml((trkName?.[1] ?? metaName?.[1] ?? '').trim());
+  const name = rawName.length > 0 ? rawName : 'Parcours GPX';
+
+  const track: GeoPoint[] = [];
+  const waypoints: GeoPoint[] = [];
+  const tag = /<(trkpt|rtept|wpt)\b([^>]*)>/gi;
+  let match: RegExpExecArray | null;
+  while ((match = tag.exec(xml)) !== null) {
+    const lat = readCoord(match[2], 'lat');
+    const lon = readCoord(match[2], 'lon');
+    if (lat === null || lon === null) continue;
+    if (Math.abs(lat) > 90 || Math.abs(lon) > 180) continue;
+    const target = match[1].toLowerCase() === 'wpt' ? waypoints : track;
+    const previous = target[target.length - 1];
+    // A paused GPS writes the same fix several times: keep one.
+    if (previous && haversine(previous, { lon, lat }) < 1) continue;
+    target.push({ lon, lat });
+    if (target.length > MAX_ROUTE_POINTS) break;
+  }
+
+  const points = track.length >= 2 ? track : waypoints;
+  if (points.length < 2) {
+    throw new Error(
+      'Aucune trace exploitable dans ce fichier GPX (il faut au moins deux points).',
+    );
+  }
+  return { name, points };
+}
+
+/** Total length of a track, in metres. */
+export function routeLength(points: readonly GeoPoint[]): number {
+  let total = 0;
+  for (let i = 1; i < points.length; i++) total += haversine(points[i - 1], points[i]);
+  return total;
 }

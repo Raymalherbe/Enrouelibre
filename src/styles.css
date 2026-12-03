@@ -557,6 +557,52 @@ button.icon {
   margin: 8px 0 0;
 }
 
+/* ---------------------- parcours GPX importé (accueil) ---------------------- */
+
+.route-pick {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 12px 0 0;
+}
+
+.route-pick label {
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.route-pick label small {
+  font-weight: 400;
+  color: var(--dim);
+}
+
+.route-pick input[type='file'] {
+  width: 100%;
+  min-height: 44px;
+  padding: 8px;
+  font-size: 12px;
+  color: var(--fg);
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid var(--panel-b);
+  border-radius: 12px;
+}
+
+.route-pick input[type='file']::file-selector-button {
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--fg);
+  background: rgba(255, 255, 255, 0.12);
+  border: 0;
+  border-radius: 8px;
+  padding: 7px 10px;
+  margin-right: 8px;
+}
+
+#gpx-route.loaded {
+  color: var(--accent);
+}
+
 code {
   background: rgba(255, 255, 255, 0.08);
   padding: 1px 4px;
