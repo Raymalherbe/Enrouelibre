@@ -13,8 +13,8 @@
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <link rel="manifest" href="/Enrouelibre/manifest.webmanifest" />
     <link rel="icon" href="/Enrouelibre/icon.svg" type="image/svg+xml" />
-    <script type="module" crossorigin src="/Enrouelibre/assets/index-BFWftv0U.js"></script>
-    <link rel="stylesheet" crossorigin href="/Enrouelibre/assets/index-BOCCH2mt.css">
+    <script type="module" crossorigin src="/Enrouelibre/assets/index-CvggAU4D.js"></script>
+    <link rel="stylesheet" crossorigin href="/Enrouelibre/assets/index-CWhJE7zp.css">
   </head>
   <body>
     <div id="app">
@@ -171,6 +171,14 @@
             <input id="sl-radius" type="range" min="600" max="2500" step="100" value="1200" />
           </div>
           <p id="pick-info">Touche la carte pour placer le départ.</p>
+          <div class="route-pick">
+            <label for="gpx-file">Suivre un parcours GPX <small>(facultatif)</small></label>
+            <input id="gpx-file" type="file" accept=".gpx,application/gpx+xml,text/xml" />
+          </div>
+          <p class="hint" id="gpx-route">
+            Aucun parcours chargé : chaque carrefour te propose ses directions.
+          </p>
+          <button id="btn-route-clear" class="wide hidden">Retirer le parcours</button>
           <button id="btn-start" class="wide primary" disabled>Démarrer la balade</button>
           <p class="hint">
             Routes et carte : © OpenStreetMap (ODbL). Relief : SRTM via AWS Terrain Tiles.
