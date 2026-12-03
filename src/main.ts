@@ -547,14 +547,20 @@ async function loadBocage(cx: number, cz: number): Promise<void> {
   ui.setRegionLoading('Bocage photo IGN · lecture de l’orthophoto');
   ui.setRegionProgress(0);
   let last: HedgeScanResult | null = null;
+  /** Hedges already on screen from an earlier circle, in metres. */
+  let injected = 0;
   try {
     for (const pass of passes) {
       const inner = pass !== radius;
-      ui.setBocageStatus(
-        inner
-          ? `Lecture de l’orthophoto IGN autour de toi… ${BOCAGE_ATTRIBUTION}`
-          : `Lecture de l’orthophoto IGN (${pass} m)… ${BOCAGE_ATTRIBUTION}`,
-      );
+      // Once the first hedges stand, keep that message: the second circle reads
+      // in the background and its own text would hide the good news.
+      if (injected === 0) {
+        ui.setBocageStatus(
+          inner
+            ? `Lecture de l’orthophoto IGN autour de toi… ${BOCAGE_ATTRIBUTION}`
+            : `Lecture de l’orthophoto IGN (${pass} m)… ${BOCAGE_ATTRIBUTION}`,
+        );
+      }
       const result = await scanHedges({
         center,
         radius: pass,
@@ -583,6 +589,7 @@ async function loadBocage(cx: number, cz: number): Promise<void> {
       bocageAnchor.set = true;
       if (result.ways.length === 0) continue;
       const cells = scene.setPhotoHedges(result.ways, proj);
+      injected = Math.max(injected, result.metres);
       ui.setBocageStatus(
         inner
           ? `${Math.round(result.metres)} m de haies autour de toi · lecture de la zone complète…`
@@ -593,7 +600,13 @@ async function loadBocage(cx: number, cz: number): Promise<void> {
               `. ${BOCAGE_ATTRIBUTION}.`,
       );
     }
-    if (last && last.ways.length === 0) {
+    // The wide circle can be empty while the small one around the rider is not.
+    if (last && last.ways.length === 0 && injected > 0) {
+      ui.setBocageStatus(
+        `${Math.round(injected)} m de haies autour de toi · zone complète lue ` +
+          `(${Math.round(last.roadMetres)} m de routes, ${last.tiles} tuiles IGN). ${BOCAGE_ATTRIBUTION}.`,
+      );
+    } else if (last && last.ways.length === 0) {
       ui.setBocageStatus(
         last.failedTiles > 3
           ? `Aucune haie lue : ${last.failedTiles} tuiles IGN injoignables (${BOCAGE_ATTRIBUTION}).`
