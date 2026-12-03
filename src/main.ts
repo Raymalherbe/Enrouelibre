@@ -8,6 +8,7 @@ import {
   BOCAGE_ATTRIBUTION,
   BOCAGE_RADIUS,
   BOCAGE_RESCAN_DISTANCE,
+  HedgeScanResult,
   loadIgnTile,
   scanHedges,
 } from './bocage';
@@ -538,42 +539,64 @@ async function loadBocage(cx: number, cz: number): Promise<void> {
   const generation = worldGeneration;
   const center = proj.toGeo(cx, cz);
   const radius = Math.min(BOCAGE_RADIUS, Math.max(400, region.radius));
-  ui.setBocageStatus(`Lecture de l’orthophoto IGN… ${BOCAGE_ATTRIBUTION}`);
+  // A small disc first, so the hedges right next to the rider appear within a
+  // few seconds instead of after the whole zone. The second pass covers the
+  // rest: its tiles near the centre are already downloaded, and a hedge it
+  // finds again is not added twice.
+  const passes = radius > 600 ? [Math.min(350, radius), radius] : [radius];
   ui.setRegionLoading('Bocage photo IGN · lecture de l’orthophoto');
   ui.setRegionProgress(0);
+  let last: HedgeScanResult | null = null;
   try {
-    const result = await scanHedges({
-      center,
-      radius,
-      roads: world.roads,
-      osmBarriers: world.barriers,
-      proj,
-      loadTile: loadIgnTile,
-      onProgress: (done, total) => ui.setRegionProgress(total > 0 ? done / total : 0),
-    });
-    // A new world was built while the tiles were downloading: these hedges
-    // belong to the previous projection and must not be added.
-    if (!started || generation !== worldGeneration) return;
-    if (result.ways.length === 0) {
+    for (const pass of passes) {
+      const inner = pass !== radius;
       ui.setBocageStatus(
-        result.failedTiles > 3
-          ? `Aucune haie lue : ${result.failedTiles} tuiles IGN injoignables (${BOCAGE_ATTRIBUTION}).`
-          : `Rien à ajouter ici : ${Math.round(result.roadMetres)} m de routes lus, OSM couvre déjà le reste` +
-              (result.missingTiles > 0 ? `, ${result.missingTiles} tuiles sans image` : '') +
+        inner
+          ? `Lecture de l’orthophoto IGN autour de toi… ${BOCAGE_ATTRIBUTION}`
+          : `Lecture de l’orthophoto IGN (${pass} m)… ${BOCAGE_ATTRIBUTION}`,
+      );
+      const result = await scanHedges({
+        center,
+        radius: pass,
+        roads: world.roads,
+        osmBarriers: world.barriers,
+        proj,
+        loadTile: loadIgnTile,
+        onProgress: (done, total) => {
+          const fraction = total > 0 ? done / total : 0;
+          ui.setRegionProgress(inner ? fraction * 0.35 : 0.35 + fraction * 0.65);
+        },
+      });
+      // A new world was built while the tiles were downloading: these hedges
+      // belong to the previous projection and must not be added.
+      if (!started || generation !== worldGeneration) return;
+      last = result;
+      // The ground was read, even when it holds no hedge: do not scan it again
+      // on every loop tick.
+      bocageAnchor.x = cx;
+      bocageAnchor.z = cz;
+      bocageAnchor.set = true;
+      if (result.ways.length === 0) continue;
+      const cells = scene.setPhotoHedges(result.ways, proj);
+      ui.setBocageStatus(
+        inner
+          ? `${Math.round(result.metres)} m de haies autour de toi · lecture de la zone complète…`
+          : `${Math.round(result.metres)} m de haies ajoutés (${result.ways.length} tronçons, ` +
+              `${cells} zones de décor) · ${Math.round(result.roadMetres)} m de routes lus · ` +
+              `${result.tiles} tuiles IGN` +
+              (result.missingTiles > 0 ? ` dont ${result.missingTiles} sans image` : '') +
+              `. ${BOCAGE_ATTRIBUTION}.`,
+      );
+    }
+    if (last && last.ways.length === 0) {
+      ui.setBocageStatus(
+        last.failedTiles > 3
+          ? `Aucune haie lue : ${last.failedTiles} tuiles IGN injoignables (${BOCAGE_ATTRIBUTION}).`
+          : `Rien à ajouter ici : ${Math.round(last.roadMetres)} m de routes lus, OSM couvre déjà le reste` +
+              (last.missingTiles > 0 ? `, ${last.missingTiles} tuiles sans image` : '') +
               '.',
       );
-      return;
     }
-    const cells = scene.setPhotoHedges(result.ways, proj);
-    bocageAnchor.x = cx;
-    bocageAnchor.z = cz;
-    bocageAnchor.set = true;
-    ui.setBocageStatus(
-      `${Math.round(result.metres)} m de haies ajoutés (${result.ways.length} tronçons, ` +
-        `${cells} zones de décor) · ${Math.round(result.roadMetres)} m de routes lus` +
-        (result.missingTiles > 0 ? ` · ${result.missingTiles} tuiles sans image` : '') +
-        `. ${BOCAGE_ATTRIBUTION}.`,
-    );
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     ui.setBocageStatus(`Bocage photo indisponible : ${message}`);
