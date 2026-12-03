@@ -13,8 +13,8 @@
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <link rel="manifest" href="/Enrouelibre/manifest.webmanifest" />
     <link rel="icon" href="/Enrouelibre/icon.svg" type="image/svg+xml" />
-    <script type="module" crossorigin src="/Enrouelibre/assets/index-Dw_af-NH.js"></script>
-    <link rel="stylesheet" crossorigin href="/Enrouelibre/assets/index-DJ6ZYeFz.css">
+    <script type="module" crossorigin src="/Enrouelibre/assets/index-CH3a2P0P.js"></script>
+    <link rel="stylesheet" crossorigin href="/Enrouelibre/assets/index-BiKuszH9.css">
   </head>
   <body>
     <div id="app">
@@ -33,6 +33,22 @@
           <div class="stat"><span id="st-dist">0,00</span><small>km</small></div>
           <div class="stat"><span id="st-time">0:00</span><small>temps</small></div>
           <div class="stat"><span id="st-gain">0</span><small>m D+</small></div>
+        </div>
+
+        <!-- Séance intervals.icu chargée : le bloc en cours, sa cible et le suivant. -->
+        <div id="workout" class="panel hidden">
+          <div class="wk-head">
+            <b id="wk-name">—</b>
+            <button id="wk-stop" class="icon" title="Arrêter l’entraînement">✕</button>
+          </div>
+          <div class="wk-now">
+            <span id="wk-pos">Bloc 1/1</span>
+            <b id="wk-target">—</b>
+          </div>
+          <div class="wk-bar"><i id="wk-fill"></i></div>
+          <p class="wk-sub">
+            <span id="wk-time">0:00</span> · <span id="wk-next">dernier bloc</span>
+          </p>
         </div>
 
         <div id="topright">
