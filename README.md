@@ -50,7 +50,11 @@ alors que le MNT descend de 10 m sous lui).
 
 L'onglet **Connexions** relie **intervals.icu** avec une clé API personnelle et
 ouvre son calendrier : la séance du jour, les autres jours de la semaine (◀ ▶,
-« Aujourd'hui ») et le détail de chaque séance touchée. La clé est stockée dans
+« Aujourd'hui ») et le détail de chaque séance touchée. Toucher une séance
+**structurée** la charge dans la balade : ses blocs, leur durée et leur puissance
+cible s'affichent, et le message « Entraînement chargé dans la balade » le
+confirme. Le programme démarre avec la balade (ou tout de suite si elle roule
+déjà) et pilote la résistance, bloc par bloc. La clé est stockée dans
 le navigateur de l'appareil et les requêtes partent directement du navigateur
 vers intervals.icu (CORS autorisé) : aucun serveur intermédiaire. **Garmin
 Connect et Strava ne se connectent pas directement** depuis une page statique
@@ -75,7 +79,17 @@ En arrivant à 60 % du rayon, la zone suivante est automatiquement rechargée
 | ↰ ↑ ↱ | verrouille une direction pour tous les carrefours |
 | Carte | panneau MapLibre synchronisé, repliable |
 | ⚙ | qualité graphique, caméra (recul / hauteur / angle / FOV), ombres, bocage photo IGN, téléchargement GPX, home trainer |
-| 🔈 | consignes vocales (annonce l'intersection, la direction par défaut et, au départ d'un parcours GPX, sa distance totale) |
+| Séance chargée | panneau sous les stats : nom, bloc en cours, puissance cible, temps restant, bloc suivant ; ✕ retire l'entraînement |
+| 🔈 | consignes vocales (annonce l'intersection, la direction par défaut, la direction du panneau touché, les blocs d'entraînement et, au départ d'un parcours GPX, sa distance totale) |
+
+Le panneau d'entraînement montre le bloc en cours (`Bloc 2/8`), sa **puissance
+cible** (une rampe affiche `238–250 W` et fait monter la résistance pendant le
+bloc), le temps restant et le bloc suivant. La voix annonce chaque bloc au
+démarrage (« Bloc 2 sur 8 : 8 minutes, de 238 à 250 watts, moyenne 244 watts »),
+le bloc suivant **10 secondes avant la fin**, puis un décompte **3, 2, 1** avant
+le changement. Le programme est mis en pause avec les pédales. Pendant une
+séance, le mode « vitesse imposée » est désactivé : c'est la puissance du bloc
+qui commande la résistance (et, sur un home trainer FTMS, la cible ERG).
 
 Sans matériel, la **barre de simulation** suffit : puissance → vitesse → distance,
 pente réelle prise en compte, cadence calculée par braquet.
@@ -173,6 +187,14 @@ en dessous : plus de route qui plonge dans l'eau.
   Le guidage compare des géométries à 180 m, il ne recalcule pas d'itinéraire et ne
   connaît ni les sens uniques ni les interdictions ; une trace très dense est ramenée
   à 20 000 points.
+- **Entraînement : les blocs viennent de `workout_doc` d'intervals.icu** : les
+  pourcentages sont convertis avec le FTP renvoyé par l'API (`resolve=true`), les
+  watts déjà résolus (`_power`) sont préférés, les répétitions (`reps`) et les rampes
+  sont dépliées. Un bloc défini uniquement par une distance, ou un pourcentage sans
+  FTP connu, reste « libre » (aucune résistance imposée) au lieu d'être deviné. La
+  cible ERG (opcode FTMS `0x05`) est écrite dans le code mais **pas testée sur
+  matériel** ; sans home trainer, la puissance du bloc passe par la simulation.
+  Les annonces vocales dépendent de la voix française installée sur le téléphone.
 - **Connexions : intervals.icu seulement, et à valider avec une vraie clé** : l'appel
   (`GET /api/v1/athlete/0/events` en Basic `API_KEY:clé`) est vérifié côté CORS et
   côté code, mais pas encore avec une clé réelle ni sur un compte de production. Une
@@ -233,6 +255,7 @@ src/geo.ts            projection locale (x=est, z=sud), caps, lissages
 src/gpx.ts            trace de la sortie : échantillonnage par distance, export GPX (pur)
 src/guide.ts          suivi d'un parcours GPX importé : choix de branche, sortie/retour (pur)
 src/intervals.ts      calendrier intervals.icu : dates, semaine, séances, appel API (pur)
+src/workout.ts        séance structurée : blocs, rampes, reps, cibles watts, lecteur + annonces (pur)
 src/elevation.ts      MNT Terrarium : tuiles, cache LRU, échantillonnage bilinéaire
 src/height.ts         façade de hauteur partagée (terrain, routes, cycliste)
 src/osm.ts            Overpass (miroirs), parsing, recherche Nominatim

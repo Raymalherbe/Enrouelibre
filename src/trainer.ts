@@ -26,6 +26,8 @@ export interface TrainerLink {
   connect(): Promise<void>;
   disconnect(): void;
   setSimulation(gradePercent: number, crr?: number, cw?: number): void;
+  /** Hold a power target (ERG) while a structured session drives the blocks. */
+  setTargetPower?(watts: number): void;
   onSample(listener: (sample: TrainerSample) => void): void;
   onStatus(listener: (status: string) => void): void;
 }
@@ -98,6 +100,7 @@ export class FtmsTrainer implements TrainerLink {
   private listeners: Array<(s: TrainerSample) => void> = [];
   private status: Array<(s: string) => void> = [];
   private lastSimulation = { grade: 0, at: 0 };
+  private lastTarget = { watts: 0, at: 0 };
 
   private get bluetooth(): BluetoothLike | null {
     const nav = navigator as Navigator & { bluetooth?: BluetoothLike };
@@ -173,6 +176,25 @@ export class FtmsTrainer implements TrainerLink {
       await this.writeControl(buffer);
     } catch {
       this.status.forEach((fn) => fn("Le home trainer a refusé le réglage de pente."));
+    }
+  }
+
+  /** FTMS opcode 0x05 — Set Target Power: the trainer holds these watts (ERG). */
+  async setTargetPower(watts: number): Promise<void> {
+    if (!this.controlPoint || !this.connected) return;
+    const now = performance.now();
+    if (now - this.lastTarget.at < 800 && Math.abs(watts - this.lastTarget.watts) < 3) {
+      return;
+    }
+    this.lastTarget = { watts, at: now };
+    const buffer = new ArrayBuffer(3);
+    const view = new DataView(buffer);
+    view.setUint8(0, 0x05); // opcode
+    view.setInt16(1, Math.round(clamp(watts, 0, 2000)), true);
+    try {
+      await this.writeControl(buffer);
+    } catch {
+      this.status.forEach((fn) => fn("Le home trainer a refusé la puissance cible du bloc."));
     }
   }
 

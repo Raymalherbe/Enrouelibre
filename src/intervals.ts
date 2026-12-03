@@ -5,6 +5,45 @@
 // server of ours. Athlete id `0` means "the athlete the key belongs to", so the
 // key is the only thing to ask for. The key stays in the phone's local storage.
 
+/** A power target of one workout block, as intervals.icu writes it. */
+export interface IcuWorkoutPower {
+  value?: number;
+  start?: number;
+  end?: number;
+  /** `%ftp`, `power_zone`, `w`… */
+  units?: string;
+}
+
+export interface IcuWorkoutCadence {
+  value?: number;
+  start?: number;
+  end?: number;
+  units?: string;
+}
+
+/** One block of a structured workout (a ramp, a steady block, a repeat group). */
+export interface IcuWorkoutStep {
+  duration?: number;
+  distance?: number;
+  power?: IcuWorkoutPower;
+  /** The same target resolved in watts (`resolve=true`). */
+  _power?: IcuWorkoutPower;
+  cadence?: IcuWorkoutCadence;
+  reps?: number;
+  steps?: IcuWorkoutStep[];
+  text?: string;
+  warmup?: boolean;
+  ramp?: boolean;
+}
+
+export interface IcuWorkoutDoc {
+  steps?: IcuWorkoutStep[];
+  duration?: number;
+  target?: string;
+  /** The athlete's FTP used for % targets (`resolve=true`). */
+  ftp?: number;
+}
+
 export interface IcuEvent {
   id?: number | string;
   start_date_local?: string;
@@ -16,7 +55,10 @@ export interface IcuEvent {
   planned_duration?: number;
   elapsed_time?: number;
   icu_training_load?: number;
+  icu_ftp?: number;
   distance?: number;
+  /** Structured session: the blocks the ride follows. */
+  workout_doc?: IcuWorkoutDoc;
 }
 
 export const ICU_API = 'https://intervals.icu/api/v1';
@@ -127,7 +169,9 @@ export async function fetchIcuEvents(
   newest: string,
 ): Promise<IcuEvent[]> {
   const response = await fetch(
-    `${ICU_API}/athlete/0/events?oldest=${oldest}&newest=${newest}`,
+    // `resolve=true` asks intervals.icu for the target watts and the FTP
+    // itself, so the ride does not have to guess them from the percentages.
+    `${ICU_API}/athlete/0/events?oldest=${oldest}&newest=${newest}&resolve=true`,
     {
       headers: {
         Authorization: `Basic ${btoa(`API_KEY:${key}`)}`,

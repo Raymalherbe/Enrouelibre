@@ -22,6 +22,7 @@ import { HeightField } from './height';
 import {
   addDays,
   fetchIcuEvents,
+  IcuEvent,
   ICU_KEY_STORAGE,
   isoDay,
   mondayOf,
@@ -34,6 +35,13 @@ import { RideController, RideListener } from './ride';
 import { Scene3D } from './scene3d';
 import { FtmsTrainer, SimulatedTrainer, TrainerLink } from './trainer';
 import { Ui, sideOf } from './ui';
+import {
+  buildWorkout,
+  formatStepDuration,
+  formatStepPower,
+  Workout,
+  WorkoutRunner,
+} from './workout';
 
 const canvas = document.getElementById('gl') as HTMLCanvasElement | null;
 if (!canvas) throw new Error('#gl canvas manquant');
@@ -71,6 +79,11 @@ let lastRouteFollow = 0;
 /** intervals.icu: the key never leaves the phone, the week shown is local. */
 let icuKey = '';
 let icuWeek = mondayOf(new Date());
+/** Session tapped in the calendar: it starts with the ride. */
+let pendingWorkout: Workout | null = null;
+let workoutRunner: WorkoutRunner | null = null;
+/** Watts last pushed to the simulation bar, so it is not repainted every frame. */
+let lastWorkoutPower = -1;
 
 // Bocage read from the IGN orthophoto: opt-in, off by default.
 let bocageEnabled = false;
@@ -178,6 +191,8 @@ function boot(): void {
       icuWeek = mondayOf(new Date());
       void refreshIcu();
     },
+    onIcuLoad: (event) => loadIcuWorkout(event),
+    onWorkoutStop: () => stopWorkout(),
   });
 
   ui.showHud(false);
@@ -339,6 +354,8 @@ async function startRide(
     // dropped while the start screen was in the background.
     void keepAwake();
     ui.toast(`${data.roads.length} routes réelles chargées · ${data.source}`);
+    // The session picked in the calendar starts with the ride.
+    if (pendingWorkout) startWorkout(pendingWorkout);
     // Voice: the imported track and its length are announced right at the start.
     if (route && voiceEnabled) {
       speak(
@@ -514,6 +531,15 @@ function loop(): void {
     ui.setTurns(ride.awaitingChoice, autoSide);
     if (ride.awaitingChoice) ui.updateCountdown(ride.countdownRemaining);
     if (ride.awaitingChoice) ui.setRoadName(ride.roadLabel);
+    paintWorkout();
+  }
+
+  // The structured session drives the resistance and the voice, block by block.
+  workoutRunner?.update(dt, physics.running);
+  if (workoutRunner?.finished) {
+    workoutRunner = null;
+    lastWorkoutPower = -1;
+    ui.showWorkout(false);
   }
 
   // Follow the imported GPX track; once its end is reached the junctions are
@@ -558,7 +584,11 @@ function loop(): void {
   // Send the real grade to a connected trainer.
   if (trainer.kind === 'ftms' && trainer.connected) {
     const ftms = trainer as FtmsTrainer;
-    void ftms.setSimulation(pose.grade + physics.gradeOverride);
+    // A workout block asks for a power: the trainer holds it (ERG) instead of
+    // following the slope, or it would fight the program.
+    const erg = workoutRunner?.targetPower ?? null;
+    if (erg !== null) trainer.setTargetPower?.(erg);
+    else void ftms.setSimulation(pose.grade + physics.gradeOverride);
   }
 
   // The photo hedge layer follows the rider: each scan covers the ground the
@@ -885,6 +915,74 @@ async function refreshIcu(): Promise<void> {
   }
 }
 
+// ---------------------------------------------------------------------------
+// Entraînement structuré (séance intervals.icu)
+// ---------------------------------------------------------------------------
+
+/** A session tapped in the calendar: it becomes the program of the ride. */
+function loadIcuWorkout(event: IcuEvent): void {
+  const workout = buildWorkout(event);
+  if (!workout) return;
+  pendingWorkout = workout;
+  // Already riding (the calendar is reachable before the start): the program
+  // takes over now; otherwise it starts with the ride.
+  if (started) startWorkout(workout);
+}
+
+function startWorkout(workout: Workout): void {
+  workoutRunner?.stop();
+  workoutRunner = new WorkoutRunner(workout, physics, {
+    announce: (text) => {
+      if (voiceEnabled) speak(text);
+    },
+  });
+  // The program drives the power: a fixed target speed would ignore it.
+  physics.targetMode = false;
+  ui.setTargetMode(false);
+  lastWorkoutPower = -1;
+  ui.showWorkout(true);
+  workoutRunner.start();
+  paintWorkout();
+  ui.toast(
+    `Entraînement « ${workout.name} » chargé dans la balade · ` +
+      `${workout.steps.length} blocs · ${formatStepDuration(workout.duration)}`,
+    5200,
+  );
+}
+
+function stopWorkout(): void {
+  workoutRunner?.stop();
+  workoutRunner = null;
+  pendingWorkout = null;
+  lastWorkoutPower = -1;
+  ui.showWorkout(false);
+  ui.toast('Entraînement retiré : puissance libre.', 3000);
+}
+
+/** Paint the current block, its target, the time left and the next block. */
+function paintWorkout(): void {
+  const runner = workoutRunner;
+  const step = runner?.step;
+  if (!runner || !step) return;
+  const next = runner.nextStep;
+  ui.paintWorkout({
+    name: runner.workout.name,
+    index: runner.index + 1,
+    total: runner.workout.steps.length,
+    target: formatStepPower(step),
+    remaining: runner.remaining,
+    next: next
+      ? `ensuite ${formatStepDuration(next.duration)} · ${formatStepPower(next)}`
+      : 'dernier bloc',
+    progress: runner.progress,
+  });
+  const target = runner.targetPower;
+  if (target !== null && Math.abs(target - lastWorkoutPower) >= 4) {
+    lastWorkoutPower = target;
+    ui.setPower(target);
+  }
+}
+
 function clearRoute(): void {
   route = null;
   guide = null;
@@ -930,6 +1028,10 @@ function quitRide(): void {
   autoSide = null;
   signsNodeId = null;
   bocageAnchor.set = false;
+  workoutRunner?.stop();
+  workoutRunner = null;
+  lastWorkoutPower = -1;
+  ui.showWorkout(false);
   ui.setTurns(false, null);
   ui.showHud(false);
   ui.showStart(true);
@@ -993,6 +1095,8 @@ function chooseSign(index: number): void {
   const side = sideOf(option);
   const words = side === 'uturn' ? 'demi-tour' : SIDE_TEXT[side];
   ui.toast(`Direction choisie : ${words} sur ${option.name}`, 2000);
+  // The tapped panel is a spoken instruction too, not only a line on screen.
+  if (voiceEnabled) speak(`Direction : ${words}, sur ${option.name}`);
 }
 
 /**

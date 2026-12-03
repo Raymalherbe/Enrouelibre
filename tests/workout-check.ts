@@ -1,0 +1,144 @@
+// Headless checks for intervals.icu structured workouts: the blocks read from
+// `workout_doc` (FTP percentages, resolved watts, ramps, repeat groups), the
+// numbers spoken, and the runner that drives the resistance with its 10-second
+// and 3-2-1 announcements. No network and no browser.
+
+import type { IcuEvent } from '../src/intervals';
+import { RidePhysics } from '../src/physics';
+import {
+  buildWorkout,
+  describeStep,
+  formatStepDuration,
+  formatStepPower,
+  spokenDuration,
+  WorkoutRunner,
+} from '../src/workout';
+
+export function runWorkoutChecks(): void {
+  const event: IcuEvent = {
+    name: 'Seuil 3 x 8',
+    category: 'WORKOUT',
+    type: 'Ride',
+    workout_doc: {
+      ftp: 250,
+      steps: [
+        { duration: 600, power: { value: 55, units: '%ftp' } },
+        {
+          reps: 3,
+          steps: [
+            { duration: 480, power: { start: 95, end: 100, units: '%ftp' } },
+            { duration: 240, power: { value: 50, units: '%ftp' } },
+          ],
+        },
+        // Resolved watts win over the percentage and keep the ramp.
+        {
+          duration: 300,
+          power: { value: 80, units: '%ftp' },
+          _power: { value: 200, start: 180, end: 220 },
+        },
+        { duration: 30, power: { value: 45, units: '%ftp' } },
+      ],
+    },
+  };
+
+  const workout = buildWorkout(event);
+  if (!workout) throw new Error('entraînement : la séance structurée n’a pas été lue');
+  if (workout.steps.length !== 9) {
+    throw new Error(`entraînement : ${workout.steps.length} blocs au lieu de 9 (reps mal dépliées)`);
+  }
+  if (workout.duration !== 3090) {
+    throw new Error(`entraînement : durée ${workout.duration} s au lieu de 3090`);
+  }
+  if (workout.ftp !== 250) throw new Error('entraînement : FTP non reprise');
+
+  const warmup = workout.steps[0];
+  if (warmup.power !== 138) {
+    throw new Error(`entraînement : 55 % de 250 W donné à ${warmup.power} W`);
+  }
+  const ramp = workout.steps[1];
+  if (ramp.power !== 238 || ramp.powerEnd !== 250) {
+    throw new Error(`entraînement : rampe ${ramp.power}–${ramp.powerEnd} au lieu de 238–250`);
+  }
+  const resolved = workout.steps[7];
+  if (resolved.power !== 180 || resolved.powerEnd !== 220) {
+    throw new Error(`entraînement : _power ignoré (${resolved.power}–${resolved.powerEnd})`);
+  }
+
+  if (formatStepPower(warmup) !== '138 W' || formatStepPower(resolved) !== '180–220 W') {
+    throw new Error('entraînement : puissance cible mal affichée');
+  }
+  if (formatStepDuration(3090) !== '51 min 30' || formatStepDuration(30) !== '30 s') {
+    throw new Error('entraînement : durée de bloc mal affichée');
+  }
+  if (spokenDuration(600) !== '10 minutes' || spokenDuration(90) !== '1 minute 30 secondes') {
+    throw new Error('entraînement : durée annoncée illisible');
+  }
+  if (describeStep(warmup, 0, 9) !== 'Bloc 1 sur 9 : 10 minutes, 138 watts.') {
+    throw new Error(`entraînement : annonce « ${describeStep(warmup, 0, 9)} »`);
+  }
+
+  // Without any power target the program leaves the resistance alone.
+  const free = buildWorkout({ name: 'Libre', workout_doc: { steps: [{ duration: 60 }] } });
+  if (!free || free.steps[0].power !== null) {
+    throw new Error('entraînement : un bloc sans cible ne doit pas imposer de watts');
+  }
+
+  // ---- Runner: clock, resistance, announcements ------------------------------
+  const physics = new RidePhysics();
+  physics.running = true;
+  const said: string[] = [];
+  const runner = new WorkoutRunner(workout, physics, { announce: (text) => said.push(text) });
+  runner.start();
+
+  if (said[0] !== 'Bloc 1 sur 9 : 10 minutes, 138 watts.') {
+    throw new Error(`entraînement : premier bloc annoncé « ${said[0]} »`);
+  }
+  if (physics.power !== 138) {
+    throw new Error(`entraînement : résistance à ${physics.power} W au lieu de 138 W`);
+  }
+
+  // Pedals stopped: the program clock waits.
+  runner.update(5, false);
+  if (Math.abs(runner.remaining - 600) > 1e-6) {
+    throw new Error('entraînement : le programme avance alors que le vélo est arrêté');
+  }
+
+  // Ride the first block down to its last seconds.
+  for (let t = 0; t < 595; t += 0.5) runner.update(0.5, true);
+  const warnIndex = said.findIndex((line) => line.startsWith('Dans 10 secondes, bloc 2 sur 9'));
+  if (warnIndex < 0) {
+    throw new Error(`entraînement : bloc suivant non annoncé à 10 s (${said.slice(-3).join(' | ')})`);
+  }
+
+  for (let t = 0; t < 6; t += 0.5) runner.update(0.5, true);
+  if (runner.index !== 1) {
+    throw new Error(`entraînement : bloc ${runner.index + 1} au lieu du 2 après la fin du premier`);
+  }
+  const counts = ['3', '2', '1'].map((number) => said.indexOf(number, warnIndex));
+  if (counts[0] < 0 || counts[1] <= counts[0] || counts[2] <= counts[1]) {
+    throw new Error(`entraînement : décompte incomplet ou désordonné (${counts.join(', ')})`);
+  }
+  if (!said.some((line) => line === 'Bloc 2 sur 9 : 8 minutes, de 238 à 250 watts, moyenne 244 watts.')) {
+    throw new Error('entraînement : le bloc suivant n’est pas annoncé à son démarrage');
+  }
+
+  // A ramp moves the target during the block.
+  for (let t = 0; t < 240; t += 1) runner.update(1, true);
+  const midRamp = runner.targetPower;
+  if (midRamp === null || midRamp < 241 || midRamp > 248) {
+    throw new Error(`entraînement : rampe à ${midRamp} W au milieu du bloc`);
+  }
+  if (physics.power !== midRamp) {
+    throw new Error('entraînement : la résistance ne suit pas la rampe');
+  }
+
+  for (let i = 0; i < 20_000 && !runner.finished; i++) runner.update(1, true);
+  if (!runner.finished) throw new Error('entraînement : la séance ne se termine jamais');
+  if (said[said.length - 1] !== 'Entraînement terminé. Bravo.') {
+    throw new Error(`entraînement : fin annoncée « ${said[said.length - 1]} »`);
+  }
+
+  console.log(
+    'entraînement : OK (blocs, reps, %FTP et watts résolus, rampes, pause, résistance, annonce à 10 s, décompte 3-2-1, fin)',
+  );
+}

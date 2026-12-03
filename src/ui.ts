@@ -14,8 +14,21 @@ import {
   IcuEvent,
   plainDescription,
 } from './intervals';
+import { buildWorkout, formatStepDuration, formatStepPower } from './workout';
 
 export type ChoiceSide = 'left' | 'straight' | 'right' | 'uturn';
+
+/** What the HUD panel shows of the structured session being ridden. */
+export interface WorkoutView {
+  name: string;
+  /** Block being ridden, 1-based. */
+  index: number;
+  total: number;
+  target: string;
+  remaining: number;
+  next: string;
+  progress: number;
+}
 
 export interface UiHandlers {
   onStart(center: { lon: number; lat: number }, radius: number, inverted: boolean): void;
@@ -49,6 +62,8 @@ export interface UiHandlers {
   onIcuForget(): void;
   onIcuWeek(delta: number): void;
   onIcuToday(): void;
+  onIcuLoad(event: IcuEvent): void;
+  onWorkoutStop(): void;
 }
 
 function must<T extends HTMLElement>(id: string): T {
@@ -107,6 +122,13 @@ export class Ui {
 
   private sim = must('sim');
   private simMore = must<HTMLButtonElement>('sim-more');
+  private workoutPanel = must('workout');
+  private wkName = must('wk-name');
+  private wkPos = must('wk-pos');
+  private wkTarget = must('wk-target');
+  private wkFill = must('wk-fill');
+  private wkTime = must('wk-time');
+  private wkNext = must('wk-next');
   private turnCountdown = must('turn-countdown');
   private choiceDefault = 'tout droit';
   private choiceSeconds = 0;
@@ -300,6 +322,7 @@ export class Ui {
     // Le panneau de simulation se replie : les panneaux de direction posés sur
     // les routes restent visibles, les réglages reviennent en touchant ⚙.
     this.simMore.addEventListener('click', () => this.toggleSimSettings());
+    must('wk-stop').addEventListener('click', () => this.handlers.onWorkoutStop());
 
     this.turnLeft.addEventListener('click', () => this.handlers.onTurn('left'));
     this.turnRight.addEventListener('click', () => this.handlers.onTurn('right'));
@@ -356,6 +379,24 @@ export class Ui {
     const folded = this.sim.classList.toggle('compact');
     this.simMore.classList.toggle('on', !folded);
     this.simMore.title = folded ? 'Puissance, vitesse cible, pente' : 'Replier les réglages';
+  }
+
+  /**
+   * The loaded session: its name, the block being ridden with its target power,
+   * how much of it is left, and the block coming next.
+   */
+  showWorkout(visible: boolean): void {
+    this.workoutPanel.classList.toggle('hidden', !visible);
+  }
+
+  paintWorkout(view: WorkoutView): void {
+    this.wkName.textContent = view.name;
+    this.wkPos.textContent = `Bloc ${view.index}/${view.total}`;
+    this.wkTarget.textContent = view.target;
+    this.wkTime.textContent = formatDuration(view.remaining);
+    this.wkNext.textContent = view.next;
+    const progress = Math.max(0, Math.min(1, view.progress));
+    this.wkFill.style.width = `${Math.round(progress * 100)}%`;
   }
 
   /**
@@ -502,6 +543,39 @@ export class Ui {
       paragraph.className = 'desc';
       paragraph.textContent = description;
       this.icuDetail.append(paragraph);
+    }
+    // A structured session is loaded into the ride as soon as it is touched:
+    // its blocks and their target power drive the resistance.
+    const workout = buildWorkout(event);
+    if (workout) {
+      const loaded = document.createElement('p');
+      loaded.className = 'loaded';
+      loaded.textContent =
+        `Entraînement chargé dans la balade : ${workout.steps.length} blocs · ` +
+        `${formatStepDuration(workout.duration)}.`;
+      const list = document.createElement('ol');
+      list.className = 'icu-steps';
+      for (const step of workout.steps) {
+        const item = document.createElement('li');
+        const time = document.createElement('span');
+        time.textContent = formatStepDuration(step.duration);
+        const power = document.createElement('b');
+        power.textContent = formatStepPower(step);
+        item.append(time, power);
+        if (step.text) {
+          const note = document.createElement('small');
+          note.textContent = step.text;
+          item.append(note);
+        }
+        list.append(item);
+      }
+      this.icuDetail.append(loaded, list);
+      this.handlers.onIcuLoad(event);
+    } else {
+      const none = document.createElement('p');
+      none.textContent =
+        'Pas de programme structuré : cette séance ne pilote pas la résistance.';
+      this.icuDetail.append(none);
     }
     this.icuDetail.classList.remove('hidden');
   }
