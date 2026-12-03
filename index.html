@@ -13,8 +13,8 @@
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <link rel="manifest" href="/Enrouelibre/manifest.webmanifest" />
     <link rel="icon" href="/Enrouelibre/icon.svg" type="image/svg+xml" />
-    <script type="module" crossorigin src="/Enrouelibre/assets/index-FP6KAlzy.js"></script>
-    <link rel="stylesheet" crossorigin href="/Enrouelibre/assets/index-CWhJE7zp.css">
+    <script type="module" crossorigin src="/Enrouelibre/assets/index-Dw_af-NH.js"></script>
+    <link rel="stylesheet" crossorigin href="/Enrouelibre/assets/index-DJ6ZYeFz.css">
   </head>
   <body>
     <div id="app">
@@ -49,45 +49,45 @@
           <button id="map-collapse" title="Réduire la carte">▸</button>
         </div>
 
-        <div id="sim" class="panel">
+        <div id="sim" class="panel compact">
           <div class="sim-top">
             <button id="sim-play" class="primary play" title="Démarrer / pause">▶</button>
             <button id="sim-stop" title="Arrêt">⏹</button>
             <button id="sim-slower" class="step" title="Moins de puissance">−</button>
             <button id="sim-faster" class="step" title="Plus de puissance">＋</button>
+            <button id="sim-more" class="step" title="Puissance, vitesse cible, pente">⚙</button>
             <div class="sim-readout">
               <b id="sim-power">160 W</b><span id="sim-mode">puissance libre</span>
             </div>
           </div>
-          <div class="slider-row">
-            <label>Puissance <b id="val-power">160 W</b></label>
-            <input id="sl-power" type="range" min="0" max="600" step="5" value="160" />
-          </div>
-          <div class="slider-row">
-            <label>Vitesse cible <b id="val-speed">25 km/h</b></label>
-            <input id="sl-speed" type="range" min="5" max="60" step="1" value="25" />
-          </div>
-          <label class="chk"><input id="chk-target" type="checkbox" /> Vitesse imposée</label>
-          <div class="slider-row">
-            <label>Pente simulée <b id="val-grade">0 %</b></label>
-            <input id="sl-grade" type="range" min="-12" max="15" step="0.5" value="0" />
+          <!-- Repliés par défaut : le panneau reste une barre fine, pour laisser
+               voir les panneaux de direction posés sur les routes. -->
+          <div class="sim-sliders">
+            <div class="slider-row">
+              <label>Puissance <b id="val-power">160 W</b></label>
+              <input id="sl-power" type="range" min="0" max="600" step="5" value="160" />
+            </div>
+            <div class="slider-row">
+              <label>Vitesse cible <b id="val-speed">25 km/h</b></label>
+              <input id="sl-speed" type="range" min="5" max="60" step="1" value="25" />
+            </div>
+            <label class="chk"><input id="chk-target" type="checkbox" /> Vitesse imposée</label>
+            <div class="slider-row">
+              <label>Pente simulée <b id="val-grade">0 %</b></label>
+              <input id="sl-grade" type="range" min="-12" max="15" step="0.5" value="0" />
+            </div>
           </div>
         </div>
 
         <!-- Flèches de direction : disponibles pendant tout le roulage, hors
              des panneaux, pour rester accessibles au pouce sur mobile. -->
         <div id="turns" class="panel">
+          <b id="turn-countdown" class="hidden"></b>
           <button id="turn-left" class="idle" title="Verrouiller cette direction">↰ Gauche</button>
           <button id="turn-straight" class="idle" title="Verrouiller cette direction">
             ↑ Tout droit
           </button>
           <button id="turn-right" class="idle" title="Verrouiller cette direction">↱ Droite</button>
-        </div>
-
-        <div id="choice" class="hidden">
-          <div id="choice-title">Intersection — choisis ta direction</div>
-          <div id="choice-buttons"></div>
-          <div id="choice-hint">Sans choix : tout droit dans <b id="choice-countdown">2</b> s</div>
         </div>
 
         <div id="settings" class="panel hidden">
@@ -156,6 +156,11 @@
         <div class="picker">
           <h1>Home Trainer <b>3D</b></h1>
           <p class="tagline">Pédale sur les vraies routes du monde, avec le vrai relief.</p>
+          <div id="picker-tabs" class="picker-tabs">
+            <button data-tab="ride" class="on">Balade</button>
+            <button data-tab="link">Connexions</button>
+          </div>
+          <div id="tab-ride">
           <div class="search">
             <input id="search-input" type="search" placeholder="Ville, village, col…" />
             <button id="btn-search">Chercher</button>
@@ -188,6 +193,73 @@
             <b id="boot-percent"></b>
           </div>
           <div id="boot-bar" class="loadbar hidden"><i id="boot-fill"></i></div>
+          </div>
+
+          <!-- ================= Connexions ================= -->
+          <div id="tab-link" class="hidden">
+            <p class="hint">
+              Le calendrier de tes séances arrive ici. Rien ne passe par un serveur
+              d'Enrouelibre : ton navigateur interroge directement le service.
+            </p>
+
+            <section class="link-card">
+              <h2>intervals.icu</h2>
+              <input
+                id="icu-key"
+                type="password"
+                placeholder="Clé API intervals.icu"
+                autocomplete="off"
+                spellcheck="false"
+              />
+              <div class="row">
+                <button id="icu-connect" class="primary">Connecter</button>
+                <button id="icu-forget" class="hidden">Oublier la clé</button>
+              </div>
+              <p class="hint" id="icu-status">
+                Clé à créer sur intervals.icu → Réglages → Developer → API Key. Elle reste
+                sur cet appareil (stockage local du navigateur).
+              </p>
+            </section>
+
+            <section class="link-card">
+              <div class="link-head">
+                <h2>Garmin Connect</h2>
+                <span class="badge">via intervals.icu</span>
+              </div>
+              <p class="hint">
+                La connexion directe demande un serveur qui garde le secret de
+                l'application Garmin : une page statique ne peut pas le faire. Tes
+                activités Garmin remontent dans intervals.icu, et c'est ce compte qui
+                alimente le calendrier ci-dessous.
+              </p>
+            </section>
+
+            <section class="link-card">
+              <div class="link-head">
+                <h2>Strava</h2>
+                <span class="badge">via intervals.icu</span>
+              </div>
+              <p class="hint">
+                Même limite pour Strava : l'échange de jeton se fait sur un serveur.
+                En reliant intervals.icu à Strava, tes sorties et tes séances planifiées
+                se retrouvent dans le calendrier ci-dessous.
+              </p>
+            </section>
+
+            <section class="link-card">
+              <div class="link-head">
+                <h2>Calendrier</h2>
+                <div class="cal-nav">
+                  <button id="icu-prev" title="Semaine précédente">◀</button>
+                  <button id="icu-today">Aujourd'hui</button>
+                  <button id="icu-next" title="Semaine suivante">▶</button>
+                </div>
+              </div>
+              <p class="hint" id="icu-week-label">Connecte intervals.icu pour voir ta semaine.</p>
+              <div id="icu-week"></div>
+              <div id="icu-detail" class="hidden"></div>
+            </section>
+          </div>
         </div>
       </div>
     </div>
