@@ -43,8 +43,9 @@ alors que le MNT descend de 10 m sous lui).
 
 1. Chercher une ville / un col (Nominatim), cliquer sur la carte, ou « Ma position ».
 2. Régler le **rayon de chargement** (600 m à 2,5 km).
-3. Facultatif : charger un **parcours GPX** (montre, Strava, Komoot…) — le départ se
-   place sur son premier point et le cycliste suit la trace aux carrefours.
+3. Facultatif : charger un **parcours GPX** (montre, Strava, Komoot…) — la trace est
+   dessinée sur la carte, le départ se place sur son premier point et le cycliste suit
+   la trace aux carrefours.
 4. Cocher « Inverser le sens de départ » si besoin, puis **Démarrer la balade**.
 
 Le chargement est annoncé étape par étape (Overpass → MNT → assemblage 3D).\
@@ -63,7 +64,7 @@ En arrivant à 60 % du rayon, la zone suivante est automatiquement rechargée
 | ↰ ↑ ↱ | force le choix à l'intersection affichée |
 | Carte | panneau MapLibre synchronisé, repliable |
 | ⚙ | qualité graphique, caméra (recul / hauteur / angle / FOV), ombres, bocage photo IGN, téléchargement GPX, home trainer |
-| 🔈 | consignes vocales (annonce l'intersection et la direction par défaut) |
+| 🔈 | consignes vocales (annonce l'intersection, la direction par défaut et, au départ d'un parcours GPX, sa distance totale) |
 
 Sans matériel, la **barre de simulation** suffit : puissance → vitesse → distance,
 pente réelle prise en compte, cadence calculée par braquet.
@@ -102,7 +103,12 @@ pente réelle prise en compte, cadence calculée par braquet.
   plus proche de la trace sur 180 m est prise automatiquement à la place du choix
   en 2 s. La trace est reprojetée à chaque rechargement de zone, le guidage reprend
   donc au bon endroit ; un message prévient au-delà de 40 m d'écart et la fin du
-  parcours est détectée à 30 m du dernier point.
+  parcours est détectée à 30 m du dernier point. Elle est dessinée en orange
+  (départ vert, arrivée rouge) sur la carte de l'écran de départ comme sur la carte
+  2D du roulage, où la partie déjà parcourue reste en vert.
+- **Écran allumé pendant la balade** : le verrou d'écran (`Screen Wake Lock`) est
+  repris au départ et à chaque retour dans l'application, avec ou sans parcours GPX,
+  pour que le téléphone ne se mette pas en veille en roulant.
 - **Sortie GPX** : la trace réellement parcourue est enregistrée dès le départ (un point
   tous les 5 m, altitude du MNT, horodatage) et téléchargée en GPX 1.1 depuis ⚙
   (« Télécharger la sortie »), pour l'ouvrir dans un logiciel de cartographie ou de sport.
@@ -149,6 +155,10 @@ en dessous : plus de route qui plonge dans l'eau.
   Le guidage compare des géométries à 180 m, il ne recalcule pas d'itinéraire et ne
   connaît ni les sens uniques ni les interdictions ; une trace très dense est ramenée
   à 20 000 points.
+- **Écran allumé : le navigateur peut refuser** : `navigator.wakeLock` demande le
+  HTTPS et peut être ignoré (mode économie d'énergie, politique d'entreprise, onglet
+  en arrière-plan). L'application le redemande au retour, mais ne peut pas garantir
+  l'écran allumé ; il n'y a pas de repli par vidéo silencieuse.
 - **Ponts approximatifs** : tablier droit entre les altitudes des deux extrémités de
   la voie, sans piles, câbles ni courbure réelle ; une voie taguée `bridge=yes` qui
   déborde de l'ouvrage dans OSM donne un tablier trop long. Les tunnels ne sont pas
@@ -214,7 +224,9 @@ src/cyclist.ts        vélo + coureur, IK des jambes, animation
 src/physics.ts        puissance / gravité / traînée, braquets, télémétrie
 src/ride.ts           avancement, intersections, choix, virages lissés
 src/scene3d.ts        scène Three.js, soleil, caméra poursuite, panneaux 3D
-src/map2d.ts          MapLibre synchronisée (réseau, trace, marqueur)
+src/map2d.ts          MapLibre synchronisée (réseau, trace, parcours importé, marqueur)
+public/maplibre/      copie du worker MapLibre 6 (indispensable : sans elle, Vite
+                      casse le worker et aucun calque GeoJSON ne s'affiche)
 src/ui.ts             HUD, barre de simulation, réglages, choix tactiles
 src/trainer.ts        FTMS Web Bluetooth (expérimental) + simulation
 ```

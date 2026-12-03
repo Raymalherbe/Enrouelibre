@@ -170,13 +170,43 @@ function boot(): void {
     }, 220);
   });
 
-  if ('wakeLock' in navigator) {
-    navigator.wakeLock.request('screen').catch(() => {
-      /* not critical */
-    });
-  }
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') void keepAwake();
+  });
+  void keepAwake();
 
   requestAnimationFrame(loop);
+}
+
+/**
+ * Keep the phone screen awake: the ride never dies on a sleeping phone, with or
+ * without a GPX track. Android Chrome releases the lock as soon as the page is
+ * hidden (switching apps, locking the phone), so it is asked again on every
+ * return instead of being requested once at boot.
+ */
+let wakeSentinel: WakeLockSentinel | null = null;
+
+async function keepAwake(): Promise<void> {
+  if (!('wakeLock' in navigator) || wakeSentinel) return;
+  if (document.visibilityState !== 'visible') return;
+  try {
+    wakeSentinel = await navigator.wakeLock.request('screen');
+    wakeSentinel.addEventListener('release', () => {
+      wakeSentinel = null;
+    });
+  } catch {
+    /* not critical: the phone sleeps as usual */
+  }
+}
+
+/** `12,4` for 12 400 m: the French decimal comma used across the UI. */
+function formatKm(metres: number): string {
+  return (metres / 1000).toFixed(1).replace('.', ',');
+}
+
+/** The imported track in [lon, lat] pairs, the shape MapLibre draws. */
+function routePairs(): Array<[number, number]> {
+  return route ? route.points.map((point) => [point.lon, point.lat]) : [];
 }
 
 let pickerMarkerLon: number | null = null;
@@ -264,7 +294,16 @@ async function startRide(
     ui.showStart(false);
     ui.showHud(true);
     ui.setRoadName(ride?.roadLabel ?? '');
+    // The screen lock is asked again here: it may have been refused at boot or
+    // dropped while the start screen was in the background.
+    void keepAwake();
     ui.toast(`${data.roads.length} routes réelles chargées · ${data.source}`);
+    // Voice: the imported track and its length are announced right at the start.
+    if (route && voiceEnabled) {
+      speak(
+        `Parcours ${route.name} : ${formatKm(routeLength(route.points))} kilomètres à suivre.`,
+      );
+    }
     // The first photo scan starts right away, once `loading` is off, instead
     // of waiting for the next check in the ride loop.
     bocageAnchor.set = false;
@@ -387,6 +426,8 @@ function setupHudMap(center: { lon: number; lat: number }): void {
   }
   hudMap.setRoads(graph, proj);
   hudMap.setTrack(rideTrack.pairs());
+  if (route) hudMap.showRoute(routePairs());
+  else hudMap.clearRoute();
   hudMap.onReady(() => hudMap?.centerOn(center.lon, center.lat, 15));
   hudMap.resize();
 }
@@ -711,17 +752,23 @@ async function loadRouteFile(file: File): Promise<void> {
     const start = parsed.points[0];
     pickPlace(start.lon, start.lat, parsed.name);
     pickerMap?.centerOn(start.lon, start.lat, 14);
-    const km = routeLength(parsed.points) / 1000;
+    const km = formatKm(routeLength(parsed.points));
     ui.setRouteInfo(
-      `« ${parsed.name} » · ${km.toFixed(1).replace('.', ',')} km · ` +
+      `« ${parsed.name} » · ${km} km · ` +
         `${parsed.points.length} points. Départ placé sur le début du parcours ; ` +
         'les carrefours sont pris automatiquement.',
+    );
+    // The whole trace is drawn on the start-screen map, framed to its bounds.
+    pickerMap?.showRoute(
+      parsed.points.map((point) => [point.lon, point.lat]),
+      true,
     );
     ui.toast(`Parcours « ${parsed.name} » chargé`, 3200);
   } catch (error) {
     route = null;
     guide = null;
     ui.setRouteInfo(null);
+    pickerMap?.clearRoute();
     ui.toast(
       `GPX non chargé : ${error instanceof Error ? error.message : String(error)}`,
       6000,
@@ -734,6 +781,8 @@ function clearRoute(): void {
   guide = null;
   guideEnded = false;
   ui.setRouteInfo(null);
+  pickerMap?.clearRoute();
+  hudMap?.clearRoute();
   ui.toast('Parcours GPX retiré : choix libre aux carrefours');
 }
 

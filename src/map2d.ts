@@ -7,6 +7,12 @@ import { MAP_ATTRIBUTION, MAP_RASTER_TILES } from './config';
 import { LocalProjection } from './geo';
 import { RoadGraph } from './graph';
 
+// MapLibre 6 runs its GeoJSON and tile work in a separate worker file that the
+// bundler cannot inline: without this URL the worker never answers and every
+// GeoJSON layer (roads, trace, imported track) stays invisible. The copy lives
+// in `public/maplibre`, so it follows the deployment base path.
+maplibregl.setWorkerUrl(`${import.meta.env.BASE_URL}maplibre/maplibre-gl-worker.mjs`);
+
 export interface MapViewOptions {
   lon: number;
   lat: number;
@@ -102,6 +108,46 @@ export class MapView {
       },
     });
 
+    // Imported GPX track: the planned route, under the ridden trace so the part
+    // already covered stays readable.
+    this.map.addSource('route', { type: 'geojson', data: emptyCollection() });
+    // Casing under the track: on the OSM raster, an orange line alone is lost
+    // between the paths and the fields.
+    this.map.addLayer({
+      id: 'route-casing',
+      type: 'line',
+      source: 'route',
+      layout: { 'line-join': 'round', 'line-cap': 'round' },
+      paint: {
+        'line-color': '#3a1a00',
+        'line-width': ['interpolate', ['linear'], ['zoom'], 11, 4.5, 16, 8.5, 18, 12],
+        'line-opacity': 0.55,
+      },
+    });
+    this.map.addLayer({
+      id: 'route-line',
+      type: 'line',
+      source: 'route',
+      layout: { 'line-join': 'round', 'line-cap': 'round' },
+      paint: {
+        'line-color': '#ff9f1c',
+        'line-width': ['interpolate', ['linear'], ['zoom'], 11, 2.4, 16, 5.5, 18, 8.5],
+        'line-opacity': 0.95,
+        'line-dasharray': [2.5, 1.5],
+      },
+    });
+    this.map.addLayer({
+      id: 'route-ends',
+      type: 'circle',
+      source: 'route',
+      paint: {
+        'circle-radius': ['interpolate', ['linear'], ['zoom'], 11, 4, 16, 7],
+        'circle-color': ['match', ['get', 'kind'], 'start', '#b6f24a', '#ff4d4d'],
+        'circle-stroke-width': 2,
+        'circle-stroke-color': '#0b0f14',
+      },
+    });
+
     this.map.addSource('track', { type: 'geojson', data: emptyCollection() });
     this.map.addLayer({
       id: 'track-line',
@@ -174,6 +220,62 @@ export class MapView {
               ]
             : [],
       });
+    });
+  }
+
+  /**
+   * Draw the imported GPX track over the basemap, with its start and end: shown
+   * on the start screen before leaving and on the ride map all along the ride.
+   * `fit` frames the whole track (start screen), otherwise the ride map keeps
+   * following the rider.
+   */
+  showRoute(points: Array<[number, number]>, fit = false): void {
+    this.onReady(() => {
+      const source = this.map.getSource('route') as maplibregl.GeoJSONSource | undefined;
+      if (!source) return;
+      const features: Feature[] = [];
+      if (points.length > 1) {
+        features.push({
+          type: 'Feature',
+          properties: {},
+          geometry: { type: 'LineString', coordinates: points },
+        });
+      }
+      if (points.length > 0) {
+        features.push({
+          type: 'Feature',
+          properties: { kind: 'start' },
+          geometry: { type: 'Point', coordinates: points[0] },
+        });
+        features.push({
+          type: 'Feature',
+          properties: { kind: 'end' },
+          geometry: { type: 'Point', coordinates: points[points.length - 1] },
+        });
+      }
+      source.setData({ type: 'FeatureCollection', features });
+      if (fit && points.length > 1) {
+        const bounds = new maplibregl.LngLatBounds();
+        for (const point of points) bounds.extend(point);
+        // Keep the trace beside the start-screen panel: on the left of a wide
+        // screen, above the bottom strip on a narrow one.
+        const pad = 24;
+        const box = document.querySelector('.picker')?.getBoundingClientRect();
+        let padding: number | maplibregl.PaddingOptions = pad;
+        if (box && box.right < window.innerWidth * 0.75) {
+          padding = { top: pad, bottom: pad, right: pad, left: Math.round(box.right + pad) };
+        } else if (box && window.innerHeight - box.bottom > 140) {
+          padding = { top: Math.round(box.bottom + 12), bottom: pad, right: pad, left: pad };
+        }
+        this.map.fitBounds(bounds, { padding, maxZoom: 15, duration: 700 });
+      }
+    });
+  }
+
+  clearRoute(): void {
+    this.onReady(() => {
+      const source = this.map.getSource('route') as maplibregl.GeoJSONSource | undefined;
+      source?.setData(emptyCollection());
     });
   }
 
