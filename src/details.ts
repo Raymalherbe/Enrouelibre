@@ -363,7 +363,11 @@ export class DetailLayer {
       if (breathe && ++wooded % 10 === 0) await breathe();
       const step = 9 / Math.max(0.35, this.quality.treeDensity);
       const [minX, minZ, maxX, maxZ] = area.bbox;
+      let row = 0;
       for (let z = minZ; z < maxZ; z += step) {
+        // A single large wood can hold thousands of trees: the rows are spread
+        // too, otherwise one area still blocked the main thread by itself.
+        if (breathe && ++row % 25 === 0) await breathe();
         for (let x = minX; x < maxX; x += step) {
           if (budget <= 0) break;
           const jx = x + hash(x, z, 11) * step;
