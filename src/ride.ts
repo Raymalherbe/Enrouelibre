@@ -18,6 +18,8 @@ export interface RidePose {
 
 export interface RideListener {
   onIntersection(options: DirectionOption[], autoTakeIn: number): void;
+  /** A junction that offers a choice is ahead: the 3D direction signs go up. */
+  onJunctionAhead?(options: DirectionOption[]): void;
   onIntersectionCleared(): void;
   onRoadChanged(name: string): void;
   onBoundaryReached?(): void;
@@ -42,6 +44,11 @@ const AUTO_CONTINUE_SECONDS = 2;
  * speed (power / target speed / home trainer), never the junction crawl.
  */
 const JUNCTION_WALK_SPEED = 1.7; // m/s ≈ 6 km/h, travel only
+/**
+ * The 3D direction signs are raised this far before a junction that offers a
+ * choice, so they are read while approaching instead of right at the corner.
+ */
+const JUNCTION_SIGN_DISTANCE = 45; // m
 /** Braking starts this far before a junction that offers a choice. */
 const JUNCTION_APPROACH = 30; // m
 /** Walking pace is reached here, before the choice window opens. */
@@ -67,6 +74,8 @@ export class RideController {
   private boundaryHandler: (() => void) | null = null;
   /** Options of the junction being approached (null when none offers a choice). */
   private junctionOptions: DirectionOption[] | null = null;
+  /** The junction ahead has already been read on this edge (signs raised). */
+  private junctionScanned = false;
   /** Travel speed used before easing off for a junction. */
   private cruiseSpeed = 0;
   /**
@@ -99,6 +108,7 @@ export class RideController {
     this.lastZ = pose.z;
     this.transition = null;
     this.junctionOptions = null;
+    this.junctionScanned = false;
     this.turnFactor = 1;
     this.travelSpeed = this.physics.speed;
     this.cruiseSpeed = this.physics.speed;
@@ -248,6 +258,7 @@ export class RideController {
     };
 
     this.junctionOptions = null;
+    this.junctionScanned = false;
     this.clearOptions();
     this.listener.onRoadChanged(this.roadLabel);
   }
@@ -260,26 +271,35 @@ export class RideController {
     // With a locked arrow the rider keeps his speed and just follows it.
     if (this.autoSide) {
       this.junctionOptions = null;
+      this.junctionScanned = false;
       this.cruiseSpeed = this.travelSpeed;
       return;
     }
 
     const remaining = this.edge.length - this.s;
-    if (remaining > JUNCTION_APPROACH) {
+    if (remaining > JUNCTION_SIGN_DISTANCE) {
       this.junctionOptions = null;
+      this.junctionScanned = false;
       this.cruiseSpeed = this.travelSpeed;
       return;
     }
 
-    if (!this.junctionOptions) {
+    if (!this.junctionScanned) {
+      this.junctionScanned = true;
       const node = this.dir === 1 ? this.edge.b : this.edge.a;
       const options = this.graph.optionsAt(node, this.edge.id, this.bearing);
-      // A dead end or a single continuation needs no slowing down: arrive()
-      // handles it as before.
-      if (options.length <= 1) return;
-      this.junctionOptions = options;
-      this.cruiseSpeed = Math.max(this.travelSpeed, JUNCTION_WALK_SPEED);
+      // A dead end or a single continuation needs no sign and no slowing down:
+      // arrive() handles it as before.
+      if (options.length > 1) {
+        this.junctionOptions = options;
+        this.cruiseSpeed = Math.max(this.travelSpeed, JUNCTION_WALK_SPEED);
+        // Signs first, choice window later: they stand at the junction and must
+        // already be readable when the rider is still rolling up to it.
+        this.listener.onJunctionAhead?.(options);
+      }
     }
+
+    if (!this.junctionOptions) return;
 
     // Ease off over the approach, then hold walking pace through the junction.
     const t = clamp(
@@ -340,6 +360,7 @@ export class RideController {
   setAutoSide(side: 'left' | 'straight' | 'right' | null): void {
     this.autoSide = side;
     this.junctionOptions = null;
+    this.junctionScanned = false;
     if (side && this.awaitingChoice) this.take(bestIndexFor(side, this.options));
   }
 

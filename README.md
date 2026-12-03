@@ -92,7 +92,8 @@ garde-corps) tendu entre les altitudes des deux culées. La route et le cycliste
 suivent ce tablier, tandis que le terrain garde la rivière ou le fond de vallée
 en dessous : plus de route qui plonge dans l'eau.
 - **Intersections** : nœuds de degré ≥ 3, options triées par écart de cap, panneaux
-  3D flottants + panneaux tactiles, reprise automatique « tout droit » après 3,2 s,
+  3D flottants levés 45 m avant le carrefour, panneaux tactiles qui s'ouvrent au
+  rythme de marche (~5 m), reprise automatique « tout droit » après 3,2 s,
   transition en courbe de Bézier (pas de téléportation), ralentissement en virage serré.
 - **Carte 2D** synchronisée : fond raster OpenStreetMap (sans clé), réseau chargé, intersections, trace
   parcourue, marqueur orienté.

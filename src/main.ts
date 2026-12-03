@@ -264,6 +264,7 @@ async function buildWorld(
 function attachRide(edgeId: number, s: number, dir: 1 | -1): void {
   if (!graph || !hf) return;
   const listener: RideListener = {
+    onJunctionAhead: (options) => showSigns(options),
     onIntersection: (options, autoTakeIn) => {
       ui.showChoice(options);
       ui.updateCountdown(autoTakeIn);
@@ -273,6 +274,7 @@ function attachRide(edgeId: number, s: number, dir: 1 | -1): void {
     onIntersectionCleared: () => {
       ui.hideChoice();
       scene.clearSigns();
+      signsNodeId = null;
     },
     onRoadChanged: (name) => {
       ui.setRoadName(name);
@@ -284,9 +286,14 @@ function attachRide(edgeId: number, s: number, dir: 1 | -1): void {
   ride.startAt(edgeId, s, dir);
 }
 
+/** Junction whose signs are already standing (avoids rebuilding them twice). */
+let signsNodeId: number | null = null;
+
 function showSigns(options: DirectionOption[]): void {
   if (!ride || !graph || !hf) return;
   const nodeId = ride.dir === 1 ? ride.edge.b : ride.edge.a;
+  if (nodeId === signsNodeId) return;
+  signsNodeId = nodeId;
   const node = graph.node(nodeId);
   const ground = hf.at(node.x, node.z) ?? ride.pose.altitude;
   scene.showSigns(options, node.x, node.z, ground);
@@ -479,6 +486,7 @@ function quitRide(): void {
   physics.running = false;
   ride = null;
   autoSide = null;
+  signsNodeId = null;
   ui.setTurns(false, null);
   ui.showHud(false);
   ui.showStart(true);

@@ -328,6 +328,71 @@ function runLockedDirectionCheck(): void {
 }
 
 /**
+ * The 3D direction signs must stand well before the junction. They used to be
+ * raised with the choice window, about 5 m from the node: too late to be read.
+ */
+function runSignDistanceCheck(): void {
+  const graph = RoadGraph.build(
+    ways([
+      { id: 70, pts: [[-120, 0], [0, 0], [120, 0]] },
+      { id: 71, pts: [[0, -80], [0, 0], [0, 80]] },
+    ]),
+    PROJ,
+  );
+  const hf = new HeightField(
+    { sample: () => GROUND } as unknown as ConstructorParameters<typeof HeightField>[0],
+    PROJ,
+  );
+  const physics = new RidePhysics();
+  physics.running = true;
+  physics.targetMode = true;
+  physics.targetSpeedKmh = 24;
+  physics.speed = 6;
+
+  // The junction node sits at the world origin, so the distance to it is the
+  // distance from the origin.
+  const seen: { signs: number | null; choice: number | null } = { signs: null, choice: null };
+  const ride = new RideController(graph, hf, physics, {
+    onJunctionAhead: () => {
+      if (seen.signs === null) seen.signs = Math.hypot(ride.position.x, ride.position.z);
+    },
+    onIntersection: () => {
+      if (seen.choice === null) seen.choice = Math.hypot(ride.position.x, ride.position.z);
+    },
+    onIntersectionCleared: () => {},
+    onRoadChanged: () => {},
+  });
+  const near = graph.nearest({ x: -100, z: 0 });
+  if (!near) throw new Error('panneaux : aucune route au départ');
+  const dir: 1 | -1 = Math.abs(angleDiffDeg(near.pose.bearing, 90)) < 90 ? 1 : -1;
+  ride.startAt(near.edgeId, near.s, dir);
+
+  for (let i = 0; i < Math.round(30 / DT) && !ride.awaitingChoice; i++) {
+    physics.update(DT, 0, GROUND);
+    ride.update(DT);
+  }
+
+  const signsAt = seen.signs;
+  const choiceAt = seen.choice;
+  if (signsAt === null) throw new Error('panneaux : aucun panneau levé avant le carrefour');
+  if (choiceAt === null) throw new Error('panneaux : aucune fenêtre de choix ouverte');
+  if (signsAt < 30) {
+    throw new Error(
+      `panneaux : levés à ${signsAt.toFixed(1)} m du carrefour, attendu au moins 30 m`,
+    );
+  }
+  if (signsAt - choiceAt < 20) {
+    throw new Error(
+      `panneaux : levés à ${signsAt.toFixed(1)} m, choix ouvert à ${choiceAt.toFixed(1)} m : trop peu d'avance`,
+    );
+  }
+
+  console.log(
+    `panneaux : OK (levés à ${signsAt.toFixed(0)} m du carrefour, choix ouvert à ${choiceAt.toFixed(1)} m)`,
+  );
+}
+
+/**
  * A bridge (`bridge=yes`) must be ridden on its deck, not draped into the river
  * the DEM says is underneath, while the terrain keeps the river bed.
  */
@@ -625,6 +690,7 @@ for (const r of results) {
 
 runOcclusionChecks();
 runLockedDirectionCheck();
+runSignDistanceCheck();
 runBridgeDeckCheck();
 runBarrierChecks();
 
