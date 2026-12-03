@@ -21,10 +21,14 @@ import { RawWay } from './osm';
 export const BOCAGE_ATTRIBUTION = '© IGN BD ORTHO®';
 export const BOCAGE_ZOOM = 18;
 export const BOCAGE_TILE_SIZE = 256;
-/** Radius of an automatic scan, in metres (≈ 1.3 MB of tiles). */
-export const BOCAGE_RADIUS = 800;
+/**
+ * Radius of an automatic scan, in metres. Each circle costs about one tile per
+ * 80 m of road, so the radius is what decides the wait; 500 m covers the road
+ * ahead and is rescanned before the rider reaches its edge.
+ */
+export const BOCAGE_RADIUS = 500;
 /** The rider is scanned again after this much travel, in metres. */
-export const BOCAGE_RESCAN_DISTANCE = 450;
+export const BOCAGE_RESCAN_DISTANCE = 350;
 
 const BOCAGE_LAYER = 'ORTHOIMAGERY.ORTHOPHOTOS';
 

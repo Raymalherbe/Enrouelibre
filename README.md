@@ -87,8 +87,8 @@ pente réelle prise en compte, cadence calculée par braquet.
   barrières ponctuelles (`gate`, `bollard`…) sont ignorés.
 - **Bocage photo IGN** (case « Bocage photo (IGN) » dans ⚙, **désactivée par défaut**) :
   l'orthophoto IGN BD ORTHO (z18, ~0,4 m/pixel, sans clé, CORS ouvert, France entière)
-  est lue le long des routes chargées, à 800 m autour du cycliste et à nouveau tous les
-  450 m parcourus. Une bande verte à texture, plus sombre qu'une prairie ensoleillée et
+  est lue le long des routes chargées, à 500 m autour du cycliste et à nouveau tous les
+  350 m parcourus (premier cercle de 250 m, affiché en premier). Une bande verte à texture, plus sombre qu'une prairie ensoleillée et
   à moins de 9,5 m de l'axe, devient une haie (≥ 10 m, hauteur 1,8 m) rendue par le même
   code que les haies OSM. **OSM reste prioritaire** : aucun point n'est analysé à moins de
   10 m d'une haie, d'un mur ou d'une clôture déjà cartographiés, si bien qu'aucune haie

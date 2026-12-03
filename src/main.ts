@@ -543,7 +543,7 @@ async function loadBocage(cx: number, cz: number): Promise<void> {
   // few seconds instead of after the whole zone. The second pass covers the
   // rest: its tiles near the centre are already downloaded, and a hedge it
   // finds again is not added twice.
-  const passes = radius > 600 ? [Math.min(350, radius), radius] : [radius];
+  const passes = radius > 400 ? [Math.min(250, radius), radius] : [radius];
   ui.setRegionLoading('Bocage photo IGN · lecture de l’orthophoto');
   ui.setRegionProgress(0);
   let last: HedgeScanResult | null = null;
