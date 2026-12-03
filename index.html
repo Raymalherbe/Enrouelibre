@@ -13,7 +13,7 @@
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <link rel="manifest" href="/Enrouelibre/manifest.webmanifest" />
     <link rel="icon" href="/Enrouelibre/icon.svg" type="image/svg+xml" />
-    <script type="module" crossorigin src="/Enrouelibre/assets/index-YOQPg0Ia.js"></script>
+    <script type="module" crossorigin src="/Enrouelibre/assets/index-DK83yt5c.js"></script>
     <link rel="stylesheet" crossorigin href="/Enrouelibre/assets/index-z-WdX1Te.css">
   </head>
   <body>
@@ -120,6 +120,14 @@
             <input id="sl-fov" type="range" min="50" max="90" step="1" value="68" />
           </div>
           <label class="chk"><input id="chk-shadows" type="checkbox" /> Ombres du soleil</label>
+          <label class="chk">
+            <input id="chk-bocage" type="checkbox" /> Bocage photo (IGN) — haies lues sur
+            l'orthophoto
+          </label>
+          <p class="hint" id="bocage-status">
+            Désactivé. OSM reste prioritaire : rien n'est ajouté là où une haie, un mur ou une
+            clôture est déjà cartographié. © IGN BD ORTHO®.
+          </p>
           <button id="btn-trainer" class="wide">Connecter un home trainer Bluetooth (FTMS)</button>
           <p class="hint" id="trainer-status">
             Simulation sans matériel active. La connexion Bluetooth FTMS est préparée dans le code
