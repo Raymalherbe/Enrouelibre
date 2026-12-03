@@ -42,15 +42,28 @@ export class RoadLayer {
     });
   }
 
-  build(graph: RoadGraph, hf: HeightField): void {
+  /**
+   * Build the road ribbons and junction discs.
+   *
+   * `breathe` is awaited every few hundred edges: rebuilding a region in one
+   * go froze the image while the rider kept pedalling.
+   */
+  async build(
+    graph: RoadGraph,
+    hf: HeightField,
+    breathe?: () => Promise<void>,
+  ): Promise<void> {
     this.dispose();
     const positions: number[] = [];
     const colors: number[] = [];
     const indices: number[] = [];
 
+    let drawn = 0;
     for (const edge of graph.edges) {
       this.addEdge(edge, hf, positions, colors, indices);
+      if (breathe && ++drawn % 120 === 0) await breathe();
     }
+    if (breathe) await breathe();
     // Junction discs make intersections read as real crossings.
     for (const node of graph.nodes) {
       if (node.edges.length < 3) continue;

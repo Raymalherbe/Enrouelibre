@@ -158,29 +158,80 @@ export class Scene3D {
   }
 
   /** Replace placeholder layers with the streamed world. */
-  setupWorld(world: WorldData, proj: LocalProjection, hf: HeightField, quality: QualityPreset): void {
-    this.clearWorld();
+  /**
+   * Build the world from fresh data.
+   *
+   * The work is spread over several frames and the previous world stays on
+   * screen until the new one is complete: rebuilding a region in one go froze
+   * the image for as long as it took, while the rider kept pedalling.
+   */
+  async setupWorld(
+    world: WorldData,
+    proj: LocalProjection,
+    hf: HeightField,
+    quality: QualityPreset,
+    graph: RoadGraph = RoadGraph.build(world.roads, proj),
+  ): Promise<void> {
     this.quality = quality;
 
     const land = LandCover.build(world.areas, proj);
-    this.terrain = new TerrainLayer(hf, land, quality);
-    this.details = new DetailLayer(hf, land, quality);
-    this.scene.add(this.terrain.group, this.roads.group, this.details.group);
+    await this.breathe();
 
-    const graph = RoadGraph.build(world.roads, proj);
+    const terrain = new TerrainLayer(hf, land, quality);
+    const details = new DetailLayer(hf, land, quality);
+    const roads = new RoadLayer();
+    const bridges = new BridgeLayer();
+
     // Bridge decks before the roads: the ribbons and the rider must follow the
     // deck instead of being draped into the river underneath.
-    const decks = this.bridges.build(graph, hf);
+    const decks = bridges.build(graph, hf);
+    await this.breathe();
+
+    await roads.build(graph, hf, () => this.breathe());
+    await details.prepare(world, proj, () => this.breathe());
     hf.setDecks(decks);
-    this.scene.add(this.bridges.group);
-    this.roads.build(graph, hf);
-    this.details.prepare(world, proj);
+    await this.breathe();
+
+    // Swap once everything is ready: the old world is disposed here, not
+    // before, so nothing disappears from the screen during the build.
+    this.scene.remove(
+      this.terrain.group,
+      this.roads.group,
+      this.details.group,
+      this.bridges.group,
+    );
+    this.terrain.dispose();
+    this.roads.destroy();
+    this.bridges.dispose();
+    this.details.dispose();
+    this.clearSigns();
+
+    this.terrain = terrain;
+    this.roads = roads;
+    this.bridges = bridges;
+    this.details = details;
+    this.scene.add(terrain.group, roads.group, details.group, bridges.group);
 
     this.world = { graph, proj, hf, land, quality };
     this.renderer.shadowMap.enabled = quality.shadows;
     this.sun.castShadow = quality.shadows;
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, quality.maxPixelRatio));
     this.camInitialised = false;
+  }
+
+  /** Hand the frame back so the ride keeps rendering between build steps. */
+  private breathe(): Promise<void> {
+    return new Promise((resolve) => {
+      let done = false;
+      const finish = () => {
+        if (done) return;
+        done = true;
+        resolve();
+      };
+      // A hidden tab pauses rAF: the timeout keeps the build going anyway.
+      requestAnimationFrame(finish);
+      window.setTimeout(finish, 60);
+    });
   }
 
   /**

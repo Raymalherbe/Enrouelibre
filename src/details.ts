@@ -250,8 +250,17 @@ export class DetailLayer {
     this.quality = quality;
   }
 
-  /** Bucket all OSM details into cells once, at load time. */
-  prepare(world: WorldData, proj: LocalProjection): void {
+  /**
+   * Bucket all OSM details into cells once, at load time.
+   *
+   * `breathe` is awaited between the sections and every few hundred items, so
+   * a region rebuild never blocks the ride for a noticeable stretch.
+   */
+  async prepare(
+    world: WorldData,
+    proj: LocalProjection,
+    breathe?: () => Promise<void>,
+  ): Promise<void> {
     this.data.clear();
     this.boxesByCell.clear();
     this.boxCache = null;
@@ -267,7 +276,9 @@ export class DetailLayer {
     };
 
     // --- Buildings -------------------------------------------------------
+    let built = 0;
     for (const way of world.buildings) {
+      if (breathe && ++built % 400 === 0) await breathe();
       const ring = way.coords.map((c) => proj.toWorld(c.lon, c.lat));
       if (ring.length < 4) continue;
       if (isClosed(ring)) ring.pop();
@@ -298,6 +309,7 @@ export class DetailLayer {
         roof,
       });
     }
+    if (breathe) await breathe();
 
     // --- Water areas -----------------------------------------------------
     for (const area of this.land.waterAreas()) {
@@ -320,9 +332,12 @@ export class DetailLayer {
     this.proj = proj;
     this.photoCells.clear();
     this.bucketBarriers(world.barriers ?? [], proj, false);
+    if (breathe) await breathe();
 
     // --- Trees: OSM nodes + procedural forests ---------------------------
+    let planted = 0;
     for (const tree of world.trees) {
+      if (breathe && ++planted % 800 === 0) await breathe();
       const p = proj.toWorld(tree.lon, tree.lat);
       const seed = hash(p.x, p.z, 3);
       ensure(cellOf(p.x, p.z)).trees.push({
@@ -338,7 +353,9 @@ export class DetailLayer {
       ...this.land.withSurface(SURFACE.Grass).slice(0, 60),
     ];
     let budget = 26000;
+    let wooded = 0;
     for (const area of forestAreas) {
+      if (breathe && ++wooded % 20 === 0) await breathe();
       const step = 9 / Math.max(0.35, this.quality.treeDensity);
       const [minX, minZ, maxX, maxZ] = area.bbox;
       for (let z = minZ; z < maxZ; z += step) {

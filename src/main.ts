@@ -280,14 +280,21 @@ async function buildWorld(
   radius: number,
 ): Promise<void> {
   worldGeneration++;
-  proj = new LocalProjection(center.lon, center.lat);
-  world = data;
-  graph = RoadGraph.build(data.roads, proj);
-  if (graph.edges.length === 0) throw new Error('Réseau routier vide à cet endroit.');
-  hf = new HeightField(elevation, proj);
+  // Assemble with local references: the ride keeps rolling in the current
+  // projection and graph while the next world is built, frame after frame.
+  const nextProj = new LocalProjection(center.lon, center.lat);
+  const nextGraph = RoadGraph.build(data.roads, nextProj);
+  if (nextGraph.edges.length === 0) throw new Error('Réseau routier vide à cet endroit.');
+  const nextHf = new HeightField(elevation, nextProj);
 
-  await hf.ensure(0, 0, Math.min(radius, 900));
-  scene.setupWorld(data, proj, hf, quality);
+  await nextHf.ensure(0, 0, Math.min(radius, 900));
+  await scene.setupWorld(data, nextProj, nextHf, quality, nextGraph);
+
+  // The swap: from here on the loop, the map and the ride use the new world.
+  proj = nextProj;
+  world = data;
+  graph = nextGraph;
+  hf = nextHf;
   void radius;
 }
 
