@@ -16,13 +16,11 @@ export interface Telemetry {
   gradeOverride: number; // %
 }
 
-const MASS = 82; // rider + bike + gear
 const GRAVITY = 9.81;
 const CRR = 0.0058;
 const CDA = 0.4;
 const RHO = 1.225;
 const DRIVE_EFFICIENCY = 0.97;
-const WHEEL_CIRC = 2.134;
 const GEARS = [2.15, 2.45, 2.75, 3.05, 3.4, 3.75, 4.1];
 
 export class RidePhysics {
@@ -31,6 +29,10 @@ export class RidePhysics {
   targetMode = false;
   gradeOverride = 0;
   running = false;
+  /** Rider + bike + gear, in kilograms: comes from the rider profile. */
+  mass = 82;
+  /** Rolling circumference in metres: the wheel size of the rider profile. */
+  wheelCirc = 2.134;
 
   speed = 0;
   distance = 0;
@@ -80,8 +82,8 @@ export class RidePhysics {
     const v = Math.max(this.speed, 0.05);
 
     const dragForce = 0.5 * RHO * CDA * v * v;
-    const rollForce = CRR * MASS * GRAVITY * cosT;
-    const gravityForce = MASS * GRAVITY * sinT;
+    const rollForce = CRR * this.mass * GRAVITY * cosT;
+    const gravityForce = this.mass * GRAVITY * sinT;
 
     let acceleration: number;
     let powerUsed = this.power;
@@ -94,10 +96,11 @@ export class RidePhysics {
       powerUsed = ((dragForce + rollForce + gravityForce) * Math.max(this.speed, 0)) / DRIVE_EFFICIENCY;
     } else {
       if (this.speed < 0.4) {
-        acceleration = (this.power * DRIVE_EFFICIENCY) / (MASS * 0.6) - (gravityForce + rollForce) / MASS;
+        acceleration =
+          (this.power * DRIVE_EFFICIENCY) / (this.mass * 0.6) - (gravityForce + rollForce) / this.mass;
       } else {
         const driveForce = (this.power * DRIVE_EFFICIENCY) / this.speed;
-        acceleration = (driveForce - dragForce - rollForce - gravityForce) / MASS;
+        acceleration = (driveForce - dragForce - rollForce - gravityForce) / this.mass;
       }
       acceleration = clamp(acceleration, -3.2, 3.2);
     }
@@ -106,7 +109,7 @@ export class RidePhysics {
     this.distance += this.speed * dt;
 
     // Gear choice keeps cadence in a plausible range.
-    const cadenceFor = (ratio: number) => (this.speed * 60) / (WHEEL_CIRC * ratio);
+    const cadenceFor = (ratio: number) => (this.speed * 60) / (this.wheelCirc * ratio);
     let gear = this.gear;
     if (cadenceFor(GEARS[gear]) > 104 && gear < GEARS.length - 1) gear++;
     else if (cadenceFor(GEARS[gear]) < 68 && gear > 0) gear--;

@@ -29,6 +29,15 @@ import {
   weekDays,
 } from './intervals';
 import { MapView } from './map2d';
+import { RiderPreview } from './preview';
+import {
+  BIKE_MASS_KG,
+  loadRider,
+  normalizeRider,
+  RiderProfile,
+  saveRider,
+  wheelRadiusM,
+} from './rider';
 import { fetchWorldData, searchPlace, WorldData } from './osm';
 import { RidePhysics } from './physics';
 import { RideController, RideListener } from './ride';
@@ -79,6 +88,9 @@ let lastRouteFollow = 0;
 /** intervals.icu: the key never leaves the phone, the week shown is local. */
 let icuKey = '';
 let icuWeek = mondayOf(new Date());
+/** The rider's own kit, height, weight and wheels: model + physics. */
+let riderProfile = loadRider();
+let riderPreview: RiderPreview | null = null;
 /** Session tapped in the calendar: it starts with the ride. */
 let pendingWorkout: Workout | null = null;
 let workoutRunner: WorkoutRunner | null = null;
@@ -153,6 +165,7 @@ function boot(): void {
     onQuality: (id) => applyQuality(id),
     onShadows: (on) => {
       scene.setQuality({ ...quality, shadows: on });
+      ui.setShadows(on);
       ui.toast(on ? 'Ombres activées' : 'Ombres désactivées');
     },
     onBocage: (on) => void setBocage(on),
@@ -168,7 +181,9 @@ function boot(): void {
     },
     onTab: (tab) => {
       if (tab === 'link') void refreshIcu();
+      if (tab === 'rider') showRiderPreview();
     },
+    onRider: (profile) => applyRider(profile),
     onIcuConnect: (key) => {
       icuKey = key.trim();
       writeIcuKey(icuKey);
@@ -199,6 +214,7 @@ function boot(): void {
   ui.setStartBusy('Chargement de la carte…');
   icuKey = readIcuKey();
   ui.setIcuKey(icuKey);
+  applyRider(riderProfile);
 
   pickerMap = new MapView(document.getElementById('pick-map')!, {
     lon: DEFAULT_START.lon,
@@ -216,12 +232,14 @@ function boot(): void {
     scene.resize();
     hudMap?.resize();
     pickerMap?.resize();
+    riderPreview?.resize();
   });
   window.addEventListener('orientationchange', () => {
     window.setTimeout(() => {
       scene.resize();
       hudMap?.resize();
       pickerMap?.resize();
+      riderPreview?.resize();
     }, 220);
   });
 
@@ -981,6 +999,32 @@ function paintWorkout(): void {
     lastWorkoutPower = target;
     ui.setPower(target);
   }
+}
+
+// ---------------------------------------------------------------------------
+// Personnalisation du cycliste
+// ---------------------------------------------------------------------------
+
+/** The profile drives the 3D model, the physics mass and the wheel size. */
+function applyRider(profile: RiderProfile): void {
+  riderProfile = normalizeRider(profile);
+  scene.setRiderProfile(riderProfile);
+  physics.mass = riderProfile.weightKg + BIKE_MASS_KG;
+  physics.wheelCirc = 2 * Math.PI * wheelRadiusM(riderProfile);
+  riderPreview?.setProfile(riderProfile);
+  ui.setRider(riderProfile);
+  saveRider(riderProfile);
+}
+
+/** The preview scene is built the first time the tab is opened. */
+function showRiderPreview(): void {
+  if (riderPreview) {
+    window.setTimeout(() => riderPreview?.resize(), 0);
+    return;
+  }
+  const canvas = document.getElementById('rider-preview') as HTMLCanvasElement | null;
+  if (!canvas) return;
+  riderPreview = new RiderPreview(canvas, riderProfile);
 }
 
 function clearRoute(): void {

@@ -14,9 +14,74 @@ import {
   IcuEvent,
   plainDescription,
 } from './intervals';
+import { RiderProfile, WHEEL_SIZES } from './rider';
 import { buildWorkout, formatStepDuration, formatStepPower } from './workout';
 
 export type ChoiceSide = 'left' | 'straight' | 'right' | 'uturn';
+
+/**
+ * The settings controls appear twice: in the ride's ⚙ panel and in the start
+ * screen's Paramètres tab. One template, one binding routine, two roots.
+ */
+interface SettingsPanel {
+  root: HTMLElement;
+  quality: HTMLElement;
+  camdist: HTMLInputElement;
+  camheight: HTMLInputElement;
+  campitch: HTMLInputElement;
+  fov: HTMLInputElement;
+  shadows: HTMLInputElement;
+  bocage: HTMLInputElement;
+  values: {
+    camdist: HTMLElement;
+    camheight: HTMLElement;
+    campitch: HTMLElement;
+    fov: HTMLElement;
+    bocage: HTMLElement;
+    trainer: HTMLElement;
+  };
+}
+
+const SETTINGS_TEMPLATE = `
+  <div class="slider-row">
+    <label>Qualité graphique</label>
+    <div class="seg" data-set="quality">
+      <button data-q="low">Basse</button>
+      <button data-q="medium" class="on">Moyenne</button>
+      <button data-q="high">Haute</button>
+    </div>
+  </div>
+  <div class="slider-row">
+    <label>Caméra — recul <b data-val="camdist">5,5 m</b></label>
+    <input data-set="camdist" type="range" min="2.5" max="12" step="0.1" value="5.5" />
+  </div>
+  <div class="slider-row">
+    <label>Caméra — hauteur <b data-val="camheight">2,1 m</b></label>
+    <input data-set="camheight" type="range" min="0.8" max="6" step="0.1" value="2.1" />
+  </div>
+  <div class="slider-row">
+    <label>Caméra — angle <b data-val="campitch">8°</b></label>
+    <input data-set="campitch" type="range" min="-10" max="30" step="1" value="8" />
+  </div>
+  <div class="slider-row">
+    <label>Champ de vision <b data-val="fov">68°</b></label>
+    <input data-set="fov" type="range" min="50" max="90" step="1" value="68" />
+  </div>
+  <label class="chk"><input data-set="shadows" type="checkbox" /> Ombres du soleil</label>
+  <label class="chk">
+    <input data-set="bocage" type="checkbox" /> Bocage photo (IGN) — haies lues sur
+    l'orthophoto
+  </label>
+  <p class="hint" data-val="bocage">
+    Désactivé. OSM reste prioritaire : rien n'est ajouté là où une haie, un mur ou une
+    clôture est déjà cartographié. © IGN BD ORTHO®.
+  </p>
+  <button data-set="trainer" class="wide">Connecter un home trainer Bluetooth (FTMS)</button>
+  <p class="hint" data-val="trainer">
+    Simulation sans matériel active. La connexion Bluetooth FTMS est préparée dans le code
+    (voir <code>src/trainer.ts</code>) mais expérimentale.
+  </p>
+`;
 
 /** What the HUD panel shows of the structured session being ridden. */
 export interface WorkoutView {
@@ -57,7 +122,8 @@ export interface UiHandlers {
   onVoice(): void;
   onQuit(): void;
   onMapToggle(collapsed: boolean): void;
-  onTab(tab: 'ride' | 'link'): void;
+  onTab(tab: 'ride' | 'link' | 'settings' | 'rider'): void;
+  onRider(profile: RiderProfile): void;
   onIcuConnect(key: string): void;
   onIcuForget(): void;
   onIcuWeek(delta: number): void;
@@ -136,6 +202,8 @@ export class Ui {
   private tabs = must('picker-tabs');
   private tabRide = must('tab-ride');
   private tabLink = must('tab-link');
+  private tabSettings = must('tab-settings');
+  private tabRider = must('tab-rider');
   private icuKey = must<HTMLInputElement>('icu-key');
   private icuStatus = must('icu-status');
   private icuForget = must<HTMLButtonElement>('icu-forget');
@@ -146,19 +214,20 @@ export class Ui {
   private icuRows: Array<{ event: IcuEvent; label: string }> = [];
 
   private settings = must('settings');
-  private slCamDist = must<HTMLInputElement>('sl-camdist');
-  private slCamHeight = must<HTMLInputElement>('sl-camheight');
-  private slCamPitch = must<HTMLInputElement>('sl-campitch');
-  private slFov = must<HTMLInputElement>('sl-fov');
-  private valCamDist = must('val-camdist');
-  private valCamHeight = must('val-camheight');
-  private valCamPitch = must('val-campitch');
-  private valFov = must('val-fov');
-  private chkShadows = must<HTMLInputElement>('chk-shadows');
-  private chkBocage = must<HTMLInputElement>('chk-bocage');
-  private bocageStatus = must('bocage-status');
-  private qualitySeg = must('quality-seg');
-  private trainerStatus = must('trainer-status');
+  /** The ride panel and the start screen's Paramètres tab share the template. */
+  private settingsPanels: SettingsPanel[] = [];
+
+  private rdWeight = must<HTMLInputElement>('rd-weight');
+  private rdWeightVal = must('rd-weight-val');
+  private rdHeight = must<HTMLInputElement>('rd-height');
+  private rdHeightVal = must('rd-height-val');
+  private rdJersey = must<HTMLInputElement>('rd-jersey');
+  private rdShorts = must<HTMLInputElement>('rd-shorts');
+  private rdSocks = must<HTMLInputElement>('rd-socks');
+  private rdShoes = must<HTMLInputElement>('rd-shoes');
+  private rdFrame = must<HTMLInputElement>('rd-frame');
+  private rdRim = must<HTMLInputElement>('rd-rim');
+  private rdWheel = must<HTMLSelectElement>('rd-wheel');
 
   private toastEl = must('toast');
   private toastTimer: number | null = null;
@@ -177,6 +246,7 @@ export class Ui {
     this.bindSimBar();
     this.bindSettings();
     this.bindConnections();
+    this.bindRiderForm();
     this.bindChrome();
     this.setTurns(false, null);
   }
@@ -370,7 +440,7 @@ export class Ui {
   }
 
   setTrainerStatus(text: string): void {
-    this.trainerStatus.textContent = text;
+    for (const panel of this.settingsPanels) panel.values.trainer.textContent = text;
   }
 
   // ------------------------------------------------------------------ choix
@@ -431,13 +501,20 @@ export class Ui {
   private bindConnections(): void {
     this.tabs.addEventListener('click', (event) => {
       const target = (event.target as HTMLElement).closest('button');
-      const tab = target?.dataset.tab as 'ride' | 'link' | undefined;
+      const tab = target?.dataset.tab as 'ride' | 'link' | 'settings' | 'rider' | undefined;
       if (!tab) return;
       for (const button of Array.from(this.tabs.children)) {
         button.classList.toggle('on', button === target);
       }
-      this.tabRide.classList.toggle('hidden', tab !== 'ride');
-      this.tabLink.classList.toggle('hidden', tab !== 'link');
+      const panels: Record<typeof tab, HTMLElement> = {
+        ride: this.tabRide,
+        link: this.tabLink,
+        settings: this.tabSettings,
+        rider: this.tabRider,
+      };
+      for (const [id, element] of Object.entries(panels)) {
+        element.classList.toggle('hidden', id !== tab);
+      }
       this.handlers.onTab(tab);
     });
 
@@ -604,45 +681,167 @@ export class Ui {
     });
     must('settings-close').addEventListener('click', () => toggle(false));
 
-    const cam = () => {
-      const distance = Number(this.slCamDist.value);
-      const height = Number(this.slCamHeight.value);
-      const pitch = Number(this.slCamPitch.value);
-      const fov = Number(this.slFov.value);
-      this.valCamDist.textContent = `${distance.toFixed(1).replace('.', ',')} m`;
-      this.valCamHeight.textContent = `${height.toFixed(1).replace('.', ',')} m`;
-      this.valCamPitch.textContent = `${Math.round(pitch)}°`;
-      this.valFov.textContent = `${Math.round(fov)}°`;
-      this.handlers.onCamera({ distance, height, pitch, fov });
+    // Same controls on the ride's panel and on the start screen's tab.
+    this.settingsPanels = [
+      this.makeSettingsPanel(must('settings-body')),
+      this.makeSettingsPanel(must('tab-settings-body')),
+    ];
+
+    must('btn-gpx').addEventListener('click', () => this.handlers.onExportGpx());
+    must('btn-quit').addEventListener('click', () => this.handlers.onQuit());
+  }
+
+  private makeSettingsPanel(root: HTMLElement): SettingsPanel {
+    root.innerHTML = SETTINGS_TEMPLATE;
+    const field = <T extends Element>(name: string) =>
+      root.querySelector(`[data-set="${name}"]`) as T;
+    const label = (name: string) => root.querySelector(`[data-val="${name}"]`) as HTMLElement;
+
+    const panel: SettingsPanel = {
+      root,
+      quality: field<HTMLElement>('quality'),
+      camdist: field<HTMLInputElement>('camdist'),
+      camheight: field<HTMLInputElement>('camheight'),
+      campitch: field<HTMLInputElement>('campitch'),
+      fov: field<HTMLInputElement>('fov'),
+      shadows: field<HTMLInputElement>('shadows'),
+      bocage: field<HTMLInputElement>('bocage'),
+      values: {
+        camdist: label('camdist'),
+        camheight: label('camheight'),
+        campitch: label('campitch'),
+        fov: label('fov'),
+        bocage: label('bocage'),
+        trainer: label('trainer'),
+      },
     };
-    for (const input of [this.slCamDist, this.slCamHeight, this.slCamPitch, this.slFov]) {
+
+    const cam = () => {
+      const settings = {
+        distance: Number(panel.camdist.value),
+        height: Number(panel.camheight.value),
+        pitch: Number(panel.campitch.value),
+        fov: Number(panel.fov.value),
+      };
+      this.setCameraValues(settings);
+      this.handlers.onCamera(settings);
+    };
+    for (const input of [panel.camdist, panel.camheight, panel.campitch, panel.fov]) {
       input.addEventListener('input', cam);
     }
 
-    this.qualitySeg.addEventListener('click', (event) => {
-      const target = event.target as HTMLElement;
-      const id = target.dataset.q as QualityPreset['id'] | undefined;
+    panel.quality.addEventListener('click', (event) => {
+      const target = (event.target as HTMLElement).closest('button');
+      const id = target?.dataset.q as QualityPreset['id'] | undefined;
       if (!id) return;
-      for (const button of Array.from(this.qualitySeg.children)) {
-        button.classList.toggle('on', button === target);
-      }
+      this.setQuality(id);
       this.handlers.onQuality(id);
     });
 
-    this.chkShadows.addEventListener('change', () => this.handlers.onShadows(this.chkShadows.checked));
-    this.chkBocage.addEventListener('change', () => this.handlers.onBocage(this.chkBocage.checked));
-    must('btn-gpx').addEventListener('click', () => this.handlers.onExportGpx());
-    must('btn-trainer').addEventListener('click', () => this.handlers.onTrainer());
-    must('btn-quit').addEventListener('click', () => this.handlers.onQuit());
+    panel.shadows.addEventListener('change', () => this.handlers.onShadows(panel.shadows.checked));
+    panel.bocage.addEventListener('change', () => this.handlers.onBocage(panel.bocage.checked));
+    field<HTMLButtonElement>('trainer').addEventListener('click', () => this.handlers.onTrainer());
+    return panel;
+  }
+
+  /** Keep both panels showing the same camera numbers. */
+  private setCameraValues(settings: {
+    distance: number;
+    height: number;
+    pitch: number;
+    fov: number;
+  }): void {
+    for (const panel of this.settingsPanels) {
+      panel.camdist.value = String(settings.distance);
+      panel.camheight.value = String(settings.height);
+      panel.campitch.value = String(settings.pitch);
+      panel.fov.value = String(settings.fov);
+      panel.values.camdist.textContent = `${settings.distance.toFixed(1).replace('.', ',')} m`;
+      panel.values.camheight.textContent = `${settings.height.toFixed(1).replace('.', ',')} m`;
+      panel.values.campitch.textContent = `${Math.round(settings.pitch)}°`;
+      panel.values.fov.textContent = `${Math.round(settings.fov)}°`;
+    }
+  }
+
+  setQuality(id: QualityPreset['id']): void {
+    for (const panel of this.settingsPanels) {
+      for (const button of Array.from(panel.quality.querySelectorAll('button'))) {
+        button.classList.toggle('on', button.dataset.q === id);
+      }
+    }
+  }
+
+  setShadows(on: boolean): void {
+    for (const panel of this.settingsPanels) panel.shadows.checked = on;
   }
 
   /** Reflect the photo-hedge layer switch and its status line. */
   setBocage(on: boolean): void {
-    this.chkBocage.checked = on;
+    for (const panel of this.settingsPanels) panel.bocage.checked = on;
   }
 
   setBocageStatus(text: string): void {
-    this.bocageStatus.textContent = text;
+    for (const panel of this.settingsPanels) panel.values.bocage.textContent = text;
+  }
+
+  // ------------------------------------------------------ personnalisation
+
+  private bindRiderForm(): void {
+    for (const size of WHEEL_SIZES) {
+      const option = document.createElement('option');
+      option.value = size.id;
+      option.textContent = size.label;
+      this.rdWheel.append(option);
+    }
+    const update = () => this.handlers.onRider(this.readRider());
+    this.rdWeight.addEventListener('input', () => {
+      this.rdWeightVal.textContent = this.rdWeight.value;
+      update();
+    });
+    this.rdHeight.addEventListener('input', () => {
+      this.rdHeightVal.textContent = this.rdHeight.value;
+      update();
+    });
+    for (const input of [
+      this.rdJersey,
+      this.rdShorts,
+      this.rdSocks,
+      this.rdShoes,
+      this.rdFrame,
+      this.rdRim,
+    ]) {
+      input.addEventListener('input', update);
+    }
+    this.rdWheel.addEventListener('change', update);
+  }
+
+  readRider(): RiderProfile {
+    return {
+      weightKg: Number(this.rdWeight.value),
+      heightCm: Number(this.rdHeight.value),
+      jersey: this.rdJersey.value,
+      shorts: this.rdShorts.value,
+      socks: this.rdSocks.value,
+      shoes: this.rdShoes.value,
+      frame: this.rdFrame.value,
+      rim: this.rdRim.value,
+      wheelSize: this.rdWheel.value,
+    };
+  }
+
+  /** Fill the form from a (normalised, saved) profile. */
+  setRider(profile: RiderProfile): void {
+    this.rdWeight.value = String(profile.weightKg);
+    this.rdWeightVal.textContent = String(profile.weightKg);
+    this.rdHeight.value = String(profile.heightCm);
+    this.rdHeightVal.textContent = String(profile.heightCm);
+    this.rdJersey.value = profile.jersey;
+    this.rdShorts.value = profile.shorts;
+    this.rdSocks.value = profile.socks;
+    this.rdShoes.value = profile.shoes;
+    this.rdFrame.value = profile.frame;
+    this.rdRim.value = profile.rim;
+    this.rdWheel.value = profile.wheelSize;
   }
 
   /** Summary of the imported GPX track, or the default hint when none is loaded. */

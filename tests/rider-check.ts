@@ -1,0 +1,126 @@
+// Headless checks for the rider profile: values kept sane when read back from
+// storage, the wheel circumference and height scale, the 3D model following the
+// colours and the wheel size, and the physics using the mass and the wheel.
+
+import * as THREE from 'three';
+import { Cyclist } from '../src/cyclist';
+import { RidePhysics } from '../src/physics';
+import {
+  BIKE_MASS_KG,
+  bodyScale,
+  DEFAULT_RIDER,
+  normalizeRider,
+  wheelOf,
+  wheelRadiusM,
+} from '../src/rider';
+
+function ride(physics: RidePhysics, seconds: number): void {
+  physics.running = true;
+  for (let t = 0; t < seconds; t += 1 / 60) physics.update(1 / 60, 4, 100);
+}
+
+export function runRiderChecks(): void {
+  // A stored profile is trusted only after normalisation.
+  const empty = normalizeRider(null);
+  if (empty.weightKg !== DEFAULT_RIDER.weightKg || empty.wheelSize !== DEFAULT_RIDER.wheelSize) {
+    throw new Error('cycliste : profil vide mal rempli');
+  }
+  const odd = normalizeRider({
+    weightKg: 500,
+    heightCm: 20,
+    jersey: 'bleu',
+    shorts: '#ABCDEF',
+    wheelSize: 'pas-une-roue',
+  });
+  if (odd.weightKg !== 160 || odd.heightCm !== 130) {
+    throw new Error(`cycliste : poids/taille non bornés (${odd.weightKg} kg, ${odd.heightCm} cm)`);
+  }
+  if (odd.jersey !== DEFAULT_RIDER.jersey) {
+    throw new Error(`cycliste : couleur invalide acceptée « ${odd.jersey} »`);
+  }
+  if (odd.shorts !== '#abcdef') {
+    throw new Error(`cycliste : couleur valide rejetée « ${odd.shorts} »`);
+  }
+  if (odd.wheelSize !== DEFAULT_RIDER.wheelSize) {
+    throw new Error(`cycliste : taille de roue inconnue acceptée « ${odd.wheelSize} »`);
+  }
+
+  const radius = wheelRadiusM(DEFAULT_RIDER);
+  const expected = 2110 / 1000 / (2 * Math.PI);
+  if (Math.abs(radius - expected) > 1e-9) {
+    throw new Error(`cycliste : rayon ${radius} m au lieu de ${expected}`);
+  }
+  if (wheelOf({ ...DEFAULT_RIDER, wheelSize: '29x2.3' }).circumferenceMm !== 2300) {
+    throw new Error('cycliste : 29 × 2,3 non reconnue');
+  }
+  if (Math.abs(bodyScale({ ...DEFAULT_RIDER, heightCm: 178 }) - 1) > 1e-9) {
+    throw new Error('cycliste : la taille de référence ne donne pas une échelle de 1');
+  }
+  if (bodyScale({ ...DEFAULT_RIDER, heightCm: 130 }) >= bodyScale({ ...DEFAULT_RIDER, heightCm: 200 })) {
+    throw new Error('cycliste : la taille ne change pas l’échelle du corps');
+  }
+
+  // Weight goes into the physics: the same effort moves a heavy rider less.
+  const light = new RidePhysics();
+  light.mass = 70 + BIKE_MASS_KG;
+  ride(light, 20);
+  const heavy = new RidePhysics();
+  heavy.mass = 110 + BIKE_MASS_KG;
+  ride(heavy, 20);
+  if (light.distance <= heavy.distance) {
+    throw new Error(
+      `cycliste : le poids ne change pas la vitesse (${light.distance.toFixed(1)} m vs ${heavy.distance.toFixed(1)} m)`,
+    );
+  }
+
+  // A bigger wheel turns slower, so the cadence drops for the same speed.
+  const small = new RidePhysics();
+  small.mass = 84;
+  small.wheelCirc = 2.055;
+  ride(small, 20);
+  const big = new RidePhysics();
+  big.mass = 84;
+  big.wheelCirc = 2.3;
+  ride(big, 20);
+  if (small.cadence <= big.cadence) {
+    throw new Error(
+      `cycliste : la taille de roue ne change pas la cadence (${small.cadence.toFixed(1)} vs ${big.cadence.toFixed(1)})`,
+    );
+  }
+
+  // The model wears the chosen colours and the chosen wheels.
+  const profile = normalizeRider({ jersey: '#123456', shorts: '#654321', wheelSize: '26x2' });
+  const cyclist = new Cyclist(profile);
+  const colours = new Set<string>();
+  let meshes = 0;
+  cyclist.group.traverse((obj) => {
+    if (obj instanceof THREE.Mesh) {
+      meshes++;
+      const material = obj.material as THREE.MeshStandardMaterial;
+      if (material?.color) colours.add(material.color.getHexString());
+    }
+  });
+  if (meshes < 40) throw new Error(`cycliste : ${meshes} pièces seulement`);
+  if (!colours.has('123456') || !colours.has('654321')) {
+    throw new Error(`cycliste : les couleurs du profil ne sont pas appliquées (${[...colours].join(', ')})`);
+  }
+  if (Math.abs(cyclist.wheelRadius - 2055 / 1000 / (2 * Math.PI)) > 1e-9) {
+    throw new Error(`cycliste : rayon de roue ${cyclist.wheelRadius} m`);
+  }
+
+  // A taller rider is actually taller on screen.
+  const short = new Cyclist({ ...profile, heightCm: 150 });
+  const tall = new Cyclist({ ...profile, heightCm: 205 });
+  const shortTop = new THREE.Box3().setFromObject(short.group).max.y;
+  const tallTop = new THREE.Box3().setFromObject(tall.group).max.y;
+  if (tallTop <= shortTop + 0.02) {
+    throw new Error(`cycliste : la taille ne change pas le modèle (${shortTop} m vs ${tallTop} m)`);
+  }
+  short.dispose();
+  tall.dispose();
+  cyclist.dispose();
+
+  console.log(
+    'cycliste : OK (profil borné, roue, échelle, poids, cadence, couleurs, hauteur du modèle)',
+  );
+}

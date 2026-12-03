@@ -48,6 +48,19 @@ alors que le MNT descend de 10 m sous lui).
    la trace aux carrefours.
 4. Cocher « Inverser le sens de départ » si besoin, puis **Démarrer la balade**.
 
+Les onglets **Paramètres** et **Personnalisation** complètent l'accueil.
+
+- **Paramètres** : les mêmes réglages que le panneau ⚙ de la balade (qualité
+graphique, caméra recul / hauteur / angle / champ de vision, ombres, bocage photo
+IGN, connexion home trainer), sans le téléchargement GPX. Les deux panneaux
+partagent les mêmes valeurs : bouger un curseur ici le bouge aussi en balade.
+- **Personnalisation** : le cycliste est montré en 3D sur une petite scène que
+l'on fait tourner dans tous les sens au doigt (molette ou pincement pour
+approcher). On règle le **poids**, la **taille**, la **taille de roue** et les
+couleurs du **maillot**, du **cuissard**, des **chaussettes**, des **chaussures**,
+du **cadre** et de la **roue** (jante et rayons). Le profil est gardé sur
+l'appareil et s'applique au cycliste de la balade.
+
 L'onglet **Connexions** relie **intervals.icu** avec une clé API personnelle et
 ouvre son calendrier : la séance du jour, les autres jours de la semaine (◀ ▶,
 « Aujourd'hui ») et le détail de chaque séance touchée. Toucher une séance
@@ -80,6 +93,7 @@ En arrivant à 60 % du rayon, la zone suivante est automatiquement rechargée
 | Carte | panneau MapLibre synchronisé, repliable |
 | ⚙ | qualité graphique, caméra (recul / hauteur / angle / FOV), ombres, bocage photo IGN, téléchargement GPX, home trainer |
 | Séance chargée | panneau sous les stats : nom, bloc en cours, puissance cible, temps restant, bloc suivant ; ✕ retire l'entraînement |
+| Profil cycliste | le poids entre dans la masse du modèle physique (cycliste + vélo + équipement), la taille de roue dans le développement utilisé pour la cadence ; le reste est visuel |
 | 🔈 | consignes vocales (annonce l'intersection, la direction par défaut, la direction du panneau touché, les blocs d'entraînement et, au départ d'un parcours GPX, sa distance totale) |
 
 Le panneau d'entraînement montre le bloc en cours (`Bloc 2/8`), sa **puissance
@@ -187,6 +201,13 @@ en dessous : plus de route qui plonge dans l'eau.
   Le guidage compare des géométries à 180 m, il ne recalcule pas d'itinéraire et ne
   connaît ni les sens uniques ni les interdictions ; une trace très dense est ramenée
   à 20 000 points.
+- **Personnalisation : les données du cycliste sont approximatives** : la taille
+  étire le corps depuis la selle (les mains restent sur le guidon et les pieds
+  sur les pédales), la taille de roue change le rayon dessiné, le développement
+  de la cadence et la vitesse de rotation, mais pas la géométrie du cadre ; le
+  poids ne change que la masse du modèle physique (pas la position ni l'aérodynamique).
+  L'aperçu 3D de l'accueil dessine une scène à part, qui ne sert qu'à voir le
+  résultat avant de rouler.
 - **Entraînement : les blocs viennent de `workout_doc` d'intervals.icu** : les
   pourcentages sont convertis avec le FTP renvoyé par l'API (`resolve=true`), les
   watts déjà résolus (`_power`) sont préférés, les répétitions (`reps`) et les rampes
@@ -256,6 +277,8 @@ src/gpx.ts            trace de la sortie : échantillonnage par distance, export
 src/guide.ts          suivi d'un parcours GPX importé : choix de branche, sortie/retour (pur)
 src/intervals.ts      calendrier intervals.icu : dates, semaine, séances, appel API (pur)
 src/workout.ts        séance structurée : blocs, rampes, reps, cibles watts, lecteur + annonces (pur)
+src/rider.ts          profil cycliste : poids, taille, couleurs, taille de roue, stockage (pur)
+src/preview.ts        scène 3D de l'onglet Personnalisation (cycliste tournable)
 src/elevation.ts      MNT Terrarium : tuiles, cache LRU, échantillonnage bilinéaire
 src/height.ts         façade de hauteur partagée (terrain, routes, cycliste)
 src/osm.ts            Overpass (miroirs), parsing, recherche Nominatim

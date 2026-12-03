@@ -4,6 +4,7 @@
 import * as THREE from 'three';
 import { QualityPreset } from './config';
 import { Cyclist } from './cyclist';
+import { RiderProfile } from './rider';
 import { DetailLayer } from './details';
 import { DirectionOption } from './graph';
 import { HeightField } from './height';
@@ -331,6 +332,14 @@ export class Scene3D {
     return index >= 0 ? index : null;
   }
 
+  /** Rebuild the rider with new colours, height or wheel size. */
+  setRiderProfile(profile: RiderProfile): void {
+    this.scene.remove(this.cyclist.group);
+    this.cyclist.dispose();
+    this.cyclist = new Cyclist(profile);
+    this.scene.add(this.cyclist.group);
+  }
+
   update(dt: number, pose: RidePose, running: boolean): void {
     const y = pose.altitude + 0.02;
     this.cyclist.group.position.set(pose.x, y, pose.z);
@@ -490,9 +499,7 @@ export class Scene3D {
 
   dispose(): void {
     this.clearWorld();
-    this.cyclist.group.traverse((obj) => {
-      if (obj instanceof THREE.Mesh) obj.geometry.dispose();
-    });
+    this.cyclist.dispose();
     this.renderer.dispose();
   }
 
