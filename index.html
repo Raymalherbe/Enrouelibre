@@ -13,8 +13,8 @@
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <link rel="manifest" href="/Enrouelibre/manifest.webmanifest" />
     <link rel="icon" href="/Enrouelibre/icon.svg" type="image/svg+xml" />
-    <script type="module" crossorigin src="/Enrouelibre/assets/index-CH3a2P0P.js"></script>
-    <link rel="stylesheet" crossorigin href="/Enrouelibre/assets/index-BiKuszH9.css">
+    <script type="module" crossorigin src="/Enrouelibre/assets/index-D-olzm1q.js"></script>
+    <link rel="stylesheet" crossorigin href="/Enrouelibre/assets/index-AIgXDHUA.css">
   </head>
   <body>
     <div id="app">
@@ -111,48 +111,12 @@
             <h2>Réglages</h2>
             <button id="settings-close" class="icon">✕</button>
           </div>
-          <div class="slider-row">
-            <label>Qualité graphique</label>
-            <div class="seg" id="quality-seg">
-              <button data-q="low">Basse</button>
-              <button data-q="medium" class="on">Moyenne</button>
-              <button data-q="high">Haute</button>
-            </div>
-          </div>
-          <div class="slider-row">
-            <label>Caméra — recul <b id="val-camdist">5,5 m</b></label>
-            <input id="sl-camdist" type="range" min="2.5" max="12" step="0.1" value="5.5" />
-          </div>
-          <div class="slider-row">
-            <label>Caméra — hauteur <b id="val-camheight">2,1 m</b></label>
-            <input id="sl-camheight" type="range" min="0.8" max="6" step="0.1" value="2.1" />
-          </div>
-          <div class="slider-row">
-            <label>Caméra — angle <b id="val-campitch">8°</b></label>
-            <input id="sl-campitch" type="range" min="-10" max="30" step="1" value="8" />
-          </div>
-          <div class="slider-row">
-            <label>Champ de vision <b id="val-fov">68°</b></label>
-            <input id="sl-fov" type="range" min="50" max="90" step="1" value="68" />
-          </div>
-          <label class="chk"><input id="chk-shadows" type="checkbox" /> Ombres du soleil</label>
-          <label class="chk">
-            <input id="chk-bocage" type="checkbox" /> Bocage photo (IGN) — haies lues sur
-            l'orthophoto
-          </label>
-          <p class="hint" id="bocage-status">
-            Désactivé. OSM reste prioritaire : rien n'est ajouté là où une haie, un mur ou une
-            clôture est déjà cartographié. © IGN BD ORTHO®.
-          </p>
+          <!-- Les mêmes réglages sont dans l'onglet Paramètres de l'accueil. -->
+          <div id="settings-body"></div>
           <button id="btn-gpx" class="wide">Télécharger la sortie (GPX)</button>
           <p class="hint">
             Trace de la balade depuis le départ, un point tous les 5 m avec l'altitude et
             l'heure : ouvrable dans un logiciel de cartographie ou de sport.
-          </p>
-          <button id="btn-trainer" class="wide">Connecter un home trainer Bluetooth (FTMS)</button>
-          <p class="hint" id="trainer-status">
-            Simulation sans matériel active. La connexion Bluetooth FTMS est préparée dans le code
-            (voir <code>src/trainer.ts</code>) mais expérimentale.
           </p>
           <button id="btn-quit" class="wide danger">Changer de point de départ</button>
         </div>
@@ -175,6 +139,8 @@
           <div id="picker-tabs" class="picker-tabs">
             <button data-tab="ride" class="on">Balade</button>
             <button data-tab="link">Connexions</button>
+            <button data-tab="settings">Paramètres</button>
+            <button data-tab="rider">Personnalisation</button>
           </div>
           <div id="tab-ride">
           <div class="search">
@@ -275,6 +241,44 @@
               <div id="icu-week"></div>
               <div id="icu-detail" class="hidden"></div>
             </section>
+          </div>
+
+          <!-- ================= Paramètres ================= -->
+          <div id="tab-settings" class="hidden">
+            <p class="hint">
+              Les mêmes réglages que le panneau ⚙ de la balade, sauf le téléchargement GPX.
+            </p>
+            <div id="tab-settings-body"></div>
+          </div>
+
+          <!-- ================= Personnalisation ================= -->
+          <div id="tab-rider" class="hidden">
+            <div class="rider-stage">
+              <canvas id="rider-preview"></canvas>
+            </div>
+            <p class="hint">Fais glisser pour tourner autour du cycliste, pince ou molette pour approcher.</p>
+            <div class="rider-form">
+              <label class="slider-row">
+                <span>Poids <b id="rd-weight-val">75</b> kg</span>
+                <input id="rd-weight" type="range" min="40" max="150" step="1" value="75" />
+              </label>
+              <label class="slider-row">
+                <span>Taille <b id="rd-height-val">178</b> cm</span>
+                <input id="rd-height" type="range" min="140" max="210" step="1" value="178" />
+              </label>
+              <label class="slider-row">
+                <span>Taille de roue</span>
+                <select id="rd-wheel"></select>
+              </label>
+              <div class="rider-colours">
+                <label>Maillot <input id="rd-jersey" type="color" value="#2f6fd0" /></label>
+                <label>Cuissard <input id="rd-shorts" type="color" value="#141a24" /></label>
+                <label>Chaussettes <input id="rd-socks" type="color" value="#f2f4f7" /></label>
+                <label>Chaussures <input id="rd-shoes" type="color" value="#e6e9ee" /></label>
+                <label>Cadre <input id="rd-frame" type="color" value="#1b1f24" /></label>
+                <label>Roue <input id="rd-rim" type="color" value="#b9c2cc" /></label>
+              </div>
+            </div>
           </div>
         </div>
       </div>
