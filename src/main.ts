@@ -567,6 +567,11 @@ async function loadBocage(cx: number, cz: number): Promise<void> {
           ui.setRegionProgress(inner ? fraction * 0.35 : 0.35 + fraction * 0.65);
         },
       });
+      console.info(
+        `[bocage] cercle ${pass} m : ${result.ways.length} tronçons, ` +
+          `${Math.round(result.metres)} m, ${result.tiles} tuiles, ` +
+          `${result.missingTiles} sans image, ${result.failedTiles} en échec`,
+      );
       // A new world was built while the tiles were downloading: these hedges
       // belong to the previous projection and must not be added.
       if (!started || generation !== worldGeneration) return;
