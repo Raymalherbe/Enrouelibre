@@ -185,11 +185,13 @@ export class Scene3D {
     // Bridge decks before the roads: the ribbons and the rider must follow the
     // deck instead of being draped into the river underneath.
     const decks = bridges.build(graph, hf);
+    // Decks first, then everything that asks the ground for a height: the road
+    // ribbons and the hedges must land on the deck, not in the river below.
+    hf.setDecks(decks);
     await this.breathe();
 
     await roads.build(graph, hf, () => this.breathe());
     await details.prepare(world, proj, () => this.breathe());
-    hf.setDecks(decks);
     await this.breathe();
 
     // Swap once everything is ready: the old world is disposed here, not
