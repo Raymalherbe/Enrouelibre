@@ -51,6 +51,7 @@ export class Scene3D {
   private sun: THREE.DirectionalLight;
   private hemi: THREE.HemisphereLight;
   private signGroup = new THREE.Group();
+  private raycaster = new THREE.Raycaster();
   private shadowPlane: THREE.Mesh;
   private quality: QualityPreset;
   private world: WorldRefs | null = null;
@@ -309,6 +310,25 @@ export class Scene3D {
       sprite.material.map?.dispose();
       sprite.material.dispose();
     }
+  }
+
+  /**
+   * Which direction panel stands under a screen point, or null. The panels are
+   * the choice itself: tapping one takes that road, so no big overlay is needed.
+   */
+  pickSign(clientX: number, clientY: number): number | null {
+    if (this.signGroup.children.length === 0) return null;
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    if (rect.width === 0 || rect.height === 0) return null;
+    const ndc = new THREE.Vector2(
+      ((clientX - rect.left) / rect.width) * 2 - 1,
+      -((clientY - rect.top) / rect.height) * 2 + 1,
+    );
+    this.raycaster.setFromCamera(ndc, this.camera);
+    const hits = this.raycaster.intersectObjects(this.signGroup.children, false);
+    if (hits.length === 0) return null;
+    const index = this.signGroup.children.indexOf(hits[0].object);
+    return index >= 0 ? index : null;
   }
 
   update(dt: number, pose: RidePose, running: boolean): void {

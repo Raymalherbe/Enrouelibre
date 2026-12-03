@@ -6,6 +6,14 @@ import { DirectionOption } from './graph';
 import { Telemetry } from './physics';
 import { PlaceHit } from './osm';
 import { CameraSettings } from './scene3d';
+import {
+  eventDuration,
+  eventTitle,
+  formatIcuDuration,
+  IcuDay,
+  IcuEvent,
+  plainDescription,
+} from './intervals';
 
 export type ChoiceSide = 'left' | 'straight' | 'right' | 'uturn';
 
@@ -36,6 +44,11 @@ export interface UiHandlers {
   onVoice(): void;
   onQuit(): void;
   onMapToggle(collapsed: boolean): void;
+  onTab(tab: 'ride' | 'link'): void;
+  onIcuConnect(key: string): void;
+  onIcuForget(): void;
+  onIcuWeek(delta: number): void;
+  onIcuToday(): void;
 }
 
 function must<T extends HTMLElement>(id: string): T {
@@ -43,13 +56,6 @@ function must<T extends HTMLElement>(id: string): T {
   if (!el) throw new Error(`Élément #${id} manquant dans index.html`);
   return el as T;
 }
-
-const SIDE_GLYPH: Record<ChoiceSide, string> = {
-  left: '↰',
-  straight: '↑',
-  right: '↱',
-  uturn: '⤺',
-};
 
 const SIDE_LABEL: Record<ChoiceSide, string> = {
   left: 'à gauche',
@@ -99,9 +105,23 @@ export class Ui {
   private turnStraight = must<HTMLButtonElement>('turn-straight');
   private turnRight = must<HTMLButtonElement>('turn-right');
 
-  private choice = must('choice');
-  private choiceButtons = must('choice-buttons');
-  private choiceCountdown = must('choice-countdown');
+  private sim = must('sim');
+  private simMore = must<HTMLButtonElement>('sim-more');
+  private turnCountdown = must('turn-countdown');
+  private choiceDefault = 'tout droit';
+  private choiceSeconds = 0;
+
+  private tabs = must('picker-tabs');
+  private tabRide = must('tab-ride');
+  private tabLink = must('tab-link');
+  private icuKey = must<HTMLInputElement>('icu-key');
+  private icuStatus = must('icu-status');
+  private icuForget = must<HTMLButtonElement>('icu-forget');
+  private icuWeekLabel = must('icu-week-label');
+  private icuWeek = must('icu-week');
+  private icuDetail = must('icu-detail');
+  /** Events of the displayed week, in the order of their rows. */
+  private icuRows: Array<{ event: IcuEvent; label: string }> = [];
 
   private settings = must('settings');
   private slCamDist = must<HTMLInputElement>('sl-camdist');
@@ -134,6 +154,7 @@ export class Ui {
     this.bindStartScreen();
     this.bindSimBar();
     this.bindSettings();
+    this.bindConnections();
     this.bindChrome();
     this.setTurns(false, null);
   }
@@ -276,6 +297,10 @@ export class Ui {
       this.handlers.onGradeOverride(value);
     });
 
+    // Le panneau de simulation se replie : les panneaux de direction posés sur
+    // les routes restent visibles, les réglages reviennent en touchant ⚙.
+    this.simMore.addEventListener('click', () => this.toggleSimSettings());
+
     this.turnLeft.addEventListener('click', () => this.handlers.onTurn('left'));
     this.turnRight.addEventListener('click', () => this.handlers.onTurn('right'));
     this.turnStraight.addEventListener('click', () => this.handlers.onTurn('straight'));
@@ -327,36 +352,158 @@ export class Ui {
 
   // ------------------------------------------------------------------ choix
 
-  showChoice(options: DirectionOption[]): void {
-    this.choiceButtons.replaceChildren();
-    options.forEach((option, index) => {
-      const side = sideOf(option);
-      const button = document.createElement('button');
-      if (index === 0) button.classList.add('default');
+  toggleSimSettings(): void {
+    const folded = this.sim.classList.toggle('compact');
+    this.simMore.classList.toggle('on', !folded);
+    this.simMore.title = folded ? 'Puissance, vitesse cible, pente' : 'Replier les réglages';
+  }
 
-      const arrow = document.createElement('span');
-      arrow.className = 'arrow';
-      arrow.textContent = SIDE_GLYPH[side];
-
-      const name = document.createElement('b');
-      name.textContent = option.name;
-
-      const meta = document.createElement('small');
-      meta.textContent = `${SIDE_LABEL[side]} · ${Math.round(Math.abs(option.delta))}°`;
-
-      button.append(arrow, name, meta);
-      button.addEventListener('click', () => this.handlers.onChoose(index));
-      this.choiceButtons.append(button);
-    });
-    this.choice.classList.remove('hidden');
+  /**
+   * A junction is coming: its floating panels stand on the possible roads and
+   * are the choice. Only the countdown is left, for the rider who does nothing.
+   */
+  beginChoice(options: DirectionOption[], seconds: number): void {
+    this.choiceDefault = options.length > 0 ? SIDE_LABEL[sideOf(options[0])] : 'tout droit';
+    this.choiceSeconds = Math.max(0, Math.ceil(seconds));
+    this.paintCountdown();
+    this.turnCountdown.classList.remove('hidden');
   }
 
   hideChoice(): void {
-    this.choice.classList.add('hidden');
+    this.turnCountdown.classList.add('hidden');
   }
 
   updateCountdown(seconds: number): void {
-    this.choiceCountdown.textContent = String(Math.max(0, Math.ceil(seconds)));
+    const value = Math.max(0, Math.ceil(seconds));
+    if (value === this.choiceSeconds) return;
+    this.choiceSeconds = value;
+    this.paintCountdown();
+  }
+
+  private paintCountdown(): void {
+    this.turnCountdown.textContent =
+      `Touche un panneau · ${this.choiceDefault} dans ${this.choiceSeconds} s`;
+  }
+
+  // ------------------------------------------------------------ connexions
+
+  private bindConnections(): void {
+    this.tabs.addEventListener('click', (event) => {
+      const target = (event.target as HTMLElement).closest('button');
+      const tab = target?.dataset.tab as 'ride' | 'link' | undefined;
+      if (!tab) return;
+      for (const button of Array.from(this.tabs.children)) {
+        button.classList.toggle('on', button === target);
+      }
+      this.tabRide.classList.toggle('hidden', tab !== 'ride');
+      this.tabLink.classList.toggle('hidden', tab !== 'link');
+      this.handlers.onTab(tab);
+    });
+
+    must('icu-connect').addEventListener('click', () =>
+      this.handlers.onIcuConnect(this.icuKey.value),
+    );
+    this.icuKey.addEventListener('keydown', (event) => {
+      if (event.key === 'Enter') this.handlers.onIcuConnect(this.icuKey.value);
+    });
+    this.icuForget.addEventListener('click', () => this.handlers.onIcuForget());
+    must('icu-prev').addEventListener('click', () => this.handlers.onIcuWeek(-1));
+    must('icu-next').addEventListener('click', () => this.handlers.onIcuWeek(1));
+    must('icu-today').addEventListener('click', () => this.handlers.onIcuToday());
+  }
+
+  setIcuKey(key: string): void {
+    this.icuKey.value = key;
+    this.icuForget.classList.toggle('hidden', key.length === 0);
+  }
+
+  setIcuStatus(text: string): void {
+    this.icuStatus.textContent = text;
+  }
+
+  /**
+   * One row per planned workout, a muted "Repos" row for an empty day. Today's
+   * row is marked, and any row can be opened to read that workout — including
+   * the ones of another day.
+   */
+  renderIcuWeek(days: IcuDay[], title: string): void {
+    this.icuWeekLabel.textContent = title;
+    this.icuWeek.replaceChildren();
+    this.icuDetail.replaceChildren();
+    this.icuDetail.classList.add('hidden');
+    this.icuRows = [];
+
+    for (const day of days) {
+      if (day.events.length === 0) {
+        const rest = document.createElement('div');
+        rest.className = `icu-day rest${day.today ? ' today' : ''}`;
+        const label = document.createElement('span');
+        label.className = 'dow';
+        label.textContent = day.label;
+        const text = document.createElement('span');
+        text.className = 'ev';
+        text.textContent = 'Repos';
+        rest.append(label, text);
+        this.icuWeek.append(rest);
+        continue;
+      }
+
+      day.events.forEach((event, index) => {
+        const button = document.createElement('button');
+        button.className = `icu-day${day.today ? ' today' : ''}`;
+
+        const label = document.createElement('span');
+        label.className = 'dow';
+        label.textContent = index === 0 ? day.label : '';
+
+        const name = document.createElement('span');
+        name.className = 'ev';
+        name.textContent = eventTitle(event);
+
+        const duration = document.createElement('span');
+        duration.className = 'dur';
+        duration.textContent = formatIcuDuration(eventDuration(event)) ?? '';
+
+        button.append(label, name, duration);
+        this.icuRows.push({ event, label: day.label });
+        const row = this.icuRows.length - 1;
+        button.addEventListener('click', () => this.selectIcuRow(row, button));
+        this.icuWeek.append(button);
+      });
+    }
+  }
+
+  private selectIcuRow(index: number, button: HTMLElement): void {
+    for (const row of Array.from(this.icuWeek.children)) {
+      row.classList.toggle('selected', row === button);
+    }
+    const entry = this.icuRows[index];
+    if (!entry) return;
+    const event = entry.event;
+    this.icuDetail.replaceChildren();
+
+    const title = document.createElement('h3');
+    title.textContent = eventTitle(event);
+
+    const meta = document.createElement('p');
+    meta.textContent = [
+      entry.label,
+      event.type,
+      formatIcuDuration(eventDuration(event)),
+      event.icu_training_load ? `${Math.round(event.icu_training_load)} de charge` : null,
+    ]
+      .filter(Boolean)
+      .join(' · ');
+
+    this.icuDetail.append(title, meta);
+    const description = plainDescription(event.description);
+    if (description) {
+      const paragraph = document.createElement('p');
+      paragraph.className = 'desc';
+      paragraph.textContent = description;
+      this.icuDetail.append(paragraph);
+    }
+    this.icuDetail.classList.remove('hidden');
   }
 
   setRoadName(name: string): void {

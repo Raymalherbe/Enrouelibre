@@ -48,6 +48,15 @@ alors que le MNT descend de 10 m sous lui).
    la trace aux carrefours.
 4. Cocher « Inverser le sens de départ » si besoin, puis **Démarrer la balade**.
 
+L'onglet **Connexions** relie **intervals.icu** avec une clé API personnelle et
+ouvre son calendrier : la séance du jour, les autres jours de la semaine (◀ ▶,
+« Aujourd'hui ») et le détail de chaque séance touchée. La clé est stockée dans
+le navigateur de l'appareil et les requêtes partent directement du navigateur
+vers intervals.icu (CORS autorisé) : aucun serveur intermédiaire. **Garmin
+Connect et Strava ne se connectent pas directement** depuis une page statique
+(l'échange de jeton OAuth exige un serveur qui garde le secret de l'application) ;
+ce sont les comptes reliés à intervals.icu qui alimentent ce calendrier.
+
 Le chargement est annoncé étape par étape (Overpass → MNT → assemblage 3D).\
 En arrivant à 60 % du rayon, la zone suivante est automatiquement rechargée
 (la distance et les statistiques sont conservées).
@@ -59,9 +68,11 @@ En arrivant à 60 % du rayon, la zone suivante est automatiquement rechargée
 | ⏸ / ▶ | démarre / met en pause la simulation |
 | ⏹ | arrête (vitesse à zéro, compteurs conservés) |
 | ＋ / − | ajuste la puissance (±15 W) |
+| ⚙ (barre du bas) | déplie / replie Puissance, Vitesse cible et Pente simulée — replié, le panneau ne fait plus qu'une barre de 58 px pour laisser voir les panneaux de direction |
 | Puissance / Vitesse cible | pilotage libre en watts ou vitesse imposée |
 | Pente simulée | ajoute −12 % … +15 % à la pente réelle (test des montées) |
-| ↰ ↑ ↱ | force le choix à l'intersection affichée |
+| Panneau de direction | toucher le panneau flottant posé sur la route voulue choisit cette direction (compteur « tout droit dans 2 s » au-dessus des flèches) |
+| ↰ ↑ ↱ | verrouille une direction pour tous les carrefours |
 | Carte | panneau MapLibre synchronisé, repliable |
 | ⚙ | qualité graphique, caméra (recul / hauteur / angle / FOV), ombres, bocage photo IGN, téléchargement GPX, home trainer |
 | 🔈 | consignes vocales (annonce l'intersection, la direction par défaut et, au départ d'un parcours GPX, sa distance totale) |
@@ -103,7 +114,11 @@ pente réelle prise en compte, cadence calculée par braquet.
   plus proche de la trace sur 180 m est prise automatiquement à la place du choix
   en 2 s. La trace est reprojetée à chaque rechargement de zone, le guidage reprend
   donc au bon endroit ; un message prévient au-delà de 40 m d'écart et la fin du
-  parcours est détectée à 30 m du dernier point. Elle est dessinée en orange
+  parcours est détectée à 30 m du dernier point. **S'il quitte la trace**, les
+  carrefours sont laissés au choix ; dès qu'il revient à moins de 20 m du parcours,
+  le guidage se recale sur le point le plus proche (même derrière, après une boucle)
+  et la trace redevient l'itinéraire suivi, avec l'annonce vocale « Parcours GPX
+  retrouvé » si les consignes sont activées. Elle est dessinée en orange
   (départ vert, arrivée rouge) sur la carte de l'écran de départ comme sur la carte
   2D du roulage, où la partie déjà parcourue reste en vert.
 - **Écran allumé pendant la balade** : le verrou d'écran (`Screen Wake Lock`) est
@@ -121,9 +136,12 @@ garde-corps) tendu entre les altitudes des deux culées. La route et le cycliste
 suivent ce tablier, tandis que le terrain garde la rivière ou le fond de vallée
 en dessous : plus de route qui plonge dans l'eau.
 - **Intersections** : nœuds de degré ≥ 3, options triées par écart de cap, panneaux
-  3D flottants levés 45 m avant le carrefour, panneaux tactiles qui s'ouvrent au
-  rythme de marche (~5 m), reprise automatique « tout droit » après 3,2 s,
-  transition en courbe de Bézier (pas de téléportation), ralentissement en virage serré.
+  3D flottants (un par direction) levés 45 m avant le carrefour ; **ce sont eux le
+  choix** : un toucher sur un panneau prend sa route (raycasting), y compris avant
+  la fenêtre de choix, qui s'ouvre au rythme de marche (~5 m). Le grand panneau de
+  carrefour a été retiré, seul un compteur « tout droit dans 2 s » reste au-dessus
+  des flèches ; reprise automatique « tout droit » après 2 s, transition en courbe
+  de Bézier (pas de téléportation), ralentissement en virage serré.
 - **Carte 2D** synchronisée : fond raster OpenStreetMap (sans clé), réseau chargé, intersections, trace
   parcourue, marqueur orienté.
 - **Streaming** : chunks de terrain (320 m) construits/détruits autour du cycliste,
@@ -155,6 +173,12 @@ en dessous : plus de route qui plonge dans l'eau.
   Le guidage compare des géométries à 180 m, il ne recalcule pas d'itinéraire et ne
   connaît ni les sens uniques ni les interdictions ; une trace très dense est ramenée
   à 20 000 points.
+- **Connexions : intervals.icu seulement, et à valider avec une vraie clé** : l'appel
+  (`GET /api/v1/athlete/0/events` en Basic `API_KEY:clé`) est vérifié côté CORS et
+  côté code, mais pas encore avec une clé réelle ni sur un compte de production. Une
+  clé révoquée ou un refus réseau affiche un message au lieu d'un calendrier vide.
+  La clé est en clair dans le stockage local du navigateur : à retirer (« Oublier la
+  clé ») sur un appareil partagé. Garmin et Strava n'ont pas de connexion directe.
 - **Écran allumé : le navigateur peut refuser** : `navigator.wakeLock` demande le
   HTTPS et peut être ignoré (mode économie d'énergie, politique d'entreprise, onglet
   en arrière-plan). L'application le redemande au retour, mais ne peut pas garantir
@@ -207,7 +231,8 @@ src/config.ts         presets de qualité, constantes, sources de tuiles
 src/bocage.ts         haies lues sur l'orthophoto IGN (calque optionnel, OSM prioritaire)
 src/geo.ts            projection locale (x=est, z=sud), caps, lissages
 src/gpx.ts            trace de la sortie : échantillonnage par distance, export GPX (pur)
-src/guide.ts          suivi d'un parcours GPX importé : choix de branche au carrefour (pur)
+src/guide.ts          suivi d'un parcours GPX importé : choix de branche, sortie/retour (pur)
+src/intervals.ts      calendrier intervals.icu : dates, semaine, séances, appel API (pur)
 src/elevation.ts      MNT Terrarium : tuiles, cache LRU, échantillonnage bilinéaire
 src/height.ts         façade de hauteur partagée (terrain, routes, cycliste)
 src/osm.ts            Overpass (miroirs), parsing, recherche Nominatim
@@ -227,7 +252,7 @@ src/scene3d.ts        scène Three.js, soleil, caméra poursuite, panneaux 3D
 src/map2d.ts          MapLibre synchronisée (réseau, trace, parcours importé, marqueur)
 public/maplibre/      copie du worker MapLibre 6 (indispensable : sans elle, Vite
                       casse le worker et aucun calque GeoJSON ne s'affiche)
-src/ui.ts             HUD, barre de simulation, réglages, choix tactiles
+src/ui.ts             HUD, barre de simulation repliable, réglages, onglets, calendrier
 src/trainer.ts        FTMS Web Bluetooth (expérimental) + simulation
 ```
 

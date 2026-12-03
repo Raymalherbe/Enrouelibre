@@ -19,6 +19,14 @@ import { GpxRoute, RideTrack, gpxFileName, parseGpx, routeLength, toGpx } from '
 import { DirectionOption, RoadGraph } from './graph';
 import { RouteGuide, routeToWorld } from './guide';
 import { HeightField } from './height';
+import {
+  addDays,
+  fetchIcuEvents,
+  ICU_KEY_STORAGE,
+  isoDay,
+  mondayOf,
+  weekDays,
+} from './intervals';
 import { MapView } from './map2d';
 import { fetchWorldData, searchPlace, WorldData } from './osm';
 import { RidePhysics } from './physics';
@@ -58,6 +66,11 @@ let lastGuideWarning = 0;
 let autoSide: 'left' | 'straight' | 'right' | null = null;
 let trackTimer = 0;
 let lastSpeedAnnounce = 0;
+/** Throttles the whole-track check that notices a detour and a return to it. */
+let lastRouteFollow = 0;
+/** intervals.icu: the key never leaves the phone, the week shown is local. */
+let icuKey = '';
+let icuWeek = mondayOf(new Date());
 
 // Bocage read from the IGN orthophoto: opt-in, off by default.
 let bocageEnabled = false;
@@ -140,10 +153,37 @@ function boot(): void {
     onMapToggle: () => {
       window.setTimeout(() => hudMap?.resize(), 240);
     },
+    onTab: (tab) => {
+      if (tab === 'link') void refreshIcu();
+    },
+    onIcuConnect: (key) => {
+      icuKey = key.trim();
+      writeIcuKey(icuKey);
+      ui.setIcuKey(icuKey);
+      icuWeek = mondayOf(new Date());
+      void refreshIcu();
+    },
+    onIcuForget: () => {
+      icuKey = '';
+      writeIcuKey('');
+      ui.setIcuKey('');
+      ui.renderIcuWeek([], 'Connecte intervals.icu pour voir ta semaine.');
+      ui.setIcuStatus('Clé retirée de cet appareil.');
+    },
+    onIcuWeek: (delta) => {
+      icuWeek = addDays(icuWeek, 7 * delta);
+      void refreshIcu();
+    },
+    onIcuToday: () => {
+      icuWeek = mondayOf(new Date());
+      void refreshIcu();
+    },
   });
 
   ui.showHud(false);
   ui.setStartBusy('Chargement de la carte…');
+  icuKey = readIcuKey();
+  ui.setIcuKey(icuKey);
 
   pickerMap = new MapView(document.getElementById('pick-map')!, {
     lon: DEFAULT_START.lon,
@@ -175,6 +215,7 @@ function boot(): void {
   });
   void keepAwake();
 
+  bindSignTaps();
   requestAnimationFrame(loop);
 }
 
@@ -370,8 +411,7 @@ function attachRide(edgeId: number, s: number, dir: 1 | -1): void {
           ui.toast('Tu as quitté le parcours GPX : carrefour laissé au choix.', 4000);
         }
       }
-      ui.showChoice(options);
-      ui.updateCountdown(autoTakeIn);
+      ui.beginChoice(options, autoTakeIn);
       showSigns(options);
       announceIntersection(options);
     },
@@ -480,6 +520,18 @@ function loop(): void {
   // offered again.
   if (guide) {
     guide.advance(pose.x, pose.z);
+    // Away from the track the junctions are free; the moment the rider is back
+    // on it, the GPX becomes the itinerary again — and says so out loud.
+    if (now - lastRouteFollow > 250) {
+      lastRouteFollow = now;
+      const change = guide.follow(pose.x, pose.z);
+      if (change === 'left') {
+        ui.toast('Tu as quitté le parcours GPX : les carrefours te sont proposés.', 4000);
+      } else if (change === 'rejoined') {
+        ui.toast('Parcours GPX retrouvé : la trace reprend la main.', 4200);
+        if (voiceEnabled) speak('Parcours GPX retrouvé. Tu reprends la trace importée.');
+      }
+    }
     if (!guideEnded && guide.finishedAt(pose.x, pose.z)) {
       guideEnded = true;
       guide = null;
@@ -776,6 +828,63 @@ async function loadRouteFile(file: File): Promise<void> {
   }
 }
 
+// ---------------------------------------------------------------------------
+// Connexions : intervals.icu
+// ---------------------------------------------------------------------------
+
+function readIcuKey(): string {
+  try {
+    return localStorage.getItem(ICU_KEY_STORAGE) ?? '';
+  } catch {
+    return '';
+  }
+}
+
+function writeIcuKey(key: string): void {
+  try {
+    if (key) localStorage.setItem(ICU_KEY_STORAGE, key);
+    else localStorage.removeItem(ICU_KEY_STORAGE);
+  } catch {
+    /* navigation privée : la clé ne vit que le temps de la session */
+  }
+}
+
+function icuWeekLabel(start: Date): string {
+  const end = addDays(start, 6);
+  const from = start.toLocaleDateString('fr-FR', { day: 'numeric', month: 'short' });
+  const to = end.toLocaleDateString('fr-FR', { day: 'numeric', month: 'short', year: 'numeric' });
+  return `Semaine du ${from} au ${to}`;
+}
+
+/** Read the week displayed in the Connexions tab from intervals.icu. */
+async function refreshIcu(): Promise<void> {
+  if (!icuKey) {
+    ui.renderIcuWeek([], icuWeekLabel(icuWeek));
+    ui.setIcuStatus(
+      'Colle ta clé API intervals.icu puis connecte-toi : la semaine du jour apparaîtra ici.',
+    );
+    return;
+  }
+  const oldest = isoDay(icuWeek);
+  const newest = isoDay(addDays(icuWeek, 6));
+  ui.setIcuStatus('Lecture du calendrier intervals.icu…');
+  try {
+    const events = await fetchIcuEvents(icuKey, oldest, newest);
+    const days = weekDays(icuWeek, events);
+    ui.renderIcuWeek(days, icuWeekLabel(icuWeek));
+    const count = days.reduce((sum, day) => sum + day.events.length, 0);
+    ui.setIcuStatus(
+      count === 0
+        ? `Aucune séance planifiée du ${oldest} au ${newest}.`
+        : `${count} séance${count > 1 ? 's' : ''} du ${oldest} au ${newest} · touche une ligne pour la lire.`,
+    );
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    ui.renderIcuWeek([], icuWeekLabel(icuWeek));
+    ui.setIcuStatus(`Calendrier indisponible : ${message}. Vérifie la clé et la connexion.`);
+  }
+}
+
 function clearRoute(): void {
   route = null;
   guide = null;
@@ -874,6 +983,46 @@ function speak(text: string): void {
   utterance.rate = 1.05;
   window.speechSynthesis.cancel();
   window.speechSynthesis.speak(utterance);
+}
+
+/** Tapping a floating direction panel takes that road. */
+function chooseSign(index: number): void {
+  if (!ride) return;
+  const option = ride.offeredOptions[index];
+  if (!option || !ride.requestChoice(index)) return;
+  const side = sideOf(option);
+  const words = side === 'uturn' ? 'demi-tour' : SIDE_TEXT[side];
+  ui.toast(`Direction choisie : ${words} sur ${option.name}`, 2000);
+}
+
+/**
+ * The panels standing over the possible roads are the junction choice now: a tap
+ * picks one. A short drag is ignored, so moving the camera never takes a road.
+ */
+function bindSignTaps(): void {
+  const el = canvas;
+  if (!el) return;
+  let downX = 0;
+  let downY = 0;
+  let downAt = 0;
+  let down = false;
+  el.addEventListener('pointerdown', (event) => {
+    down = true;
+    downX = event.clientX;
+    downY = event.clientY;
+    downAt = performance.now();
+  });
+  el.addEventListener('pointerup', (event) => {
+    if (!down) return;
+    down = false;
+    if (performance.now() - downAt > 1200) return;
+    if (Math.hypot(event.clientX - downX, event.clientY - downY) > 16) return;
+    const index = scene.pickSign(event.clientX, event.clientY);
+    if (index !== null) chooseSign(index);
+  });
+  el.addEventListener('pointercancel', () => {
+    down = false;
+  });
 }
 
 function announceIntersection(options: DirectionOption[]): void {

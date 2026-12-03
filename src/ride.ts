@@ -76,6 +76,11 @@ export class RideController {
   private junctionOptions: DirectionOption[] | null = null;
   /** The junction ahead has already been read on this edge (signs raised). */
   private junctionScanned = false;
+  /**
+   * Direction picked by tapping its floating panel before the choice window
+   * opened: the junction is taken that way as soon as it is reached.
+   */
+  private requested: number | null = null;
   /** Travel speed used before easing off for a junction. */
   private cruiseSpeed = 0;
   /**
@@ -109,6 +114,7 @@ export class RideController {
     this.transition = null;
     this.junctionOptions = null;
     this.junctionScanned = false;
+    this.requested = null;
     this.turnFactor = 1;
     this.travelSpeed = this.physics.speed;
     this.cruiseSpeed = this.physics.speed;
@@ -140,6 +146,30 @@ export class RideController {
   /** Seconds left before "keep going straight" is taken automatically. */
   get countdownRemaining(): number {
     return this.countdown;
+  }
+
+  /**
+   * Directions standing on the road right now: the ones of the junction being
+   * approached, or of the open choice window.
+   */
+  get offeredOptions(): DirectionOption[] {
+    return this.options.length > 0 ? this.options : (this.junctionOptions ?? []);
+  }
+
+  /**
+   * A floating direction panel has been tapped. Inside the choice window the
+   * direction is taken at once; before it, the choice is remembered and applied
+   * when the junction is reached, so the bike never jumps across the approach.
+   */
+  requestChoice(index: number): boolean {
+    const offered = this.awaitingChoice ? this.options : this.junctionOptions;
+    if (!offered || !offered[index]) return false;
+    if (this.awaitingChoice) {
+      this.take(index);
+      return true;
+    }
+    this.requested = index;
+    return true;
   }
 
   update(dt: number): RidePose {
@@ -259,6 +289,7 @@ export class RideController {
 
     this.junctionOptions = null;
     this.junctionScanned = false;
+    this.requested = null;
     this.clearOptions();
     this.listener.onRoadChanged(this.roadLabel);
   }
@@ -272,6 +303,7 @@ export class RideController {
     if (this.autoSide) {
       this.junctionOptions = null;
       this.junctionScanned = false;
+      this.requested = null;
       this.cruiseSpeed = this.travelSpeed;
       return;
     }
@@ -280,6 +312,7 @@ export class RideController {
     if (remaining > JUNCTION_SIGN_DISTANCE) {
       this.junctionOptions = null;
       this.junctionScanned = false;
+      this.requested = null;
       this.cruiseSpeed = this.travelSpeed;
       return;
     }
@@ -316,6 +349,15 @@ export class RideController {
   }
 
   private openChoice(options: DirectionOption[]): void {
+    // A panel tapped on the approach decides this junction without asking.
+    if (this.requested !== null && options[this.requested]) {
+      const index = this.requested;
+      this.requested = null;
+      this.options = options;
+      this.take(index);
+      return;
+    }
+    this.requested = null;
     this.options = options;
     this.countdown = AUTO_CONTINUE_SECONDS;
     this.listener.onIntersection(options, AUTO_CONTINUE_SECONDS);
@@ -361,6 +403,7 @@ export class RideController {
     this.autoSide = side;
     this.junctionOptions = null;
     this.junctionScanned = false;
+    this.requested = null;
     if (side && this.awaitingChoice) this.take(bestIndexFor(side, this.options));
   }
 

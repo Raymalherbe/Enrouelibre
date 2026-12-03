@@ -55,6 +55,8 @@ export class RouteGuide {
   readonly route: RoutePoint[];
   /** Index of the track point the rider is heading for. */
   cursor = 0;
+  /** True while the rider is away from the track (left it and not back yet). */
+  offRoute = false;
 
   constructor(route: RoutePoint[]) {
     this.route = route;
@@ -91,6 +93,30 @@ export class RouteGuide {
       }
     }
     if (bestDistance <= OFF_ROUTE * 2) this.cursor = best;
+  }
+
+  /**
+   * Watch the rider against the whole track, not only the window ahead: a
+   * detour is noticed, and the guidance locks back on the track the moment he
+   * returns to it — even behind the cursor, after a loop or a wrong turn.
+   * Returns what just changed, or null when nothing did.
+   */
+  follow(x: number, z: number): 'left' | 'rejoined' | null {
+    const distance = distanceToRoute(this.route, x, z);
+    if (!this.offRoute) {
+      if (distance > OFF_ROUTE) {
+        this.offRoute = true;
+        return 'left';
+      }
+      return null;
+    }
+    // Back on the track: re-anchor the cursor on the nearest point, wherever it
+    // is, so the next junctions follow the imported route again.
+    if (distance > OFF_ROUTE / 2) return null;
+    this.offRoute = false;
+    this.seek(x, z);
+    this.advance(x, z);
+    return 'rejoined';
   }
 
   /** Distance from the rider to the track, in metres. */

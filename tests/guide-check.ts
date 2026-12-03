@@ -116,6 +116,30 @@ export function runRouteChecks(): void {
     throw new Error('guide : un parcours à 200 m a quand même choisi une direction');
   }
 
+  // Leaving the track and coming back: the detour is noticed and the guidance
+  // locks back on the track, even when the rider rejoins behind the cursor.
+  const detourRoute = [
+    ...Array.from({ length: 11 }, (_, i) => ({ x: i * 10, z: 0 })),
+    ...Array.from({ length: 10 }, (_, i) => ({ x: 100, z: -(i + 1) * 10 })),
+  ];
+  const detour = new RouteGuide(detourRoute);
+  detour.seek(0, 0);
+  if (detour.follow(0, 0) !== null) {
+    throw new Error('guide : la trace est annoncée quittée au départ');
+  }
+  if (detour.follow(220, 60) !== 'left') {
+    throw new Error('guide : un détour à 130 m n’a pas été vu');
+  }
+  if (detour.follow(220, 25) !== null) {
+    throw new Error('guide : un retour à 25 m est annoncé trop tôt');
+  }
+  if (detour.follow(70, 15) !== 'rejoined') {
+    throw new Error('guide : le retour sur la trace n’a pas été détecté');
+  }
+  if (detour.offRoute || detour.cursor < 5 || detour.cursor > 9) {
+    throw new Error(`guide : curseur ${detour.cursor} après le retour sur la trace`);
+  }
+
   // The end of the track is detected, and the cursor follows the rider.
   const end = new RouteGuide([
     { x: 0, z: 0 },
@@ -131,6 +155,7 @@ export function runRouteChecks(): void {
   }
 
   console.log(
-    'parcours GPX : OK (nom, doublons, rtept, fichier vide refusé, carrefour nord/sud, hors trace, fin)',
+    'parcours GPX : OK (nom, doublons, rtept, fichier vide refusé, carrefour nord/sud, ' +
+      'hors trace, détour puis retour sur la trace, fin)',
   );
 }

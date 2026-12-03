@@ -25,6 +25,7 @@ import { classify, type RawWay } from '../src/osm';
 import { BuildingBox, cameraPoint, firstBlocked } from '../src/occluders';
 import { runBocageChecks } from './bocage-check';
 import { runRouteChecks } from './guide-check';
+import { runIntervalsChecks } from './intervals-check';
 
 const PROJ = new LocalProjection(6.0303, 45.0553);
 const DT = 1 / 60;
@@ -392,6 +393,72 @@ function runSignDistanceCheck(): void {
 
   console.log(
     `panneaux : OK (levés à ${signsAt.toFixed(0)} m du carrefour, choix ouvert à ${choiceAt.toFixed(1)} m)`,
+  );
+}
+
+/**
+ * A tapped direction panel decides the junction, even before the choice window
+ * opens: the bike follows that road and no choice overlay is ever opened.
+ */
+function runSignChoiceCheck(): void {
+  const graph = RoadGraph.build(
+    ways([
+      { id: 80, pts: [[-120, 0], [0, 0], [120, 0]] },
+      { id: 81, pts: [[0, -80], [0, 0], [0, 80]] },
+    ]),
+    PROJ,
+  );
+  const hf = new HeightField(
+    { sample: () => GROUND } as unknown as ConstructorParameters<typeof HeightField>[0],
+    PROJ,
+  );
+  const physics = new RidePhysics();
+  physics.running = true;
+  physics.targetMode = true;
+  physics.targetSpeedKmh = 24;
+  physics.speed = 6;
+
+  let choices = 0;
+  const ride = new RideController(graph, hf, physics, {
+    onIntersection: () => {
+      choices++;
+    },
+    onIntersectionCleared: () => {},
+    onRoadChanged: () => {},
+  });
+  const near = graph.nearest({ x: -100, z: 0 });
+  if (!near) throw new Error('panneaux cliqués : aucune route au départ');
+  const dir: 1 | -1 = Math.abs(angleDiffDeg(near.pose.bearing, 90)) < 90 ? 1 : -1;
+  const startEdge = near.edgeId;
+  ride.startAt(startEdge, near.s, dir);
+
+  // Roll up to the signs, then tap the branch that heads north.
+  let tapped = -1;
+  for (let i = 0; i < Math.round(40 / DT) && tapped < 0; i++) {
+    physics.update(DT, 0, GROUND);
+    ride.update(DT);
+    const offered = ride.offeredOptions;
+    if (!ride.awaitingChoice && offered.length > 0) {
+      const index = offered.findIndex((option) =>
+        graph.edge(option.edgeId).pts.some((point) => point.z < -40),
+      );
+      if (index >= 0 && ride.requestChoice(index)) tapped = index;
+    }
+  }
+  if (tapped < 0) throw new Error('panneaux cliqués : aucun panneau à toucher avant le carrefour');
+
+  for (let i = 0; i < Math.round(20 / DT) && ride.edge.id === startEdge; i++) {
+    physics.update(DT, 0, GROUND);
+    ride.update(DT);
+  }
+
+  const north = graph.edge(ride.edge.id).pts.some((point) => point.z < -40);
+  if (choices !== 0) {
+    throw new Error(`panneaux cliqués : ${choices} panneau(x) de carrefour affiché(s)`);
+  }
+  if (!north) throw new Error('panneaux cliqués : le panneau touché n’a pas été suivi');
+  console.log(
+    'panneaux cliqués : OK (direction prise avant la fenêtre de choix, sans grand panneau)',
   );
 }
 
@@ -839,10 +906,12 @@ await runBocageChecks();
 runLockedDirectionCheck();
 runResumeCheck();
 runSignDistanceCheck();
+runSignChoiceCheck();
 runBridgeDeckCheck();
 runBarrierChecks();
 runGpxChecks();
 runRouteChecks();
+runIntervalsChecks();
 
 // A 90° corner drawn as a single OSM vertex makes the tangent jump in one
 // frame, so a couple of frames of lag is unavoidable there. What must never
