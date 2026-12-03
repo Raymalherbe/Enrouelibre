@@ -247,7 +247,8 @@ async function startRide(
     ui.setRunning(true);
     trackGeo = [];
 
-    attachRide(nearest.edgeId, nearest.s, inverted ? -1 : 1);
+    const edge = graph!.edge(nearest.edgeId);
+    attachRide(nearest.edgeId, inverted ? edge.length - nearest.s : nearest.s, inverted ? -1 : 1);
     setupHudMap(center);
     started = true;
     ui.showStart(false);
@@ -446,6 +447,9 @@ async function reloadRegion(lat: number, lon: number): Promise<void> {
   ui.setRegionLoading('Zone suivante · routes OSM');
   ui.setRegionProgress(0);
   const radius = region.radius;
+  // The graph is rebuilt below and the old controller goes with it: the heading
+  // must be read now, or the rider resumes facing the wrong way.
+  const heading = ride?.bearing ?? 0;
   try {
     const data = await fetchWorldData(
       { lat, lon },
@@ -463,10 +467,10 @@ async function reloadRegion(lat: number, lon: number): Promise<void> {
     ui.setRegionLoading('Zone suivante · décor 3D');
     ui.setRegionProgress(0.92);
     await buildWorld(data, { lon, lat }, radius);
-    const nearest = graph!.nearest({ x: 0, z: 0 });
-    if (!nearest) throw new Error('aucune route proche');
+    const resume = graph!.resumeOnNearest({ x: 0, z: 0 }, heading);
+    if (!resume) throw new Error('aucune route proche');
     region = { lon, lat, radius: data.radius };
-    attachRide(nearest.edgeId, nearest.s, 1);
+    attachRide(resume.edgeId, resume.s, resume.dir);
     // The projection moved: photo hedges are read again around the new region.
     bocageAnchor.set = false;
     if (hudMap && graph && proj) {

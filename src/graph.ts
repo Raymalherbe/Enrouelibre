@@ -261,6 +261,28 @@ export class RoadGraph {
     return best;
   }
 
+  /**
+   * Where the rider stands once the world was rebuilt around it: the nearest
+   * edge, with the arc length measured from the end it travels from and the
+   * direction that keeps its heading.
+   *
+   * The heading is what stopped the unexplained U-turns: resuming every edge
+   * a->b turned the rider around whenever it was travelling b->a, which the
+   * region reload does silently every few hundred metres.
+   */
+  resumeOnNearest(
+    target: WorldPoint,
+    heading: number,
+  ): { edgeId: number; s: number; dir: 1 | -1 } | null {
+    const near = this.nearest(target);
+    if (!near) return null;
+    const dir: 1 | -1 = Math.abs(angleDiffDeg(near.pose.bearing, heading)) < 90 ? 1 : -1;
+    // `s` is an arc length from the end the rider starts at, so it flips with
+    // the direction while `nearest` always measures from the a end.
+    const s = dir === 1 ? near.s : this.edges[near.edgeId].length - near.s;
+    return { edgeId: near.edgeId, s, dir };
+  }
+
   junctionNodes(): GraphNode[] {
     return this.nodes.filter((n) => n.edges.length >= 3);
   }

@@ -394,6 +394,83 @@ function runSignDistanceCheck(): void {
 }
 
 /**
+ * The region reload rebuilds the graph under the rider every few hundred
+ * metres. It used to resume the nearest edge a->b whatever the heading, which
+ * turned the rider around on the spot: an unexplained U-turn mid-ride.
+ */
+function runResumeCheck(): void {
+  const defs: WayDef[] = [
+    { id: 80, pts: [[-200, 0], [200, 0]], tags: { highway: 'residential' } },
+  ];
+  const raw = ways(defs);
+  const graphA = RoadGraph.build(raw, PROJ);
+  const distances: number[] = [];
+
+  for (const heading of [90, 270]) {
+    const hf = new HeightField(
+      { sample: () => GROUND } as unknown as ConstructorParameters<typeof HeightField>[0],
+      PROJ,
+    );
+    const physics = new RidePhysics();
+    physics.running = true;
+    physics.targetMode = true;
+    physics.targetSpeedKmh = 24;
+    physics.speed = 6;
+    const ride = new RideController(graphA, hf, physics, {
+      onIntersection: () => {},
+      onIntersectionCleared: () => {},
+      onRoadChanged: () => {},
+    });
+    const start = graphA.nearest({ x: heading === 90 ? -150 : 150, z: 0 });
+    if (!start) throw new Error('reprise : aucune route au départ');
+    const startDir: 1 | -1 = Math.abs(angleDiffDeg(start.pose.bearing, heading)) < 90 ? 1 : -1;
+    ride.startAt(start.edgeId, startDir === 1 ? start.s : graphA.edge(start.edgeId).length - start.s, startDir);
+
+    for (let i = 0; i < Math.round(8 / DT); i++) {
+      physics.update(DT, 0, GROUND);
+      ride.update(DT);
+    }
+
+    const before = { x: ride.position.x, z: ride.position.z, bearing: ride.bearing };
+    // The reload centres a new projection on the rider and rebuilds the graph.
+    const geo = PROJ.toGeo(before.x, before.z);
+    const projB = new LocalProjection(geo.lon, geo.lat);
+    const graphB = RoadGraph.build(raw, projB);
+    const resumed = graphB.resumeOnNearest({ x: 0, z: 0 }, before.bearing);
+    if (!resumed) throw new Error('reprise : aucune route après rechargement');
+
+    const pose = graphB.pose(graphB.edge(resumed.edgeId), resumed.s, resumed.dir);
+    const shift = Math.hypot(pose.x, pose.z);
+    const flipped = Math.abs(angleDiffDeg(pose.bearing, before.bearing));
+    distances.push(shift);
+    if (shift > 1) {
+      throw new Error(`reprise (cap ${heading}°) : cycliste replacé à ${shift.toFixed(2)} m du point de reprise`);
+    }
+    if (flipped > 5) {
+      throw new Error(`reprise (cap ${heading}°) : cap retourné de ${flipped.toFixed(0)}° après rechargement`);
+    }
+
+    // The old behaviour must stay detectable, otherwise this check proves
+    // nothing: forcing a->b is harmless when riding that way and a U-turn when
+    // riding the other.
+    const naive = graphB.pose(
+      graphB.edge(resumed.edgeId),
+      graphB.nearest({ x: 0, z: 0 })!.s,
+      1,
+    );
+    const naiveFlip = Math.abs(angleDiffDeg(naive.bearing, before.bearing));
+    if (resumed.dir === -1 && naiveFlip < 150) {
+      throw new Error(`reprise (cap ${heading}°) : la reprise a->b ne retournait que de ${naiveFlip.toFixed(0)}°`);
+    }
+    if (resumed.dir === 1 && naiveFlip > 5) {
+      throw new Error(`reprise (cap ${heading}°) : la reprise a->b ne donnait pas le même cap`);
+    }
+  }
+
+  console.log(`reprise de zone : OK (cap et position conservés dans les deux sens, écart max ${Math.max(...distances).toFixed(2)} m)`);
+}
+
+/**
  * A bridge (`bridge=yes`) must be ridden on its deck, not draped into the river
  * the DEM says is underneath, while the terrain keeps the river bed.
  */
@@ -692,6 +769,7 @@ for (const r of results) {
 runOcclusionChecks();
 await runBocageChecks();
 runLockedDirectionCheck();
+runResumeCheck();
 runSignDistanceCheck();
 runBridgeDeckCheck();
 runBarrierChecks();
