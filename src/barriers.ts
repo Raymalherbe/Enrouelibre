@@ -21,6 +21,8 @@ export interface BarrierStyle {
   kind: BarrierKind;
   /** Height above the ground, in metres. */
   height: number;
+  /** True for a `natural=tree_row` line, drawn as a lower hedge. */
+  treeRow?: boolean;
   /** Wall thickness (the volume is centred on the OSM line). */
   thickness: number;
   color: RGB;
@@ -42,6 +44,9 @@ const DEFAULT_HEIGHT: Record<BarrierKind, number> = {
   wall: 1.8,
   fence: 1.25,
 };
+
+/** A row of trees is grown from the ground: lower and narrower than a hedge. */
+const TREE_ROW_HEIGHT = 1.15;
 
 const MAX_THICKNESS: Record<BarrierKind, number> = {
   hedge: 0.9,
@@ -92,14 +97,26 @@ const POINT_KINDS = new Set([
  * fence (gates, bollards and unknown values are skipped rather than guessed).
  */
 export function barrierStyleOf(tags: Record<string, string>): BarrierStyle | null {
-  const value = tags.barrier;
-  if (!value || POINT_KINDS.has(value)) return null;
-
   const taggedHeight = Number.parseFloat(tags.height ?? '');
   const height =
     Number.isFinite(taggedHeight) && taggedHeight > 0.2 && taggedHeight < 12
       ? taggedHeight
       : undefined;
+
+  // A line of trees along a road or a field edge is the other way mappers draw
+  // a roadside hedge: it becomes a low hedge instead of being skipped.
+  if (!tags.barrier && tags.natural === 'tree_row') {
+    return {
+      kind: 'hedge',
+      height: height ?? TREE_ROW_HEIGHT,
+      thickness: 0.6,
+      color: HEDGE,
+      treeRow: true,
+    };
+  }
+
+  const value = tags.barrier;
+  if (!value || POINT_KINDS.has(value)) return null;
 
   if (value === 'hedge' || tags.fence_type === 'hedge') {
     return {

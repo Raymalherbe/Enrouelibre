@@ -19,7 +19,7 @@ export interface WorldData {
   buildings: RawWay[];
   areas: RawWay[];
   waterways: RawWay[];
-  /** `barrier=*` ways: walls, hedges, fences. */
+  /** `barrier=*` and `natural=tree_row` ways: walls, hedges, fences, tree rows. */
   barriers: RawWay[];
   trees: GeoPoint[];
   center: GeoPoint;
@@ -66,7 +66,7 @@ const NATURAL_ALLOWED = new Set([
   'cliff',
 ]);
 
-interface Classified {
+export interface Classified {
   roads: RawWay[];
   buildings: RawWay[];
   areas: RawWay[];
@@ -75,7 +75,7 @@ interface Classified {
 }
 
 /** Sort raw ways into the buckets the 3D world needs. */
-function classify(ways: RawWay[]): Classified {
+export function classify(ways: RawWay[]): Classified {
   const roads: RawWay[] = [];
   const buildings: RawWay[] = [];
   const areas: RawWay[] = [];
@@ -103,6 +103,12 @@ function classify(ways: RawWay[]): Classified {
       barriers.push(way);
       continue;
     }
+    // A line of trees along a road or a field edge is rendered as a low hedge:
+    // in most of France and Belgium that is how the roadside hedges are mapped.
+    if (tags.natural === 'tree_row') {
+      barriers.push(way);
+      continue;
+    }
     if (isArea && (tags.landuse || tags.leisure || tags['area:highway'] || tags.amenity)) {
       areas.push(way);
       continue;
@@ -126,6 +132,7 @@ export function buildQuery(lat: number, lon: number, radius: number): string {
   way(around:${r},${lat},${lon})[natural~"^(water|wood|scrub|grassland|bare_rock|sand|beach|wetland|heath|scree|cliff)$"];
   way(around:${r},${lat},${lon})["area:highway"];
   way(around:${r},${lat},${lon})[barrier];
+  way(around:${r},${lat},${lon})[natural=tree_row];
   node(around:${r},${lat},${lon})[natural=tree];
 );
 out geom;`;

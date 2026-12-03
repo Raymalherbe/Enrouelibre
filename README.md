@@ -77,12 +77,14 @@ pente réelle prise en compte, cadence calculée par braquet.
   toits à deux pans sur les emprises à 4 sommets, zones d'eau, rivières, arbres
   (`natural=tree`) + forêts semées de façon déterministe. Couleurs du terrain selon
   `landuse`/`natural`, la pente et l'altitude.
-- **Murets, haies et clôtures** (`barrier=*`) : les voies `wall`, `retaining_wall`,
-  `hedge`, `fence`, `guard_rail`… sont extrudées en volume le long du terrain (base
-  enterrée, hauteur du tag `height` ou du type). Chaque tronçon est repoussé hors de
-  la chaussée à partir de la largeur réelle de la route : un mur tracé sur l'axe ne
-  traverse jamais la voie du cycliste. Les portails et barrières ponctuelles
-  (`gate`, `bollard`…) sont ignorés.
+- **Murets, haies et clôtures** (`barrier=*`, `natural=tree_row`) : les voies `wall`,
+  `retaining_wall`, `hedge`, `fence`, `guard_rail`… sont extrudées en volume le long du
+  terrain (base enterrée, hauteur du tag `height` ou du type). Les alignements d'arbres
+  (`natural=tree_row`), qui portent l'essentiel des haies de bord de route, sont rendus
+  en haie basse (1,15 m) : le bocage apparaît donc beaucoup plus souvent. Chaque
+  tronçon est repoussé hors de la chaussée à partir de la largeur réelle de la route :
+  un mur tracé sur l'axe ne traverse jamais la voie du cycliste. Les portails et
+  barrières ponctuelles (`gate`, `bollard`…) sont ignorés.
 - **Cycliste** : vélo + coureur procéduraux, IK 2 os sur les pédales, roues et
   pédalier synchronisés à la distance, inclinaison en virage, assiette selon la pente.
 - **Ponts** : les voies taguées `bridge=yes` reçoivent un tablier en béton (dalle +
@@ -104,10 +106,12 @@ en dessous : plus de route qui plonge dans l'eau.
 - **FTMS non testé sur matériel réel** : le décodage des flags et l'opcode 0x11 sont
   conformes à la spécification, mais chaque trainer expose un sous-ensemble différent.
   À valider avec un vélo connecté ; la simulation reste le mode par défaut.
-- **Mobilier urbain partiel** : murets, haies et clôtures sont là, mais pas les
-  panneaux routiers OSM, lampadaires, églises/monuments détaillés ; les portails et
-  barrières ponctuelles restent des trous dans un mur. Un `barrier=*` posé sur l'axe
-  d'une route est décalé au bas-côté (il peut donc s'écarter de la position OSM).
+- **Mobilier urbain partiel** : murets, haies, clôtures et alignements d'arbres sont
+  là, mais pas les panneaux routiers OSM, lampadaires, églises/monuments détaillés ;
+  les portails et barrières ponctuelles restent des trous dans un mur. Un `barrier=*`
+  posé sur l'axe d'une route est décalé au bas-côté (il peut donc s'écarter de la
+  position OSM). Tout dépend de ce qui est cartographié : une rue sans `barrier=*` ni
+  `natural=tree_row` reste nue.
 - **Ponts approximatifs** : tablier droit entre les altitudes des deux extrémités de
   la voie, sans piles, câbles ni courbure réelle ; une voie taguée `bridge=yes` qui
   déborde de l'ouvrage dans OSM donne un tablier trop long. Les tunnels ne sont pas

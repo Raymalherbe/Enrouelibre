@@ -20,7 +20,7 @@ import { RoadGraph } from '../src/graph';
 import { HeightField } from '../src/height';
 import { RidePhysics } from '../src/physics';
 import { RideController } from '../src/ride';
-import type { RawWay } from '../src/osm';
+import { classify, type RawWay } from '../src/osm';
 import { BuildingBox, cameraPoint, firstBlocked } from '../src/occluders';
 
 const PROJ = new LocalProjection(6.0303, 45.0553);
@@ -429,6 +429,41 @@ function runBarrierChecks(): void {
     throw new Error('clôture : une route sans barrier a produit un mur');
   }
 
+  // A line of trees (`natural=tree_row`) is the other way mappers draw a
+  // roadside hedge: it must render, as a lower and narrower hedge, and it must
+  // reach the barrier bucket instead of the ground-cover areas.
+  const row = barrierStyleOf({ natural: 'tree_row' });
+  if (!row || row.kind !== 'hedge' || !row.treeRow) {
+    throw new Error('clôture : un alignement natural=tree_row n’est pas rendu en haie');
+  }
+  if (row.height >= hedge.height || row.thickness >= hedge.thickness) {
+    throw new Error(
+      `clôture : haie d’arbres de ${row.height} m, pas plus basse que la haie taillée (${hedge.height} m)`,
+    );
+  }
+  const taggedRow = barrierStyleOf({ natural: 'tree_row', height: '2.4' });
+  if (!taggedRow || Math.abs(taggedRow.height - 2.4) > 1e-6) {
+    throw new Error('clôture : la hauteur taguée d’un alignement d’arbres est ignorée');
+  }
+  if (barrierStyleOf({ natural: 'tree_row', barrier: 'gate' }) !== null) {
+    throw new Error('clôture : un portail natural=tree_row a produit une haie');
+  }
+  const buckets = classify(
+    ways([
+      { id: 50, pts: [[-40, 20], [40, 20]], tags: { natural: 'tree_row' } },
+      { id: 51, pts: [[-40, -20], [40, -20]], tags: { barrier: 'wall' } },
+      { id: 52, pts: [[-40, 40], [40, 40], [40, 60], [-40, 40]], tags: { natural: 'wood' } },
+    ]),
+  );
+  if (buckets.barriers.length !== 2) {
+    throw new Error(
+      `clôture : ${buckets.barriers.length} barrières classées, attendu 2 (tree_row + wall)`,
+    );
+  }
+  if (buckets.areas.length !== 1) {
+    throw new Error(`clôture : ${buckets.areas.length} zones, attendu 1 (le bois)`);
+  }
+
   // A barrier mapped on the road axis must end up outside the carriageway.
   const roads = buildRoadIndex(
     ways([{ id: 40, pts: [[-80, 0], [80, 0]], tags: { highway: 'residential' } }]),
@@ -492,7 +527,7 @@ function runBarrierChecks(): void {
   }
 
   console.log(
-    `clôtures : OK (haie, muret 2,6 m, barrière, portails ignorés, muret à ${limit.toFixed(2)} m de l’axe, volume enterré et collé à la pente)`,
+    `clôtures : OK (haie, muret 2,6 m, barrière, alignement d’arbres en haie basse, portails ignorés, muret à ${limit.toFixed(2)} m de l’axe, volume enterré et collé à la pente)`,
   );
 }
 
