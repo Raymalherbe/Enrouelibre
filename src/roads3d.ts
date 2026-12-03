@@ -61,7 +61,7 @@ export class RoadLayer {
     let drawn = 0;
     for (const edge of graph.edges) {
       this.addEdge(edge, hf, positions, colors, indices);
-      if (breathe && ++drawn % 120 === 0) await breathe();
+      if (breathe && ++drawn % 80 === 0) await breathe();
     }
     if (breathe) await breathe();
     // Junction discs make intersections read as real crossings.
