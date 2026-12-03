@@ -30,10 +30,16 @@ const PALETTE: Record<number, [number, number, number]> = {
 const ROCK: [number, number, number] = [0.45, 0.43, 0.41];
 const SNOW: [number, number, number] = [0.92, 0.94, 0.97];
 
+/** Terrain chunks built per frame, so a region change never stalls the ride. */
+const CHUNKS_PER_FRAME = 4;
+
 export class TerrainLayer {
   readonly group = new THREE.Group();
   private chunks = new Map<string, Chunk>();
   private building = new Set<string>();
+  /** Chunks to build, at a few per frame: see CHUNKS_PER_FRAME. */
+  private pending: string[] = [];
+  private queued = new Set<string>();
   private quality: QualityPreset;
   private material: THREE.MeshStandardMaterial;
 
@@ -74,9 +80,9 @@ export class TerrainLayer {
         const cz = cz0 + dz;
         const key = `${cx},${cz}`;
         needed.add(key);
-        if (!this.chunks.has(key) && !this.building.has(key)) {
-          this.building.add(key);
-          void this.buildChunk(cx, cz, key);
+        if (!this.chunks.has(key) && !this.building.has(key) && !this.queued.has(key)) {
+          this.queued.add(key);
+          this.pending.push(key);
         }
       }
     }
@@ -86,6 +92,20 @@ export class TerrainLayer {
       this.group.remove(chunk.mesh);
       chunk.geometry.dispose();
       this.chunks.delete(key);
+    }
+
+    // A few chunks per frame. Building every missing one in the same frame
+    // froze the image for hundreds of milliseconds when a new region was
+    // swapped in; they now fill the view over the next few frames.
+    let started = 0;
+    while (this.pending.length > 0 && started < CHUNKS_PER_FRAME) {
+      const key = this.pending.shift()!;
+      this.queued.delete(key);
+      if (this.chunks.has(key) || this.building.has(key) || !needed.has(key)) continue;
+      const [cx, cz] = key.split(',').map(Number);
+      this.building.add(key);
+      started++;
+      void this.buildChunk(cx, cz, key);
     }
   }
 
@@ -218,6 +238,8 @@ export class TerrainLayer {
     }
     this.chunks.clear();
     this.building.clear();
+    this.pending.length = 0;
+    this.queued.clear();
   }
 
   dispose(): void {

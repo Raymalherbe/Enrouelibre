@@ -19,6 +19,8 @@ import { resamplePolyline } from './polyline';
 import { BuildingBox, cameraPoint, CAMERA_MARGIN, Point3 } from './occluders';
 
 const CELL = 300;
+/** Detail cells built per frame, so a region change never stalls the ride. */
+const CELLS_PER_FRAME = 4;
 /** Length of a barrier piece attached to one detail cell, in metres. */
 const BARRIER_CHUNK = 72;
 
@@ -206,6 +208,9 @@ export class DetailLayer {
   readonly group = new THREE.Group();
   private cells = new Map<string, Cell>();
   private building = new Set<string>();
+  /** Cells to build, a few per frame: see CELLS_PER_FRAME. */
+  private pending: string[] = [];
+  private queued = new Set<string>();
   private data = new Map<string, CellData>();
   /** Building volumes of the streamed cells, for the camera collision. */
   private boxesByCell = new Map<string, BuildingBox[]>();
@@ -488,9 +493,9 @@ export class DetailLayer {
         const key = `${cx0 + dx},${cz0 + dz}`;
         if (!this.data.has(key)) continue;
         needed.add(key);
-        if (!this.cells.has(key) && !this.building.has(key)) {
-          this.building.add(key);
-          void this.buildCell(key);
+        if (!this.cells.has(key) && !this.building.has(key) && !this.queued.has(key)) {
+          this.queued.add(key);
+          this.pending.push(key);
         }
       }
     }
@@ -498,6 +503,19 @@ export class DetailLayer {
     for (const [key, cell] of this.cells) {
       if (needed.has(key)) continue;
       this.removeCell(key, cell);
+    }
+
+    // A few cells per frame. Every cell of the new region used to be built in
+    // the same frame after a swap, freezing the image; they now stream in over
+    // the next frames.
+    let started = 0;
+    while (this.pending.length > 0 && started < CELLS_PER_FRAME) {
+      const key = this.pending.shift()!;
+      this.queued.delete(key);
+      if (this.cells.has(key) || this.building.has(key) || !needed.has(key)) continue;
+      this.building.add(key);
+      started++;
+      void this.buildCell(key);
     }
   }
 
@@ -839,6 +857,8 @@ export class DetailLayer {
     for (const [key, cell] of this.cells) this.removeCell(key, cell);
     this.cells.clear();
     this.building.clear();
+    this.pending.length = 0;
+    this.queued.clear();
     this.photoCells.clear();
     this.boxesByCell.clear();
     this.boxCache = null;
