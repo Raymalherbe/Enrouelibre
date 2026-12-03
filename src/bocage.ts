@@ -158,8 +158,12 @@ const MIN_HEDGE_LENGTH = 10;
 export const OSM_CLEARANCE = 10;
 /** Safety stop for a pathological road network. */
 const MAX_SAMPLES = 24_000;
-/** Tiles fetched in parallel. */
-const CONCURRENCY = 6;
+/**
+ * Tiles fetched in parallel. A zone needs ~100 tiles, so this is what decides
+ * how long the first read takes: the IGN answers in ~10 KB and the wait is
+ * mostly network latency, not bandwidth.
+ */
+const CONCURRENCY = 12;
 
 export const BOCAGE_HEDGE_TAGS: Record<string, string> = {
   barrier: 'hedge',

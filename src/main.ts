@@ -253,9 +253,16 @@ async function startRide(
     ui.showHud(true);
     ui.setRoadName(ride?.roadLabel ?? '');
     ui.toast(`${data.roads.length} routes réelles chargées · ${data.source}`);
-    // The first photo scan starts on the next loop tick, once `loading` is off.
+    // The first photo scan starts right away, once `loading` is off, instead
+    // of waiting for the next check in the ride loop.
     bocageAnchor.set = false;
     lastBocageCheck = 0;
+    const start = ride?.position ?? { x: 0, z: 0 };
+    const startX = start.x;
+    const startZ = start.z;
+    window.setTimeout(() => {
+      if (bocageEnabled && started) void loadBocage(startX, startZ);
+    }, 0);
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     ui.setStartBusy(null);
