@@ -27,6 +27,7 @@ export interface UiHandlers {
   onCamera(settings: Partial<CameraSettings>): void;
   onQuality(id: QualityPreset['id']): void;
   onShadows(on: boolean): void;
+  onBocage(on: boolean): void;
   onFullscreen(): void;
   onTrainer(): void;
   onVoice(): void;
@@ -109,6 +110,8 @@ export class Ui {
   private valCamPitch = must('val-campitch');
   private valFov = must('val-fov');
   private chkShadows = must<HTMLInputElement>('chk-shadows');
+  private chkBocage = must<HTMLInputElement>('chk-bocage');
+  private bocageStatus = must('bocage-status');
   private qualitySeg = must('quality-seg');
   private trainerStatus = must('trainer-status');
 
@@ -392,8 +395,18 @@ export class Ui {
     });
 
     this.chkShadows.addEventListener('change', () => this.handlers.onShadows(this.chkShadows.checked));
+    this.chkBocage.addEventListener('change', () => this.handlers.onBocage(this.chkBocage.checked));
     must('btn-trainer').addEventListener('click', () => this.handlers.onTrainer());
     must('btn-quit').addEventListener('click', () => this.handlers.onQuit());
+  }
+
+  /** Reflect the photo-hedge layer switch and its status line. */
+  setBocage(on: boolean): void {
+    this.chkBocage.checked = on;
+  }
+
+  setBocageStatus(text: string): void {
+    this.bocageStatus.textContent = text;
   }
 
   setVoiceEnabled(on: boolean): void {

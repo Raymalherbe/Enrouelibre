@@ -13,7 +13,7 @@ import { RoadGraph } from './graph';
 import { BridgeLayer } from './bridges';
 import { RoadLayer } from './roads3d';
 import { TerrainLayer } from './terrain';
-import { WorldData } from './osm';
+import { RawWay, WorldData } from './osm';
 import { RidePose } from './ride';
 
 export interface CameraSettings {
@@ -181,6 +181,20 @@ export class Scene3D {
     this.sun.castShadow = quality.shadows;
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, quality.maxPixelRatio));
     this.camInitialised = false;
+  }
+
+  /**
+   * Hedges read from the IGN orthophoto, added on top of the OSM barriers.
+   * Returns the number of detail cells that were rebuilt.
+   */
+  setPhotoHedges(ways: RawWay[], proj: LocalProjection): number {
+    if (!this.world) return 0;
+    return this.details.addPhotoBarriers(ways, proj);
+  }
+
+  clearPhotoHedges(): void {
+    if (!this.world) return;
+    this.details.clearPhotoBarriers();
   }
 
   get roadGraph(): RoadGraph | null {

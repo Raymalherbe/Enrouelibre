@@ -4,6 +4,13 @@
 
 import 'maplibre-gl/dist/maplibre-gl.css';
 
+import {
+  BOCAGE_ATTRIBUTION,
+  BOCAGE_RADIUS,
+  BOCAGE_RESCAN_DISTANCE,
+  loadIgnTile,
+  scanHedges,
+} from './bocage';
 import { DEFAULT_START, DEM_ZOOM, QUALITY_PRESETS, QualityPreset } from './config';
 import { ElevationService } from './elevation';
 import { LocalProjection } from './geo';
@@ -43,6 +50,15 @@ let trackGeo: Array<[number, number]> = [];
 let autoSide: 'left' | 'straight' | 'right' | null = null;
 let trackTimer = 0;
 let lastSpeedAnnounce = 0;
+
+// Bocage read from the IGN orthophoto: opt-in, off by default.
+let bocageEnabled = false;
+let bocageBusy = false;
+/** Bumped by every `buildWorld`: a scan started before it must not land after. */
+let worldGeneration = 0;
+let lastBocageCheck = 0;
+const bocageAnchor = { x: 0, z: 0, set: false };
+const BOCAGE_OFF = `Désactivé. OSM reste prioritaire : rien n'est ajouté là où une haie, un mur ou une clôture est déjà cartographié. ${BOCAGE_ATTRIBUTION}.`;
 
 // ---------------------------------------------------------------------------
 // Boot
@@ -105,6 +121,7 @@ function boot(): void {
       scene.setQuality({ ...quality, shadows: on });
       ui.toast(on ? 'Ombres activées' : 'Ombres désactivées');
     },
+    onBocage: (on) => void setBocage(on),
     onFullscreen: () => toggleFullscreen(),
     onTrainer: () => void connectTrainer(),
     onVoice: () => toggleVoice(),
@@ -236,6 +253,9 @@ async function startRide(
     ui.showHud(true);
     ui.setRoadName(ride?.roadLabel ?? '');
     ui.toast(`${data.roads.length} routes réelles chargées · ${data.source}`);
+    // The first photo scan starts on the next loop tick, once `loading` is off.
+    bocageAnchor.set = false;
+    lastBocageCheck = 0;
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     ui.setStartBusy(null);
@@ -250,6 +270,7 @@ async function buildWorld(
   center: { lon: number; lat: number },
   radius: number,
 ): Promise<void> {
+  worldGeneration++;
   proj = new LocalProjection(center.lon, center.lat);
   world = data;
   graph = RoadGraph.build(data.roads, proj);
@@ -383,6 +404,16 @@ function loop(): void {
     void ftms.setSimulation(pose.grade + physics.gradeOverride);
   }
 
+  // The photo hedge layer follows the rider: each scan covers the ground the
+  // previous one did not see.
+  if (bocageEnabled && started && !bocageBusy && now - lastBocageCheck > 4000) {
+    lastBocageCheck = now;
+    const moved = bocageAnchor.set
+      ? Math.hypot(pose.x - bocageAnchor.x, pose.z - bocageAnchor.z)
+      : Infinity;
+    if (moved > BOCAGE_RESCAN_DISTANCE) void loadBocage(pose.x, pose.z);
+  }
+
   // Extend the loaded region before the rider reaches its edge.
   if (now - lastBoundaryCheck > 2500) {
     lastBoundaryCheck = now;
@@ -428,6 +459,8 @@ async function reloadRegion(lat: number, lon: number): Promise<void> {
     if (!nearest) throw new Error('aucune route proche');
     region = { lon, lat, radius: data.radius };
     attachRide(nearest.edgeId, nearest.s, 1);
+    // The projection moved: photo hedges are read again around the new region.
+    bocageAnchor.set = false;
     if (hudMap && graph && proj) {
       hudMap.setRoads(graph, proj);
       hudMap.setTrack(trackGeo);
@@ -466,6 +499,86 @@ function setAutoTurn(side: 'left' | 'straight' | 'right'): void {
   );
 }
 
+async function setBocage(on: boolean): Promise<void> {
+  bocageEnabled = on;
+  ui.setBocage(on);
+  if (!on) {
+    scene.clearPhotoHedges();
+    bocageAnchor.set = false;
+    ui.setBocageStatus(BOCAGE_OFF);
+    ui.toast('Bocage photo désactivé');
+    return;
+  }
+  ui.toast('Bocage photo IGN activé', 4000);
+  if (!started || !world || !proj) {
+    ui.setBocageStatus(
+      `Activé : l’orthophoto sera lue à l’arrivée dans une zone. ${BOCAGE_ATTRIBUTION}.`,
+    );
+    return;
+  }
+  const pose = ride?.position ?? { x: 0, z: 0 };
+  await loadBocage(pose.x, pose.z);
+}
+
+/**
+ * Read the IGN orthophoto around a point and add the hedges OSM does not map.
+ * Runs in the background; nothing is replaced, the scan only covers ground the
+ * previous one did not see.
+ */
+async function loadBocage(cx: number, cz: number): Promise<void> {
+  if (!bocageEnabled || bocageBusy || loading || !started || !world || !proj) return;
+  bocageBusy = true;
+  const generation = worldGeneration;
+  const center = proj.toGeo(cx, cz);
+  const radius = Math.min(BOCAGE_RADIUS, Math.max(400, region.radius));
+  ui.setBocageStatus(`Lecture de l’orthophoto IGN… ${BOCAGE_ATTRIBUTION}`);
+  ui.setRegionLoading('Bocage photo IGN · lecture de l’orthophoto');
+  ui.setRegionProgress(0);
+  try {
+    const result = await scanHedges({
+      center,
+      radius,
+      roads: world.roads,
+      osmBarriers: world.barriers,
+      proj,
+      loadTile: loadIgnTile,
+      onProgress: (done, total) => ui.setRegionProgress(total > 0 ? done / total : 0),
+    });
+    // A new world was built while the tiles were downloading: these hedges
+    // belong to the previous projection and must not be added.
+    if (!started || generation !== worldGeneration) return;
+    if (result.ways.length === 0) {
+      ui.setBocageStatus(
+        result.failedTiles > 3
+          ? `Aucune haie lue : ${result.failedTiles} tuiles IGN injoignables (${BOCAGE_ATTRIBUTION}).`
+          : `Rien à ajouter ici : ${Math.round(result.roadMetres)} m de routes lus, OSM couvre déjà le reste` +
+              (result.missingTiles > 0 ? `, ${result.missingTiles} tuiles sans image` : '') +
+              '.',
+      );
+      return;
+    }
+    const cells = scene.setPhotoHedges(result.ways, proj);
+    bocageAnchor.x = cx;
+    bocageAnchor.z = cz;
+    bocageAnchor.set = true;
+    ui.setBocageStatus(
+      `${Math.round(result.metres)} m de haies ajoutés (${result.ways.length} tronçons, ` +
+        `${cells} zones de décor) · ${Math.round(result.roadMetres)} m de routes lus` +
+        (result.missingTiles > 0 ? ` · ${result.missingTiles} tuiles sans image` : '') +
+        `. ${BOCAGE_ATTRIBUTION}.`,
+    );
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    ui.setBocageStatus(`Bocage photo indisponible : ${message}`);
+  } finally {
+    bocageBusy = false;
+    if (!loading) {
+      ui.setRegionProgress(null);
+      ui.setRegionLoading(null);
+    }
+  }
+}
+
 function applyQuality(id: QualityPreset['id']): void {
   quality = QUALITY_PRESETS[id];
   scene.setQuality(quality);
@@ -487,6 +600,7 @@ function quitRide(): void {
   ride = null;
   autoSide = null;
   signsNodeId = null;
+  bocageAnchor.set = false;
   ui.setTurns(false, null);
   ui.showHud(false);
   ui.showStart(true);

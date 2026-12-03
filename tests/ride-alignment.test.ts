@@ -22,6 +22,7 @@ import { RidePhysics } from '../src/physics';
 import { RideController } from '../src/ride';
 import { classify, type RawWay } from '../src/osm';
 import { BuildingBox, cameraPoint, firstBlocked } from '../src/occluders';
+import { runBocageChecks } from './bocage-check';
 
 const PROJ = new LocalProjection(6.0303, 45.0553);
 const DT = 1 / 60;
@@ -689,6 +690,7 @@ for (const r of results) {
 }
 
 runOcclusionChecks();
+await runBocageChecks();
 runLockedDirectionCheck();
 runSignDistanceCheck();
 runBridgeDeckCheck();

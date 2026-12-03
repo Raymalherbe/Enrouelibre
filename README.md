@@ -60,7 +60,7 @@ En arrivant à 60 % du rayon, la zone suivante est automatiquement rechargée
 | Pente simulée | ajoute −12 % … +15 % à la pente réelle (test des montées) |
 | ↰ ↑ ↱ | force le choix à l'intersection affichée |
 | Carte | panneau MapLibre synchronisé, repliable |
-| ⚙ | qualité graphique, caméra (recul / hauteur / angle / FOV), ombres, home trainer |
+| ⚙ | qualité graphique, caméra (recul / hauteur / angle / FOV), ombres, bocage photo IGN, home trainer |
 | 🔈 | consignes vocales (annonce l'intersection et la direction par défaut) |
 
 Sans matériel, la **barre de simulation** suffit : puissance → vitesse → distance,
@@ -85,6 +85,15 @@ pente réelle prise en compte, cadence calculée par braquet.
   tronçon est repoussé hors de la chaussée à partir de la largeur réelle de la route :
   un mur tracé sur l'axe ne traverse jamais la voie du cycliste. Les portails et
   barrières ponctuelles (`gate`, `bollard`…) sont ignorés.
+- **Bocage photo IGN** (case « Bocage photo (IGN) » dans ⚙, **désactivée par défaut**) :
+  l'orthophoto IGN BD ORTHO (z18, ~0,4 m/pixel, sans clé, CORS ouvert, France entière)
+  est lue le long des routes chargées, à 800 m autour du cycliste et à nouveau tous les
+  450 m parcourus. Une bande verte à texture, plus sombre qu'une prairie ensoleillée et
+  à moins de 9,5 m de l'axe, devient une haie (≥ 10 m, hauteur 1,8 m) rendue par le même
+  code que les haies OSM. **OSM reste prioritaire** : aucun point n'est analysé à moins de
+  10 m d'une haie, d'un mur ou d'une clôture déjà cartographiés, si bien qu'aucune haie
+  n'est doublée. Les tuiles absentes (mer, bordure) sont ignorées sans casser les tronçons,
+  et un échec réseau abandonne la lecture au lieu d'inventer des haies.
 - **Cycliste** : vélo + coureur procéduraux, IK 2 os sur les pédales, roues et
   pédalier synchronisés à la distance, inclinaison en virage, assiette selon la pente.
 - **Ponts** : les voies taguées `bridge=yes` reçoivent un tablier en béton (dalle +
@@ -112,7 +121,14 @@ en dessous : plus de route qui plonge dans l'eau.
   les portails et barrières ponctuelles restent des trous dans un mur. Un `barrier=*`
   posé sur l'axe d'une route est décalé au bas-côté (il peut donc s'écarter de la
   position OSM). Tout dépend de ce qui est cartographié : une rue sans `barrier=*` ni
-  `natural=tree_row` reste nue.
+  `natural=tree_row` reste nue, sauf si le calque « Bocage photo (IGN) » est activé.
+- **Bocage photo : approximatif et à valider sur le terrain** : la détection lit une
+  seule prise de vue (l'IGN la renouvelle tous les 2 à 5 ans), pose des haies de 1,8 m
+  sans distinguer un roncier d'une haie taillée, peut manquer une haie basse et
+  confondre un fossé très vert ou la lisière d'un bois avec une haie. Une ombre tombant
+  sur l'accotement n'est pas prise pour la haie (le gris neutre est rejeté), mais une
+  ombre de talus reste possible. Licence ouverte IGN : l'imagerie est limitée à la
+  France, ailleurs les tuiles manquent et le calque reste vide.
 - **Ponts approximatifs** : tablier droit entre les altitudes des deux extrémités de
   la voie, sans piles, câbles ni courbure réelle ; une voie taguée `bridge=yes` qui
   déborde de l'ouvrage dans OSM donne un tablier trop long. Les tunnels ne sont pas
@@ -135,6 +151,7 @@ en dessous : plus de route qui plonge dans l'eau.
 | --- | --- | --- |
 | Routes, bâtiments, occupation du sol | **API OSM `/api/0.6/map`** en primaire (rayon ≤ 1,5 km), **miroirs Overpass** en repli (`kumi.systems`, `overpass-api.de`, `private.coffee`, `openstreetmap.fr`) | pas de clé ; usage raisonnable |
 | Relief | AWS Terrain Tiles (`elevation-tiles-prod`, Terrarium, SRTM) | Open Data, CORS ouvert |
+| Haies vues du ciel (calque optionnel) | IGN BD ORTHO via `data.geopf.fr` (WMTS, z18) | licence ouverte IGN, attribution « © IGN BD ORTHO® », CORS ouvert, France seulement |
 | Fond de carte 2D | tuiles raster OpenStreetMap | sans clé, attribution obligatoire ; politique d'usage OSM = trafic léger, prévoir ses propres tuiles pour un usage intensif (les fonds CARTO exigent désormais une clé) |
 | Recherche de lieux | Nominatim | 1 requête/s max, User-Agent identifiable |
 
@@ -157,6 +174,7 @@ bonne réponse ; seul `src/osm.ts` est à adapter.
 index.html            écran de départ + HUD (markup statique, cible tactile ≥ 44 px)
 src/main.ts           orchestration : chargement, boucle de jeu, reload de zone
 src/config.ts         presets de qualité, constantes, sources de tuiles
+src/bocage.ts         haies lues sur l'orthophoto IGN (calque optionnel, OSM prioritaire)
 src/geo.ts            projection locale (x=est, z=sud), caps, lissages
 src/elevation.ts      MNT Terrarium : tuiles, cache LRU, échantillonnage bilinéaire
 src/height.ts         façade de hauteur partagée (terrain, routes, cycliste)

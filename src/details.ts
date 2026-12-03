@@ -14,7 +14,7 @@ import { QualityPreset } from './config';
 import { HeightField } from './height';
 import { AreaPoly, LandCover, SURFACE } from './landcover';
 import { LocalProjection, WorldPoint } from './geo';
-import { WorldData } from './osm';
+import { RawWay, WorldData } from './osm';
 import { resamplePolyline } from './polyline';
 import { BuildingBox, cameraPoint, CAMERA_MARGIN, Point3 } from './occluders';
 
@@ -39,6 +39,8 @@ interface TreeItem {
 interface BarrierItem {
   pts: WorldPoint[];
   style: BarrierStyle;
+  /** Added from the orthophoto rather than from OSM; removable as a layer. */
+  photo?: boolean;
 }
 
 interface CellData {
@@ -209,6 +211,10 @@ export class DetailLayer {
   private boxesByCell = new Map<string, BuildingBox[]>();
   private boxCache: BuildingBox[] | null = null;
   private quality: QualityPreset;
+  private roads: RawWay[] = [];
+  private proj: LocalProjection | null = null;
+  /** Cells that received at least one hedge read from the orthophoto. */
+  private photoCells = new Set<string>();
 
   private buildingMaterial = createBuildingMaterial();
   private barrierMaterial = new THREE.MeshStandardMaterial({
@@ -310,33 +316,10 @@ export class DetailLayer {
     }
 
     // --- Walls, hedges and fences ------------------------------------------
-    // The road index keeps them off the carriageway: an OSM barrier mapped on
-    // the road axis (or a hedge drawn into the lane) is pushed to the kerb.
-    const roads = buildRoadIndex(world.roads, proj);
-    for (const way of world.barriers ?? []) {
-      const style = barrierStyleOf(way.tags);
-      if (!style) continue;
-      if (way.coords.length < 2) continue;
-      const raw = way.coords.map((c) => proj.toWorld(c.lon, c.lat));
-      const line = clampToRoadside(resamplePolyline(raw, 3), roads);
-      if (line.length < 2) continue;
-
-      // Long ways are split so each piece streams with its own cell.
-      let start = 0;
-      let run = 0;
-      for (let i = 1; i < line.length; i++) {
-        run += Math.hypot(line[i].x - line[i - 1].x, line[i].z - line[i - 1].z);
-        const last = i === line.length - 1;
-        if (run < BARRIER_CHUNK && !last) continue;
-        const chunk = line.slice(start, i + 1);
-        if (chunk.length >= 2) {
-          const mid = chunk[Math.floor(chunk.length / 2)];
-          ensure(cellOf(mid.x, mid.z)).barriers.push({ pts: chunk, style });
-        }
-        start = i;
-        run = 0;
-      }
-    }
+    this.roads = world.roads;
+    this.proj = proj;
+    this.photoCells.clear();
+    this.bucketBarriers(world.barriers ?? [], proj, false);
 
     // --- Trees: OSM nodes + procedural forests ---------------------------
     for (const tree of world.trees) {
@@ -379,6 +362,100 @@ export class DetailLayer {
         }
       }
     }
+  }
+
+  private cellData(key: string): CellData {
+    let data = this.data.get(key);
+    if (!data) {
+      data = { buildings: [], trees: [], waters: [], rivers: [], barriers: [] };
+      this.data.set(key, data);
+    }
+    return data;
+  }
+
+  /**
+   * Bucket barrier ways into detail cells. The road index keeps them off the
+   * carriageway: an OSM barrier mapped on the road axis (or a hedge drawn into
+   * the lane) is pushed to the kerb. Long ways are split so each piece streams
+   * with its own cell. Returns the cells that received at least one piece.
+   */
+  private bucketBarriers(
+    ways: RawWay[],
+    proj: LocalProjection,
+    photo: boolean,
+  ): Set<string> {
+    const touched = new Set<string>();
+    if (ways.length === 0) return touched;
+    const roads = buildRoadIndex(this.roads, proj);
+
+    for (const way of ways) {
+      const style = barrierStyleOf(way.tags);
+      if (!style) continue;
+      if (way.coords.length < 2) continue;
+      const raw = way.coords.map((c) => proj.toWorld(c.lon, c.lat));
+      const line = clampToRoadside(resamplePolyline(raw, 3), roads);
+      if (line.length < 2) continue;
+
+      let start = 0;
+      let run = 0;
+      for (let i = 1; i < line.length; i++) {
+        run += Math.hypot(line[i].x - line[i - 1].x, line[i].z - line[i - 1].z);
+        const last = i === line.length - 1;
+        if (run < BARRIER_CHUNK && !last) continue;
+        const chunk = line.slice(start, i + 1);
+        if (chunk.length >= 2) {
+          const mid = chunk[Math.floor(chunk.length / 2)];
+          const key = `${Math.floor(mid.x / CELL)},${Math.floor(mid.z / CELL)}`;
+          const data = this.cellData(key);
+          // A re-scan covers part of the previous one: do not double a hedge
+          // that is already there.
+          const duplicate =
+            photo &&
+            data.barriers.some((item) => {
+              if (!item.photo) return false;
+              const other = item.pts[Math.floor(item.pts.length / 2)];
+              return Math.hypot(other.x - mid.x, other.z - mid.z) < 3;
+            });
+          if (!duplicate) {
+            const item: BarrierItem = { pts: chunk, style };
+            if (photo) item.photo = true;
+            data.barriers.push(item);
+            touched.add(key);
+          }
+        }
+        start = i;
+        run = 0;
+      }
+    }
+    return touched;
+  }
+
+  /**
+   * Add hedges read from the IGN orthophoto. Cells already on screen are
+   * dropped so `update` rebuilds them with the new volumes.
+   */
+  addPhotoBarriers(ways: RawWay[], proj: LocalProjection | null = this.proj): number {
+    if (!proj || ways.length === 0) return 0;
+    const touched = this.bucketBarriers(ways, proj, true);
+    for (const key of touched) {
+      this.photoCells.add(key);
+      const cell = this.cells.get(key);
+      if (cell) this.removeCell(key, cell);
+    }
+    return touched.size;
+  }
+
+  /** Remove every photo hedge; the OSM barriers stay exactly as they were. */
+  clearPhotoBarriers(): void {
+    if (this.photoCells.size === 0) return;
+    for (const key of this.photoCells) {
+      const data = this.data.get(key);
+      if (!data) continue;
+      data.barriers = data.barriers.filter((item) => !item.photo);
+      const cell = this.cells.get(key);
+      if (cell) this.removeCell(key, cell);
+    }
+    this.photoCells.clear();
   }
 
   update(px: number, pz: number): void {
@@ -745,6 +822,7 @@ export class DetailLayer {
     for (const [key, cell] of this.cells) this.removeCell(key, cell);
     this.cells.clear();
     this.building.clear();
+    this.photoCells.clear();
     this.boxesByCell.clear();
     this.boxCache = null;
   }

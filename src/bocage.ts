@@ -1,0 +1,622 @@
+// Bocage read from the IGN orthophoto.
+//
+// OSM maps very few roadside hedges in large parts of rural France, while the
+// IGN BD ORTHO shows every one of them. This module scans the orthophoto along
+// the loaded roads and turns the hedge bands it finds into barrier ways, so the
+// existing barrier volumes render them. It is an opt-in layer: OSM always wins,
+// a hedge is only added where OSM maps nothing nearby.
+//
+// The pixel rule was calibrated on the Negreville orthophoto against the
+// hedges it already detected: a green tint is required at every brightness
+// (a shadow is neutral grey, a hedge is not), and a flat area is rejected
+// unless it is strongly green, which keeps mown verges and sunlit fields out.
+//
+// Everything here is pure apart from `loadIgnTile`, which needs a browser.
+// The headless test builds its own tile loader.
+
+import { GeoPoint, LocalProjection, WorldPoint } from './geo';
+import { RawWay } from './osm';
+
+/** IGN BD ORTHO, the national orthophoto. Open licence, covers France. */
+export const BOCAGE_ATTRIBUTION = '© IGN BD ORTHO®';
+export const BOCAGE_ZOOM = 18;
+export const BOCAGE_TILE_SIZE = 256;
+/** Radius of an automatic scan, in metres (≈ 1.3 MB of tiles). */
+export const BOCAGE_RADIUS = 800;
+/** The rider is scanned again after this much travel, in metres. */
+export const BOCAGE_RESCAN_DISTANCE = 450;
+
+const BOCAGE_LAYER = 'ORTHOIMAGERY.ORTHOPHOTOS';
+
+export function bocageTileUrl(tx: number, ty: number): string {
+  return (
+    'https://data.geopf.fr/wmts?SERVICE=WMTS&REQUEST=GetTile&VERSION=1.0.0' +
+    `&LAYER=${BOCAGE_LAYER}&STYLE=normal&TILEMATRIXSET=PM` +
+    `&TILEMATRIX=${BOCAGE_ZOOM}&TILEROW=${ty}&TILECOL=${tx}&FORMAT=image/jpeg`
+  );
+}
+
+/** Ground resolution of the orthophoto at a latitude, in metres per pixel. */
+export function metresPerPixel(lat: number, zoom = BOCAGE_ZOOM): number {
+  return (156543.03392804097 * Math.cos((lat * Math.PI) / 180)) / 2 ** zoom;
+}
+
+/** Web-Mercator pixel of a geographic point at the scan zoom. */
+export function mercatorPixel(lon: number, lat: number, zoom = BOCAGE_ZOOM): { x: number; y: number } {
+  const n = 2 ** zoom * BOCAGE_TILE_SIZE;
+  const rad = (lat * Math.PI) / 180;
+  return {
+    x: ((lon + 180) / 360) * n,
+    y: ((1 - Math.log(Math.tan(rad) + 1 / Math.cos(rad)) / Math.PI) / 2) * n,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Pixel rule
+// ---------------------------------------------------------------------------
+
+/**
+ * Decision thresholds, measured on the Negreville orthophoto (z18) against
+ * 23 000 hedge pixels and 70 000 shoulder / field / carriageway pixels.
+ *
+ * - `MIN_GREEN`: no vegetation, no hedge. This is what kills a shadowed
+ *   carriageway or a gravel shoulder: dark grey has no green excess at all.
+ * - `MAX_LUM`: sunlit grass and harvested fields are brighter than a hedge.
+ * - `MIN_CONTRAST` / `STRONG_GREEN`: a hedge canopy is broken (leaves, gaps,
+ *   its own shadow); a mown verge is flat. Strongly green pixels pass anyway,
+ *   because JPEG smoothing flattens small hedges.
+ */
+export const MIN_GREEN = 4;
+export const MAX_LUM = 100;
+export const MIN_CONTRAST = 6;
+export const STRONG_GREEN = 10;
+
+/** Very dark pixels need a clearer green excess to count as foliage. */
+const DARK_LUM = 26;
+const DARK_GREEN = 9;
+
+export interface PixelStats {
+  /** Mean luminance of the 3×3 window, 0–255. */
+  lum: number;
+  /** Mean green excess `g - (r + b) / 2` of the window. */
+  green: number;
+  /** Highest luminance difference inside the window. */
+  contrast: number;
+}
+
+/** Does this 3×3 window look like the top of a hedge? */
+export function isHedgePixel(stats: PixelStats): boolean {
+  const { lum, green, contrast } = stats;
+  if (green < MIN_GREEN) return false;
+  if (lum > MAX_LUM) return false;
+  if (lum < DARK_LUM && green < DARK_GREEN) return false;
+  return contrast >= MIN_CONTRAST || green >= STRONG_GREEN;
+}
+
+export interface TilePixels {
+  width: number;
+  height: number;
+  /** RGBA, row-major. */
+  data: Uint8ClampedArray | Uint8Array;
+}
+
+/** Reads a 3×3 window of a tile, or null when the window leaves the tile. */
+export function tileStats(
+  tile: TilePixels,
+  tx: number,
+  ty: number,
+  globalX: number,
+  globalY: number,
+): PixelStats | null {
+  const ix = Math.floor(globalX - tx * BOCAGE_TILE_SIZE);
+  const iy = Math.floor(globalY - ty * BOCAGE_TILE_SIZE);
+  const w = tile.width;
+  const h = tile.height;
+  if (ix < 1 || iy < 1 || ix >= w - 1 || iy >= h - 1) return null;
+  const data = tile.data;
+
+  let sumLum = 0;
+  let sumGreen = 0;
+  let minLum = Infinity;
+  let maxLum = -Infinity;
+  for (let dy = -1; dy <= 1; dy++) {
+    const row = (iy + dy) * w;
+    for (let dx = -1; dx <= 1; dx++) {
+      const i = (row + ix + dx) * 4;
+      const r = data[i];
+      const g = data[i + 1];
+      const b = data[i + 2];
+      const lum = 0.299 * r + 0.587 * g + 0.114 * b;
+      sumLum += lum;
+      sumGreen += g - (r + b) / 2;
+      if (lum < minLum) minLum = lum;
+      if (lum > maxLum) maxLum = lum;
+    }
+  }
+  return { lum: sumLum / 9, green: sumGreen / 9, contrast: maxLum - minLum };
+}
+
+// ---------------------------------------------------------------------------
+// Settings of the scan
+// ---------------------------------------------------------------------------
+
+/** Distances from the road axis probed on each side, in metres. */
+const OFFSETS = [2.5, 3.5, 4.5, 5.5, 6.5, 7.5, 8.5, 9.5];
+/** Distance between two samples along a road, in metres. */
+const SAMPLE_STEP = 1.5;
+/** Probes across the road at each offset: a single pixel is noise. */
+const ALONG = [-0.4, 0, 0.4];
+/** Both sides of the road, offsets outwards then along the road. */
+const PROBES_PER_SIDE = OFFSETS.length * ALONG.length;
+const PROBES_PER_SAMPLE = PROBES_PER_SIDE * 2;
+/** Half width of the smoothing window, in samples (±6 m). */
+const SMOOTH = 4;
+const SMOOTH_RATIO = 0.65;
+/** Shortest hedge kept, in metres. */
+const MIN_HEDGE_LENGTH = 10;
+/** An OSM barrier this close makes the photo redundant: OSM wins. */
+export const OSM_CLEARANCE = 10;
+/** Safety stop for a pathological road network. */
+const MAX_SAMPLES = 24_000;
+/** Tiles fetched in parallel. */
+const CONCURRENCY = 6;
+
+export const BOCAGE_HEDGE_TAGS: Record<string, string> = {
+  barrier: 'hedge',
+  height: '1.8',
+  bocage: 'photo',
+};
+
+export type TileLoader = (tx: number, ty: number, signal?: AbortSignal) => Promise<TilePixels | null>;
+
+export interface HedgeScanOptions {
+  /** Scan centre, in the local world frame (the projection origin). */
+  center: GeoPoint;
+  radius: number;
+  roads: RawWay[];
+  /** Every barrier way OSM already maps, hedges and tree rows included. */
+  osmBarriers: RawWay[];
+  proj: LocalProjection;
+  loadTile: TileLoader;
+  signal?: AbortSignal;
+  onProgress?: (done: number, total: number) => void;
+}
+
+export interface HedgeScanResult {
+  /** Detected hedges, ready for the barrier layer. */
+  ways: RawWay[];
+  metres: number;
+  /** Road length analysed, in metres. */
+  roadMetres: number;
+  tiles: number;
+  /** Tiles the IGN has no image for (sea, border, occasional 404). */
+  missingTiles: number;
+  /** Tiles that could not be downloaded at all. */
+  failedTiles: number;
+  /** True when the scan stopped early (abort, network). */
+  aborted: boolean;
+}
+
+const EMPTY: HedgeScanResult = {
+  ways: [],
+  metres: 0,
+  roadMetres: 0,
+  tiles: 0,
+  missingTiles: 0,
+  failedTiles: 0,
+  aborted: false,
+};
+
+// ---------------------------------------------------------------------------
+// OSM barrier index (what the photo must not duplicate)
+// ---------------------------------------------------------------------------
+
+const BARRIER_CELL = 48;
+
+class BarrierGrid {
+  private cells = new Map<string, { x0: number; z0: number; x1: number; z1: number }[]>();
+
+  constructor(ways: RawWay[], proj: LocalProjection) {
+    for (const way of ways) {
+      if (way.coords.length < 2) continue;
+      let prev = proj.toWorld(way.coords[0].lon, way.coords[0].lat);
+      for (let i = 1; i < way.coords.length; i++) {
+        const next = proj.toWorld(way.coords[i].lon, way.coords[i].lat);
+        this.add({ x0: prev.x, z0: prev.z, x1: next.x, z1: next.z });
+        prev = next;
+      }
+    }
+  }
+
+  private add(seg: { x0: number; z0: number; x1: number; z1: number }): void {
+    const pad = OSM_CLEARANCE;
+    const cx0 = Math.floor((Math.min(seg.x0, seg.x1) - pad) / BARRIER_CELL);
+    const cx1 = Math.floor((Math.max(seg.x0, seg.x1) + pad) / BARRIER_CELL);
+    const cz0 = Math.floor((Math.min(seg.z0, seg.z1) - pad) / BARRIER_CELL);
+    const cz1 = Math.floor((Math.max(seg.z0, seg.z1) + pad) / BARRIER_CELL);
+    for (let cx = cx0; cx <= cx1; cx++) {
+      for (let cz = cz0; cz <= cz1; cz++) {
+        const key = `${cx},${cz}`;
+        const list = this.cells.get(key);
+        if (list) list.push(seg);
+        else this.cells.set(key, [seg]);
+      }
+    }
+  }
+
+  /** Distance from a point to the nearest indexed barrier segment, capped. */
+  distance(x: number, z: number): number {
+    const list = this.cells.get(`${Math.floor(x / BARRIER_CELL)},${Math.floor(z / BARRIER_CELL)}`);
+    if (!list) return Infinity;
+    let best = Infinity;
+    for (const seg of list) {
+      const vx = seg.x1 - seg.x0;
+      const vz = seg.z1 - seg.z0;
+      const len2 = vx * vx + vz * vz;
+      let t = len2 < 1e-6 ? 0 : ((x - seg.x0) * vx + (z - seg.z0) * vz) / len2;
+      t = t < 0 ? 0 : t > 1 ? 1 : t;
+      const d = Math.hypot(x - (seg.x0 + vx * t), z - (seg.z0 + vz * t));
+      if (d < best) best = d;
+    }
+    return best;
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Scan
+// ---------------------------------------------------------------------------
+
+interface SampleTrack {
+  way: RawWay;
+  side: 1 | -1;
+  first: number;
+  count: number;
+}
+
+export async function scanHedges(options: HedgeScanOptions): Promise<HedgeScanResult> {
+  const { center, radius, roads, osmBarriers, proj, loadTile, signal, onProgress } = options;
+  const mpp = metresPerPixel(center.lat);
+  if (!Number.isFinite(mpp) || mpp <= 0 || radius <= 0) return EMPTY;
+
+  const osm = new BarrierGrid(osmBarriers ?? [], proj);
+  // The scan may be re-centred on the rider, so the disc is measured from the
+  // scan centre in the local world frame, not from the projection origin.
+  const origin = proj.toWorld(center.lon, center.lat);
+  const sampleX: number[] = [];
+  const sampleZ: number[] = [];
+  const normalX: number[] = [];
+  const normalZ: number[] = [];
+  const tangentX: number[] = [];
+  const tangentZ: number[] = [];
+  const tracks: SampleTrack[] = [];
+  let roadMetres = 0;
+  let truncated = false;
+
+  for (const way of roads) {
+    if (way.coords.length < 2) continue;
+    const tags = way.tags;
+    // A hedge does not grow on a bridge deck or inside a tunnel.
+    if (tags.bridge || tags.tunnel || tags.covered === 'yes') continue;
+
+    const pts = way.coords.map((c) => proj.toWorld(c.lon, c.lat));
+    const start = sampleX.length;
+
+    for (let i = 1; i < pts.length; i++) {
+      const a = pts[i - 1];
+      const b = pts[i];
+      const segLen = Math.hypot(b.x - a.x, b.z - a.z);
+      if (segLen < 0.5) continue;
+      // Keep the walk inside the scanned disc.
+      if (
+        Math.hypot((a.x + b.x) / 2 - origin.x, (a.z + b.z) / 2 - origin.z) >
+        radius + segLen
+      ) {
+        continue;
+      }
+      roadMetres += segLen;
+
+      const tx = (b.x - a.x) / segLen;
+      const tz = (b.z - a.z) / segLen;
+      const nx = -tz;
+      const nz = tx;
+      const count = Math.max(1, Math.ceil(segLen / SAMPLE_STEP));
+      for (let k = 0; k < count; k++) {
+        if (sampleX.length >= MAX_SAMPLES) {
+          truncated = true;
+          break;
+        }
+        const t = (k + 0.5) / count;
+        const x = a.x + (b.x - a.x) * t;
+        const z = a.z + (b.z - a.z) * t;
+        if (Math.hypot(x - origin.x, z - origin.z) > radius) continue;
+        // OSM already maps something here: leave it to OSM.
+        if (osm.distance(x, z) <= OSM_CLEARANCE) continue;
+        sampleX.push(x);
+        sampleZ.push(z);
+        normalX.push(nx);
+        normalZ.push(nz);
+        tangentX.push(tx);
+        tangentZ.push(tz);
+      }
+      if (truncated) break;
+    }
+    if (truncated) break;
+
+    const count = sampleX.length - start;
+    if (count > 0) {
+      tracks.push({ way, side: 1, first: start, count });
+      tracks.push({ way, side: -1, first: start, count });
+    }
+  }
+
+  if (sampleX.length === 0) return { ...EMPTY, roadMetres };
+
+  // Pixel position of every sample, once: the projection is a local tangent
+  // plane, so an offset in metres is just an offset divided by the resolution.
+  const px = new Float64Array(sampleX.length);
+  const py = new Float64Array(sampleX.length);
+  for (let i = 0; i < sampleX.length; i++) {
+    const geo = proj.toGeo(sampleX[i], sampleZ[i]);
+    const pixel = mercatorPixel(geo.lon, geo.lat);
+    px[i] = pixel.x;
+    py[i] = pixel.y;
+  }
+
+  const probes = sampleX.length * PROBES_PER_SAMPLE;
+  const probeX = new Float32Array(probes);
+  const probeY = new Float32Array(probes);
+  // Tile coordinates can be negative west of the prime meridian, so the key is
+  // the pair itself, not a packed integer.
+  const buckets = new Map<string, number[]>();
+
+  for (let i = 0; i < sampleX.length; i++) {
+    const step = 1 / mpp;
+    const tx = tangentX[i] * step;
+    const tz = tangentZ[i] * step;
+    const nx = normalX[i] * step;
+    const nz = normalZ[i] * step;
+    let p = i * PROBES_PER_SAMPLE;
+    for (let side = -1; side <= 1; side += 2) {
+      for (const offset of OFFSETS) {
+        for (const along of ALONG) {
+          const x = px[i] + side * nx * offset + tx * along;
+          const y = py[i] + side * nz * offset + tz * along;
+          probeX[p] = x;
+          probeY[p] = y;
+          const key = `${Math.floor(x / BOCAGE_TILE_SIZE)}/${Math.floor(y / BOCAGE_TILE_SIZE)}`;
+          const bucket = buckets.get(key);
+          if (bucket) bucket.push(p);
+          else buckets.set(key, [p]);
+          p++;
+        }
+      }
+    }
+  }
+
+  // 0 = unknown (tile missing or failed), 1 = hedge, 2 = not hedge.
+  const verdict = new Uint8Array(probes);
+  const keys = [...buckets.keys()].map((key) => {
+    const [tx, ty] = key.split('/').map(Number);
+    return { key, tx, ty };
+  });
+  let missingTiles = 0;
+  let failedTiles = 0;
+  let aborted = false;
+
+  for (let i = 0; i < keys.length; i += CONCURRENCY) {
+    if (signal?.aborted) {
+      aborted = true;
+      break;
+    }
+    const batch = keys.slice(i, i + CONCURRENCY);
+    const tiles = await Promise.all(
+      batch.map(async ({ tx, ty }) => {
+        try {
+          return await loadTile(tx, ty, signal);
+        } catch {
+          return undefined;
+        }
+      }),
+    );
+
+    tiles.forEach((tile, index) => {
+      const { key, tx, ty } = batch[index];
+      const list = buckets.get(key);
+      if (!list) return;
+      if (tile === undefined) {
+        failedTiles++;
+        return;
+      }
+      if (tile === null) {
+        missingTiles++;
+        return;
+      }
+      for (const p of list) {
+        const stats = tileStats(tile, tx, ty, probeX[p], probeY[p]);
+        if (stats === null) continue;
+        verdict[p] = isHedgePixel(stats) ? 1 : 2;
+      }
+    });
+
+    onProgress?.(Math.min(keys.length, i + CONCURRENCY), keys.length);
+  }
+
+  // Stopping half-way would place hedges from a partial image: drop the scan.
+  if (aborted) {
+    return { ...EMPTY, roadMetres, tiles: keys.length, missingTiles, failedTiles, aborted: true };
+  }
+
+  // A majority of failed downloads means the service is unreachable: report it
+  // instead of returning a map with no hedges at all.
+  if (failedTiles > Math.max(3, keys.length * 0.4)) {
+    return {
+      ...EMPTY,
+      roadMetres,
+      tiles: keys.length,
+      missingTiles,
+      failedTiles,
+      aborted: false,
+    };
+  }
+
+  const ways: RawWay[] = [];
+  let metres = 0;
+
+  for (const track of tracks) {
+    const { first, count, side } = track;
+    const present = new Uint8Array(count);
+    const unknown = new Uint8Array(count);
+    const chosen = new Int8Array(count).fill(-1);
+
+    for (let i = 0; i < count; i++) {
+      const base = (first + i) * PROBES_PER_SAMPLE + (side === 1 ? PROBES_PER_SIDE : 0);
+      let usable = 0;
+      for (let o = 0; o < OFFSETS.length; o++) {
+        let hit = 0;
+        let known = 0;
+        for (let a = 0; a < ALONG.length; a++) {
+          const v = verdict[base + o * ALONG.length + a];
+          if (v === 0) continue;
+          known++;
+          if (v === 1) hit++;
+        }
+        // Two of the three along-probes must agree: one dark pixel is noise.
+        if (known >= 2) {
+          usable++;
+          if (hit >= 2) {
+            present[i] = 1;
+            if (chosen[i] < 0) chosen[i] = o;
+          }
+        }
+      }
+      // A sample whose probes all fell on missing tiles carries no evidence.
+      if (usable === 0) unknown[i] = 1;
+    }
+
+    const smooth = new Uint8Array(count);
+    for (let i = 0; i < count; i++) {
+      let known = 0;
+      let seen = 0;
+      for (let q = Math.max(0, i - SMOOTH); q <= Math.min(count - 1, i + SMOOTH); q++) {
+        if (unknown[q]) continue;
+        known++;
+        if (present[q]) seen++;
+      }
+      smooth[i] = known >= 2 && seen / known >= SMOOTH_RATIO ? 1 : 0;
+    }
+
+    let i = 0;
+    while (i < count) {
+      if (!smooth[i]) {
+        i++;
+        continue;
+      }
+      let j = i;
+      while (j + 1 < count && smooth[j + 1]) j++;
+      const length = (j - i) * SAMPLE_STEP;
+      if (length >= MIN_HEDGE_LENGTH) {
+        const points: WorldPoint[] = [];
+        for (let q = i; q <= j; q++) {
+          const ds: number[] = [];
+          for (let k = Math.max(i, q - 3); k <= Math.min(j, q + 3); k++) {
+            if (chosen[k] >= 0) ds.push(OFFSETS[chosen[k]]);
+          }
+          const offset = ds.length > 0 ? ds.sort((a, b) => a - b)[ds.length >> 1] : OFFSETS[0];
+          const s = first + q;
+          points.push({
+            x: sampleX[s] + normalX[s] * side * offset,
+            z: sampleZ[s] + normalZ[s] * side * offset,
+          });
+        }
+        const coords: GeoPoint[] = [];
+        for (const p of points) {
+          const geo = proj.toGeo(p.x, p.z);
+          coords.push({ lon: geo.lon, lat: geo.lat });
+        }
+        ways.push({ id: -(ways.length + 1), tags: { ...BOCAGE_HEDGE_TAGS }, coords });
+        metres += length;
+      }
+      i = j + 1;
+    }
+  }
+
+  return {
+    ways,
+    metres,
+    roadMetres,
+    tiles: keys.length,
+    missingTiles,
+    failedTiles,
+    aborted: truncated,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Browser tile source
+// ---------------------------------------------------------------------------
+
+const TILE_CACHE_MAX = 48;
+const tileCache = new Map<string, Promise<TilePixels | null>>();
+
+function decodeTile(blob: Blob): Promise<TilePixels | null> {
+  return (async () => {
+    const bitmap = await createImageBitmap(blob);
+    const width = bitmap.width;
+    const height = bitmap.height;
+    const canvas =
+      typeof OffscreenCanvas !== 'undefined'
+        ? new OffscreenCanvas(width, height)
+        : Object.assign(document.createElement('canvas'), { width, height });
+    const ctx = canvas.getContext('2d') as
+      | CanvasRenderingContext2D
+      | OffscreenCanvasRenderingContext2D
+      | null;
+    if (!ctx) {
+      bitmap.close();
+      return null;
+    }
+    ctx.drawImage(bitmap, 0, 0);
+    bitmap.close();
+    const image = ctx.getImageData(0, 0, width, height);
+    return { width: image.width, height: image.height, data: image.data };
+  })();
+}
+
+/**
+ * Download and decode one IGN tile. A 404 means the IGN has no image there
+ * (sea, outside France): the scan treats it as unknown instead of as ground.
+ */
+export async function loadIgnTile(
+  tx: number,
+  ty: number,
+  signal?: AbortSignal,
+): Promise<TilePixels | null> {
+  const key = `${tx}/${ty}`;
+  const cached = tileCache.get(key);
+  if (cached) return cached;
+
+  const task = (async () => {
+    const res = await fetch(bocageTileUrl(tx, ty), { signal });
+    if (res.status === 404) return null;
+    if (!res.ok) throw new Error(`IGN ${res.status}`);
+    const blob = await res.blob();
+    return decodeTile(blob);
+  })();
+
+  tileCache.set(key, task);
+  // Bounded cache: the scan of a moving rider keeps reusing the same tiles.
+  if (tileCache.size > TILE_CACHE_MAX) {
+    const oldest = tileCache.keys().next();
+    if (!oldest.done) tileCache.delete(oldest.value);
+  }
+  try {
+    return await task;
+  } catch (error) {
+    tileCache.delete(key);
+    throw error;
+  }
+}
+
+export function clearIgnTileCache(): void {
+  tileCache.clear();
+}
