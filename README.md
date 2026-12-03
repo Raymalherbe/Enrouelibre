@@ -60,7 +60,7 @@ En arrivant à 60 % du rayon, la zone suivante est automatiquement rechargée
 | Pente simulée | ajoute −12 % … +15 % à la pente réelle (test des montées) |
 | ↰ ↑ ↱ | force le choix à l'intersection affichée |
 | Carte | panneau MapLibre synchronisé, repliable |
-| ⚙ | qualité graphique, caméra (recul / hauteur / angle / FOV), ombres, bocage photo IGN, home trainer |
+| ⚙ | qualité graphique, caméra (recul / hauteur / angle / FOV), ombres, bocage photo IGN, téléchargement GPX, home trainer |
 | 🔈 | consignes vocales (annonce l'intersection et la direction par défaut) |
 
 Sans matériel, la **barre de simulation** suffit : puissance → vitesse → distance,
@@ -94,6 +94,11 @@ pente réelle prise en compte, cadence calculée par braquet.
   10 m d'une haie, d'un mur ou d'une clôture déjà cartographiés, si bien qu'aucune haie
   n'est doublée. Les tuiles absentes (mer, bordure) sont ignorées sans casser les tronçons,
   et un échec réseau abandonne la lecture au lieu d'inventer des haies.
+- **Sortie GPX** : la trace réellement parcourue est enregistrée dès le départ (un point
+  tous les 5 m, altitude du MNT, horodatage) et téléchargée en GPX 1.1 depuis ⚙
+  (« Télécharger la sortie »), pour l'ouvrir dans un logiciel de cartographie ou de sport.
+  Au-delà de 20 000 points, la trace est décimée par deux au lieu de perdre ses premiers
+  kilomètres. Tout reste sur l'appareil : aucun envoi vers un serveur.
 - **Cycliste** : vélo + coureur procéduraux, IK 2 os sur les pédales, roues et
   pédalier synchronisés à la distance, inclinaison en virage, assiette selon la pente.
 - **Ponts** : les voies taguées `bridge=yes` reçoivent un tablier en béton (dalle +
@@ -176,6 +181,7 @@ src/main.ts           orchestration : chargement, boucle de jeu, reload de zone
 src/config.ts         presets de qualité, constantes, sources de tuiles
 src/bocage.ts         haies lues sur l'orthophoto IGN (calque optionnel, OSM prioritaire)
 src/geo.ts            projection locale (x=est, z=sud), caps, lissages
+src/gpx.ts            trace de la sortie : échantillonnage par distance, export GPX (pur)
 src/elevation.ts      MNT Terrarium : tuiles, cache LRU, échantillonnage bilinéaire
 src/height.ts         façade de hauteur partagée (terrain, routes, cycliste)
 src/osm.ts            Overpass (miroirs), parsing, recherche Nominatim
@@ -222,4 +228,3 @@ le jeton utilisé pour pousser le fichier de workflow ait la permission
 2. Tunnels (portails + obscurité) et piles de pont.
 3. Streamer le réseau routier en tuiles plutôt que par rayon, pour des sorties de 100 km.
 4. Modes one-way + guidage d'itinéraire (choisir une destination).
-5. Profil de sortie partageable (GPX + trace).

@@ -28,6 +28,7 @@ export interface UiHandlers {
   onQuality(id: QualityPreset['id']): void;
   onShadows(on: boolean): void;
   onBocage(on: boolean): void;
+  onExportGpx(): void;
   onFullscreen(): void;
   onTrainer(): void;
   onVoice(): void;
@@ -396,6 +397,7 @@ export class Ui {
 
     this.chkShadows.addEventListener('change', () => this.handlers.onShadows(this.chkShadows.checked));
     this.chkBocage.addEventListener('change', () => this.handlers.onBocage(this.chkBocage.checked));
+    must('btn-gpx').addEventListener('click', () => this.handlers.onExportGpx());
     must('btn-trainer').addEventListener('click', () => this.handlers.onTrainer());
     must('btn-quit').addEventListener('click', () => this.handlers.onQuit());
   }

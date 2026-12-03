@@ -16,6 +16,7 @@ import {
 } from '../src/barriers';
 import { deckFor } from '../src/decks';
 import { angleDiffDeg, bearingXZ, LocalProjection } from '../src/geo';
+import { gpxFileName, RideTrack, toGpx } from '../src/gpx';
 import { RoadGraph } from '../src/graph';
 import { HeightField } from '../src/height';
 import { RidePhysics } from '../src/physics';
@@ -750,6 +751,72 @@ function runOcclusionChecks(): void {
   );
 }
 
+/**
+ * GPX export: the trace keeps one point every 5 m (so a slow ride does not pad
+ * the file), never loses its start when the cap is reached, and writes a GPX
+ * 1.1 file with altitude and timestamp on every point.
+ */
+function runGpxChecks(): void {
+  const track = new RideTrack();
+  const t0 = Date.UTC(2026, 11, 3, 9, 0, 0);
+  if (!track.add(-1.522304, 49.477183, 112.4, t0)) {
+    throw new Error('gpx: le premier point doit toujours être gardé');
+  }
+  // 2 m away: below the 5 m spacing, so it must be dropped.
+  if (track.add(-1.522304, 49.4772, 112.6, t0 + 2000)) {
+    throw new Error('gpx: un point à 2 m a été gardé');
+  }
+  // 11 m away: kept, with its altitude and timestamp.
+  if (!track.add(-1.522304, 49.477283, 113.2, t0 + 4000)) {
+    throw new Error('gpx: un point à 11 m a été écarté');
+  }
+  if (track.points.length !== 2) {
+    throw new Error(`gpx: ${track.points.length} points au lieu de 2`);
+  }
+
+  const gpx = toGpx(track.points, { name: 'Col & côte <test>', time: t0 });
+  const points = gpx.match(/<trkpt /g)?.length ?? 0;
+  if (points !== 2) {
+    throw new Error(`gpx: ${points} balises <trkpt> au lieu de 2`);
+  }
+  if ((gpx.match(/<\/trkpt>/g)?.length ?? 0) !== points) {
+    throw new Error('gpx: balises <trkpt> non fermées');
+  }
+  for (const needle of [
+    '<gpx version="1.1"',
+    'lat="49.477183"',
+    'lon="-1.522304"',
+    '<ele>112.4</ele>',
+    '<time>2026-12-03T09:00:00.000Z</time>',
+    'Col &amp; côte &lt;test&gt;',
+  ]) {
+    if (!gpx.includes(needle)) throw new Error(`gpx: « ${needle} » absent du fichier`);
+  }
+  if (gpxFileName(t0) !== 'enrouelibre-2026-12-03-0900.gpx') {
+    throw new Error(`gpx: nom de fichier inattendu « ${gpxFileName(t0)} »`);
+  }
+
+  // A very long ride is decimated instead of losing its first kilometres.
+  const long = new RideTrack();
+  for (let i = 0; i < 20050; i++) long.add(i * 0.01, 0, 100, t0 + i * 1000);
+  if (long.points.length > 20000) {
+    throw new Error(`gpx: ${long.points.length} points, plafond dépassé`);
+  }
+  if (long.points.length < 10000) {
+    throw new Error(`gpx: ${long.points.length} points, trace trop amputée`);
+  }
+  if (long.points[0].lon !== 0) {
+    throw new Error('gpx: le début de la sortie a été perdu');
+  }
+  if (Math.abs(long.points[long.points.length - 1].lon - 200.49) > 1e-9) {
+    throw new Error('gpx: la fin de la sortie a été perdue');
+  }
+
+  console.log(
+    'GPX : OK (1 point/5 m, altitude, horodatage, échappement XML, décimation sans perdre le début)',
+  );
+}
+
 const results = cases.map(runCase);
 
 console.log(
@@ -773,6 +840,7 @@ runResumeCheck();
 runSignDistanceCheck();
 runBridgeDeckCheck();
 runBarrierChecks();
+runGpxChecks();
 
 // A 90° corner drawn as a single OSM vertex makes the tangent jump in one
 // frame, so a couple of frames of lag is unavoidable there. What must never

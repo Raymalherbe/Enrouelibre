@@ -15,6 +15,7 @@ import {
 import { DEFAULT_START, DEM_ZOOM, QUALITY_PRESETS, QualityPreset } from './config';
 import { ElevationService } from './elevation';
 import { LocalProjection } from './geo';
+import { RideTrack, gpxFileName, toGpx } from './gpx';
 import { DirectionOption, RoadGraph } from './graph';
 import { HeightField } from './height';
 import { MapView } from './map2d';
@@ -47,7 +48,7 @@ let loading = false;
 let voiceEnabled = false;
 let trainer: TrainerLink = new SimulatedTrainer();
 let region = { lon: DEFAULT_START.lon, lat: DEFAULT_START.lat, radius: 1200 };
-let trackGeo: Array<[number, number]> = [];
+const rideTrack = new RideTrack();
 let autoSide: 'left' | 'straight' | 'right' | null = null;
 let trackTimer = 0;
 let lastSpeedAnnounce = 0;
@@ -123,6 +124,7 @@ function boot(): void {
       ui.toast(on ? 'Ombres activées' : 'Ombres désactivées');
     },
     onBocage: (on) => void setBocage(on),
+    onExportGpx: () => exportGpx(),
     onFullscreen: () => toggleFullscreen(),
     onTrainer: () => void connectTrainer(),
     onVoice: () => toggleVoice(),
@@ -245,7 +247,7 @@ async function startRide(
     ui.setPower(physics.power);
     ui.setTargetMode(physics.targetMode);
     ui.setRunning(true);
-    trackGeo = [];
+    rideTrack.clear();
 
     const edge = graph!.edge(nearest.edgeId);
     attachRide(nearest.edgeId, inverted ? edge.length - nearest.s : nearest.s, inverted ? -1 : 1);
@@ -315,7 +317,6 @@ function attachRide(edgeId: number, s: number, dir: 1 | -1): void {
     },
     onRoadChanged: (name) => {
       ui.setRoadName(name);
-      void trackGeo;
     },
   };
   ride = new RideController(graph, hf, physics, listener);
@@ -346,7 +347,7 @@ function setupHudMap(center: { lon: number; lat: number }): void {
     });
   }
   hudMap.setRoads(graph, proj);
-  hudMap.setTrack(trackGeo);
+  hudMap.setTrack(rideTrack.pairs());
   hudMap.onReady(() => hudMap?.centerOn(center.lon, center.lat, 15));
   hudMap.resize();
 }
@@ -400,11 +401,8 @@ function loop(): void {
   if (trackTimer > 1.2) {
     trackTimer = 0;
     const geo = proj.toGeo(pose.x, pose.z);
-    const last = trackGeo[trackGeo.length - 1];
-    if (!last || Math.hypot(last[0] - geo.lon, last[1] - geo.lat) > 0.00004) {
-      trackGeo.push([geo.lon, geo.lat]);
-      if (trackGeo.length > 4000) trackGeo.shift();
-      hudMap?.setTrack(trackGeo);
+    if (rideTrack.add(geo.lon, geo.lat, pose.altitude, Date.now())) {
+      hudMap?.setTrack(rideTrack.pairs());
     }
   }
 
@@ -482,7 +480,7 @@ async function reloadRegion(lat: number, lon: number): Promise<void> {
     bocageAnchor.set = false;
     if (hudMap && graph && proj) {
       hudMap.setRoads(graph, proj);
-      hudMap.setTrack(trackGeo);
+      hudMap.setTrack(rideTrack.pairs());
     }
     ui.toast('Zone suivante chargée.');
   } catch (error) {
@@ -651,6 +649,34 @@ function toggleFullscreen(): void {
   } else if (doc.requestFullscreen) {
     void doc.requestFullscreen().catch(() => ui.toast('Plein écran refusé par le navigateur.'));
   }
+}
+
+/**
+ * Download the ride as GPX: the trace actually covered, with its altitudes and
+ * timestamps. Kept in memory, so nothing leaves the phone before this click.
+ */
+function exportGpx(): void {
+  const points = rideTrack.points;
+  if (!started || points.length < 2) {
+    ui.toast('Roule un peu avant de télécharger la sortie.');
+    return;
+  }
+  const start = points[0].time;
+  const name = `Enrouelibre — ${new Date(start).toLocaleDateString('fr-FR')}`;
+  const blob = new Blob([toGpx(points, { name, time: start })], {
+    type: 'application/gpx+xml',
+  });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = gpxFileName(start);
+  document.body.append(link);
+  link.click();
+  link.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 4000);
+  ui.toast(
+    `Sortie téléchargée : ${points.length} points, ${(physics.distance / 1000).toFixed(1)} km.`,
+  );
 }
 
 function quitRide(): void {
