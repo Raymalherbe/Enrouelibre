@@ -66,6 +66,12 @@ sans reconstruire le modèle, et la géométrie (taille, roue) n'est reconstruit
 qu'au plus toutes les 70 ms, une fois les événements du curseur regroupés.
 L'aperçu continue donc de tourner pendant qu'on fait glisser un curseur.
 
+Le coureur est dessiné d'une seule pièce du bassin aux épaules (profil de
+révolution, maillot et cuissard sur la même silhouette), assis sur une selle,
+les mains sur les cocottes ; le vélo reprend les cotes d'un vrai vélo de route
+(empattement 0,99 m, bases 0,405 m, boîtier 27 cm, cintre course, plateau et
+chaîne), les pédales restant à plat sous les chaussures.
+
 L'onglet **Connexions** relie **intervals.icu** avec une clé API personnelle et
 ouvre son calendrier : la séance du jour, les autres jours de la semaine (◀ ▶,
 « Aujourd'hui ») et le détail de chaque séance touchée. Toucher une séance
@@ -96,7 +102,8 @@ En arrivant à 60 % du rayon, la zone suivante est automatiquement rechargée
 | Panneau de direction | toucher le panneau flottant posé sur la route voulue choisit cette direction (compteur « tout droit dans 2 s » au-dessus des flèches) |
 | ↰ ↑ ↱ | verrouille une direction pour tous les carrefours |
 | Carte | panneau MapLibre synchronisé, repliable |
-| Pincement | deux doigts sur la vue 3D : les écarter rapproche la caméra du cycliste (les serrer l'éloigne), les tourner fait le tour du cycliste. Le regard revient sur la route tout seul après quelques secondes sans geste. |
+| Glisser un doigt | fait le tour du cycliste (à gauche / à droite) et incline la vue (vers le haut / le bas). Un tap reste un tap : les panneaux de direction se touchent toujours. |
+| Pincement | deux doigts sur la vue 3D : les écarter rapproche la caméra du cycliste (les serrer l'éloigne), les tourner fait aussi le tour du cycliste. |
 | ⚙ | qualité graphique, caméra (recul / hauteur / angle / FOV), ombres, bocage photo IGN, téléchargement GPX, home trainer |
 | Séance chargée | panneau sous les stats : nom, bloc en cours, puissance cible, temps restant, bloc suivant ; ✕ retire l'entraînement |
 | Profil cycliste | le poids entre dans la masse du modèle physique (cycliste + vélo + équipement), la taille de roue dans le développement utilisé pour la cadence ; le reste est visuel |
@@ -210,7 +217,8 @@ en dessous : plus de route qui plonge dans l'eau.
 - **Personnalisation : les données du cycliste sont approximatives** : la taille
   étire le corps depuis la selle (les mains restent sur le guidon et les pieds
   sur les pédales), la taille de roue change le rayon dessiné, le développement
-  de la cadence et la vitesse de rotation, mais pas la géométrie du cadre ; le
+  de la cadence et la vitesse de rotation, mais pas la géométrie du cadre (fixe :
+  cotes du cadre de route de référence, seuls les moyeux montent avec la roue) ; le
   poids ne change que la masse du modèle physique (pas la position ni l'aérodynamique).
   L'aperçu 3D de l'accueil dessine une scène à part, qui ne sert qu'à voir le
   résultat avant de rouler.

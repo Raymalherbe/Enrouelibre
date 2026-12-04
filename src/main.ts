@@ -1212,9 +1212,10 @@ function bindSignTaps(): void {
 }
 
 /**
- * Two fingers on the 3D view: pinching zooms in on the cyclist, twisting turns
- * around him. The view glides back to the road ahead on its own after a few
- * seconds, so steering always ends up with the chase camera.
+ * The 3D view answers the fingers: sliding one finger turns around the cyclist
+ * (up and down tilts the view), two fingers pinch to zoom or twist to turn.
+ * The view glides back to the road ahead on its own after a few seconds, so
+ * steering always ends up with the chase camera.
  */
 function bindViewGestures(): void {
   const el = canvas;
@@ -1222,6 +1223,8 @@ function bindViewGestures(): void {
   const fingers = new Map<number, { x: number; y: number }>();
   let spread = 0;
   let angle = 0;
+  /** Movement of the finger since it touched: a tap must stay a tap. */
+  let dragged = 0;
 
   /** Distance and screen angle between the first two fingers down. */
   const measure = () => {
@@ -1242,6 +1245,7 @@ function bindViewGestures(): void {
       /* synthetic or stale pointer */
     }
     fingers.set(event.pointerId, { x: event.clientX, y: event.clientY });
+    if (fingers.size === 1) dragged = 0;
     if (fingers.size === 2) {
       const m = measure();
       spread = m.spread;
@@ -1252,9 +1256,19 @@ function bindViewGestures(): void {
   el.addEventListener('pointermove', (event) => {
     const point = fingers.get(event.pointerId);
     if (!point) return;
+    const dx = event.clientX - point.x;
+    const dy = event.clientY - point.y;
     point.x = event.clientX;
     point.y = event.clientY;
-    if (fingers.size < 2) return;
+
+    // One finger: a deliberate slide turns the view around the cyclist. Below
+    // the threshold nothing moves, so tapping a direction panel still works.
+    if (fingers.size === 1) {
+      dragged += Math.hypot(dx, dy);
+      if (dragged > 10) scene.dragView(dx, dy);
+      return;
+    }
+
     const m = measure();
     // Too small a pinch is noise, not a gesture.
     if (spread > 12 && m.spread > 12) {
@@ -1272,6 +1286,8 @@ function bindViewGestures(): void {
   const release = (event: PointerEvent) => {
     fingers.delete(event.pointerId);
     spread = 0;
+    // A finger left over after a pinch must not turn the view by itself.
+    dragged = 0;
   };
   el.addEventListener('pointerup', release);
   el.addEventListener('pointercancel', release);

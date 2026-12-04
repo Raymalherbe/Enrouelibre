@@ -61,9 +61,11 @@ export class Scene3D {
   private clock = new THREE.Clock();
   settings: CameraSettings = { distance: 5.5, height: 2.1, pitch: 8, fov: 68 };
   private lastGroundY = 0;
-  /** Two-finger view: twisting orbits the cyclist, pinching zooms in on him. */
+  /** Gesture view: drag or twist orbits the cyclist, a pinch zooms in on him. */
   private orbitWanted = 0;
   private orbit = 0;
+  private tiltWanted = 0;
+  private tilt = 0;
   private zoomWanted = 1;
   private zoom = 1;
   private gestureIdle = 99;
@@ -366,13 +368,15 @@ export class Scene3D {
     // Gestures glide, and the view comes back to the chase camera once the
     // fingers have been off the screen for a few seconds.
     this.gestureIdle += dt;
-    if (this.gestureIdle > 3.5) {
+    if (this.gestureIdle > 4.5) {
       const back = 1 - Math.exp(-0.8 * dt);
       this.orbitWanted += (0 - this.orbitWanted) * back;
+      this.tiltWanted += (0 - this.tiltWanted) * back;
       this.zoomWanted += (1 - this.zoomWanted) * back;
     }
     const glide = 1 - Math.exp(-10 * dt);
     this.orbit += (this.orbitWanted - this.orbit) * glide;
+    this.tilt += (this.tiltWanted - this.tilt) * glide;
     this.zoom += (this.zoomWanted - this.zoom) * glide;
 
     this.updateCamera(dt, pose);
@@ -399,7 +403,8 @@ export class Scene3D {
     const fx = Math.sin(rad);
     const fz = -Math.cos(rad);
     const s = this.settings;
-    const pitchRad = (s.pitch * Math.PI) / 180;
+    // A finger dragged up or down tilts the view around the rider.
+    const pitchRad = (s.pitch * Math.PI) / 180 + this.tilt;
     // The pinch is a view, not a setting: it scales the chase camera only.
     const distance = s.distance * this.zoom;
     const height = s.height * (0.6 + 0.4 * this.zoom);
@@ -482,6 +487,16 @@ export class Scene3D {
   orbitBy(delta: number): void {
     const limit = Math.PI * 0.95;
     this.orbitWanted = Math.max(-limit, Math.min(limit, this.orbitWanted + delta));
+    this.gestureIdle = 0;
+  }
+
+  /**
+   * One finger sliding on the 3D view: sideways turns around the cyclist,
+   * up and down raises or lowers the camera. The object follows the finger.
+   */
+  dragView(dx: number, dy: number): void {
+    this.orbitBy(-dx * 0.006);
+    this.tiltWanted = Math.max(-0.7, Math.min(0.7, this.tiltWanted + dy * 0.004));
     this.gestureIdle = 0;
   }
 
