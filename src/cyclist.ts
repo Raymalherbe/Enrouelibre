@@ -174,7 +174,7 @@ function makeMaterials(profile: RiderProfile): CyclistMaterials {
       metalness: 0.06,
     }),
     sole: new THREE.MeshStandardMaterial({ color: 0x2a2f36, roughness: 0.7 }),
-    helmet: new THREE.MeshStandardMaterial({ color: 0xf4f6f9, roughness: 0.3, metalness: 0.05 }),
+    helmet: new THREE.MeshStandardMaterial({ color: 0xf7f9fc, roughness: 0.2, metalness: 0.04 }),
     helmetTrim: new THREE.MeshStandardMaterial({ color: 0xc7cfd9, roughness: 0.35, metalness: 0.05 }),
     glasses: new THREE.MeshStandardMaterial({ color: 0x141a20, roughness: 0.16, metalness: 0.6 }),
     hair: new THREE.MeshStandardMaterial({ color: 0x2b2119, roughness: 0.92 }),
@@ -196,6 +196,22 @@ function tube(
   const dir = new THREE.Vector3().subVectors(b, a);
   const len = Math.max(0.001, dir.length());
   const mesh = new THREE.Mesh(new THREE.CylinderGeometry(radiusB, radiusA, len, segments), material);
+  mesh.position.copy(a).addScaledVector(dir, 0.5);
+  mesh.quaternion.setFromUnitVectors(UP, dir.normalize());
+  return mesh;
+}
+
+/** A flat piece of webbing between two points, for the helmet straps. */
+function strap(
+  a: THREE.Vector3,
+  b: THREE.Vector3,
+  width: number,
+  thickness: number,
+  material: THREE.Material,
+): THREE.Mesh {
+  const dir = new THREE.Vector3().subVectors(b, a);
+  const len = Math.max(0.001, dir.length());
+  const mesh = new THREE.Mesh(new THREE.BoxGeometry(width, len, thickness), material);
   mesh.position.copy(a).addScaledVector(dir, 0.5);
   mesh.quaternion.setFromUnitVectors(UP, dir.normalize());
   return mesh;
@@ -913,76 +929,68 @@ export class Cyclist {
     helmet.rotation.x = 0.07;
     head.add(helmet);
 
-    // Ellipsoid radii: width, height, front-to-back. 20 cm wide, 16 high and
-    // 24 long, covering the skull down to just above the ears.
-    const HX = 0.1;
-    const HY = 0.082;
-    const HZ = 0.12;
-    const shellGeometry = new THREE.SphereGeometry(1, 30, 18, 0, Math.PI * 2, 0, Math.PI * 0.6);
+    // Ellipsoid radii: width, height, front-to-back. 20 cm wide, 15,8 high and
+    // 25,4 long: the long, low road shell of the photo, covering the skull down
+    // to just above the ears.
+    const HX = 0.099;
+    const HY = 0.079;
+    const HZ = 0.127;
+    const shellGeometry = new THREE.SphereGeometry(1, 36, 20, 0, Math.PI * 2, 0, Math.PI * 0.6);
     const helmetShell = new THREE.Mesh(shellGeometry, materials.helmet);
     helmetShell.scale.set(HX, HY, HZ);
     helmet.add(helmetShell);
 
     // Rim: the same shell, sliced along its bottom edge and a hair wider, so
-    // the helmet has a visible border instead of ending in mid-air.
+    // the helmet ends on a thin seam instead of in mid-air.
     const rim = new THREE.Mesh(
-      new THREE.SphereGeometry(1, 30, 3, 0, Math.PI * 2, Math.PI * 0.55, Math.PI * 0.05),
+      new THREE.SphereGeometry(1, 36, 3, 0, Math.PI * 2, Math.PI * 0.56, Math.PI * 0.04),
       materials.helmetTrim,
     );
     rim.scale.set(HX * 1.006, HY * 1.006, HZ * 1.006);
     helmet.add(rim);
 
-    // Vents: dark slots 0,25 % over the shell, following its curve. They run
-    // along the meridians, so each one goes from the brow over the crown to
-    // the back — the long channels of a road helmet, not painted stripes.
+    // Vents: broad dark channels a couple of millimetres over the shell, along
+    // the meridians. Two long ones either side of the crown run from the brow
+    // over the top to the back, with a central intake and the big side openings
+    // above the ears — the black shapes of the photo on a gloss white shell.
     const vents: Array<[number, number, number, number]> = [
-      [-Math.PI / 2 - 0.34, 0.14, 0.22, 0.3],
-      [-Math.PI / 2 + 0.34, 0.14, 0.22, 0.3],
-      [Math.PI / 2 - 0.34, 0.14, 0.22, 0.3],
-      [Math.PI / 2 + 0.34, 0.14, 0.22, 0.3],
-      [Math.PI / 2, 0.12, 0.18, 0.22],
-      [0, 0.12, 0.32, 0.18],
-      [Math.PI, 0.12, 0.32, 0.18],
+      [-Math.PI / 2 - 0.3, 0.32, 0.2, 0.34],
+      [-Math.PI / 2 + 0.3, 0.32, 0.2, 0.34],
+      [Math.PI / 2 - 0.3, 0.32, 0.2, 0.34],
+      [Math.PI / 2 + 0.3, 0.32, 0.2, 0.34],
+      [-Math.PI / 2, 0.24, 0.24, 0.3],
+      [Math.PI / 2, 0.24, 0.2, 0.26],
+      // The large openings above the temples, as on the photo.
+      [-Math.PI / 2 - 0.62, 0.3, 0.36, 0.2],
+      [-Math.PI / 2 + 0.62, 0.3, 0.36, 0.2],
+      [Math.PI / 2 - 0.64, 0.28, 0.36, 0.18],
+      [Math.PI / 2 + 0.64, 0.28, 0.36, 0.18],
     ];
     for (const [phi, width, thetaStart, thetaLength] of vents) {
       const vent = new THREE.Mesh(
-        new THREE.SphereGeometry(1.0025, 3, 6, phi - width / 2, width, thetaStart * Math.PI, thetaLength * Math.PI),
+        new THREE.SphereGeometry(1.003, 4, 7, phi - width / 2, width, thetaStart * Math.PI, thetaLength * Math.PI),
         materials.tire,
       );
       vent.scale.set(HX, HY, HZ);
       helmet.add(vent);
     }
 
-    // Aero tail: the shell stretches a couple of centimetres behind the nape.
-    const tail = ball(1, materials.helmet, 14);
-    tail.scale.set(0.058, 0.026, 0.036);
-    tail.position.set(0, 0.004, 0.1);
-    helmet.add(tail);
-
-    // Chin straps: from under the shell, down in front of the ear, then under
-    // the jaw to the buckle.
+    // Chin straps: flat black webbing, as on the photo — down in front of the
+    // ear to a small Y junction, then under the jaw to the buckle, with the
+    // rear anchor that keeps the junction from floating.
     for (const side of [-1, 1]) {
+      const junction = new THREE.Vector3(side * 0.079, -0.072, -0.022);
       helmet.add(
-        tube(
-          new THREE.Vector3(side * 0.08, -0.026, -0.026),
-          new THREE.Vector3(side * 0.064, -0.062, -0.032),
-          0.0032,
-          0.003,
-          materials.tire,
-          6,
-        ),
-        tube(
-          new THREE.Vector3(side * 0.064, -0.062, -0.032),
-          new THREE.Vector3(side * 0.04, -0.096, -0.048),
-          0.003,
-          0.0026,
-          materials.tire,
-          6,
-        ),
+        strap(new THREE.Vector3(side * 0.088, -0.022, -0.046), junction, 0.014, 0.003, materials.tire),
+        strap(new THREE.Vector3(side * 0.093, -0.006, 0.04), junction, 0.012, 0.003, materials.tire),
+        strap(junction, new THREE.Vector3(side * 0.04, -0.116, -0.052), 0.014, 0.003, materials.tire),
       );
+      const clip = new THREE.Mesh(new THREE.BoxGeometry(0.018, 0.012, 0.009), materials.tire);
+      clip.position.copy(junction);
+      helmet.add(clip);
     }
-    const buckle = new THREE.Mesh(new THREE.BoxGeometry(0.022, 0.01, 0.014), materials.tire);
-    buckle.position.set(0, -0.1, -0.05);
+    const buckle = new THREE.Mesh(new THREE.BoxGeometry(0.026, 0.011, 0.016), materials.tire);
+    buckle.position.set(0, -0.119, -0.052);
     helmet.add(buckle);
 
     // Glasses: two lenses wrapped around the face, a bridge and the arms.

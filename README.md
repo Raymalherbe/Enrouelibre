@@ -91,6 +91,11 @@ Le vélo roule sur la **surface visible de la chaussée** : les rubans de route 
 posés 22 cm au-dessus du MNT pour ne pas clignoter avec lui, et les roues sont
 placées sur ce niveau-là, plus bas dans le terrain.
 
+Le **casque dessiné** reprend celui de la photo fournie : coque blanche
+brillante un peu allongée, ventilations noires qui courent du front au sommet, grandes ouvertures
+au-dessus des tempes, liseré clair sur le bord et jugulaire noire à jonction
+en Y avec sa boucle sous le menton.
+
 Le coureur est dessiné d'une seule pièce du bassin aux épaules (profil de
 révolution, maillot et cuissard sur la même silhouette), assis sur une selle,
 les mains sur les cocottes ; le vélo reprend les cotes d'un vrai vélo de route
