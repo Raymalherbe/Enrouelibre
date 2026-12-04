@@ -416,8 +416,13 @@ export class Scene3D {
     const fx = Math.sin(rad);
     const fz = -Math.cos(rad);
     const s = this.settings;
-    // A finger dragged up or down tilts the view around the rider.
-    const pitchRad = (s.pitch * Math.PI) / 180 + this.tilt;
+    // The camera swings on a sphere around the rider: `s.pitch` is the resting
+    // elevation, `this.tilt` the part the finger drives. The look target keeps
+    // only the resting angle, so sliding down really lifts the camera over the
+    // rider and sliding up really brings it down: one effect, not two that
+    // cancel each other out.
+    const restPitch = (s.pitch * Math.PI) / 180;
+    const elev = restPitch + this.tilt;
     // The pinch is a view, not a setting: it scales the chase camera only.
     const distance = s.distance * this.zoom;
     const height = s.height * (0.6 + 0.4 * this.zoom);
@@ -425,7 +430,11 @@ export class Scene3D {
     const anchorY = pose.altitude + 1.35;
     const wantedX = pose.x - fx * distance;
     const wantedZ = pose.z - fz * distance;
-    let wantedY = pose.altitude + height + Math.tan(pitchRad) * distance * 0.35;
+    let wantedY =
+      pose.altitude +
+      height +
+      Math.tan(elev) * distance * 0.35 +
+      Math.sin(this.tilt) * distance * 0.55;
 
     // Never clip through the ground behind the rider.
     const groundBehind = this.world?.hf.at(wantedX, wantedZ);
@@ -446,7 +455,12 @@ export class Scene3D {
 
     // Orbiting, the look target comes back onto the rider himself instead of
     // staying 7 m up the road: that is what makes him turn under the fingers.
-    const ahead = (6 + s.distance * 0.4) * Math.max(0.05, Math.cos(this.orbit));
+    // A tilted view aims at him too, otherwise the raised camera would stare at
+    // the tarmac and the cyclist would slide out of the frame.
+    const ahead =
+      (6 + s.distance * 0.4) *
+      Math.max(0.05, Math.cos(this.orbit)) *
+      Math.max(0.12, 1 - Math.abs(this.tilt) / 0.7);
 
     if (!this.camInitialised) {
       this.camera.position.set(desiredX, desiredY, desiredZ);
@@ -460,7 +474,7 @@ export class Scene3D {
       this.camera.position.z += (desiredZ - this.camera.position.z) * k;
 
       const lookX = pose.x + fx * ahead;
-      const lookY = pose.altitude + 1.25 - Math.tan(pitchRad) * 6 * Math.cos(this.orbit);
+      const lookY = pose.altitude + 1.25 - Math.tan(restPitch) * 6 * Math.cos(this.orbit);
       const lookZ = pose.z + fz * ahead;
       const lk = 1 - Math.exp(-9 * dt);
       this.camLook.x += (lookX - this.camLook.x) * lk;
@@ -519,12 +533,14 @@ export class Scene3D {
   }
 
   /**
-   * One finger sliding on the 3D view: sideways turns around the cyclist,
-   * up and down raises or lowers the camera. The object follows the finger.
+   * One finger sliding on the 3D view: sideways turns around the cyclist, up
+   * and down lifts or lowers the camera around him. The scene follows the
+   * finger: sliding down pulls the rider down, so the camera rises over him and
+   * the ride is seen from above; sliding up looks at him from lower down.
    */
   dragView(dx: number, dy: number): void {
     this.orbitBy(dx * 0.006);
-    this.tiltWanted = Math.max(-0.7, Math.min(0.7, this.tiltWanted - dy * 0.004));
+    this.tiltWanted = Math.max(-0.7, Math.min(0.7, this.tiltWanted + dy * 0.004));
     this.gestureIdle = 0;
   }
 

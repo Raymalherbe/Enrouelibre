@@ -44,6 +44,29 @@ export interface IcuWorkoutDoc {
   ftp?: number;
 }
 
+export interface IcuSportSettings {
+  /** `Ride`, `EBikeRide`, `VirtualRide`… */
+  types?: string[];
+  ftp?: number;
+  max_hr?: number;
+  lthr?: number;
+  weight?: number;
+}
+
+/** The athlete's own numbers, as intervals.icu knows them. */
+export interface IcuAthlete {
+  ftp: number | null;
+  maxHr: number | null;
+  weightKg: number | null;
+}
+
+interface IcuAthleteResponse {
+  icu_ftp?: number;
+  weight?: number;
+  icu_hr_zones?: number[];
+  sportSettings?: IcuSportSettings[];
+}
+
 export interface IcuEvent {
   id?: number | string;
   start_date_local?: string;
@@ -157,6 +180,37 @@ export function plainDescription(html: string | undefined): string {
     .replace(/&#39;/gi, "'")
     .replace(/\s+/g, ' ')
     .trim();
+}
+
+/**
+ * The athlete's FTP, max heart rate and weight, so the Utilisateur tab can be
+ * filled from intervals.icu instead of by hand. The Ride sport settings win
+ * over the account defaults: that is where the bike FTP lives.
+ */
+export async function fetchIcuAthlete(key: string): Promise<IcuAthlete> {
+  const response = await fetch(`${ICU_API}/athlete/0`, {
+    headers: {
+      Authorization: `Basic ${btoa(`API_KEY:${key}`)}`,
+      Accept: 'application/json',
+    },
+  });
+  if (response.status === 401) throw new Error('clé API refusée');
+  if (!response.ok) throw new Error(`intervals.icu a répondu ${response.status}`);
+  const data = (await response.json()) as IcuAthleteResponse;
+  const sports = Array.isArray(data.sportSettings) ? data.sportSettings : [];
+  const ride =
+    sports.find((sport) => (sport.types ?? []).some((type) => /ride|bike|cycl/i.test(type))) ??
+    sports[0];
+  const zones = Array.isArray(data.icu_hr_zones)
+    ? data.icu_hr_zones.filter((value) => Number.isFinite(value))
+    : [];
+  const positive = (value: number | undefined) =>
+    typeof value === 'number' && Number.isFinite(value) && value > 0 ? Math.round(value) : null;
+  return {
+    ftp: positive(ride?.ftp) ?? positive(data.icu_ftp),
+    maxHr: positive(ride?.max_hr) ?? (zones.length > 0 ? Math.round(zones[zones.length - 1]) : null),
+    weightKg: positive(ride?.weight) ?? positive(data.weight),
+  };
 }
 
 /**

@@ -23,6 +23,10 @@ export interface RiderProfile {
   /** Rider only, in kilograms: the bike and gear are added for the physics. */
   weightKg: number;
   heightCm: number;
+  /** Functional threshold power, in watts: the reference of the power zones. */
+  ftpW: number;
+  /** Max heart rate, in bpm: the five heart-rate zones are cut from it. */
+  fcMax: number;
   jersey: string;
   shorts: string;
   socks: string;
@@ -38,6 +42,8 @@ export interface RiderProfile {
 export const DEFAULT_RIDER: RiderProfile = {
   weightKg: 75,
   heightCm: 178,
+  ftpW: 250,
+  fcMax: 190,
   jersey: '#2f6fd0',
   shorts: '#141a24',
   socks: '#f2f4f7',
@@ -74,6 +80,8 @@ export function normalizeRider(raw: Partial<RiderProfile> | null | undefined): R
   return {
     weightKg: number(source.weightKg, DEFAULT_RIDER.weightKg, 35, 160),
     heightCm: number(source.heightCm, DEFAULT_RIDER.heightCm, 130, 215),
+    ftpW: number(source.ftpW, DEFAULT_RIDER.ftpW, 80, 600),
+    fcMax: number(source.fcMax, DEFAULT_RIDER.fcMax, 120, 230),
     jersey: hexColour(source.jersey, DEFAULT_RIDER.jersey),
     shorts: hexColour(source.shorts, DEFAULT_RIDER.shorts),
     socks: hexColour(source.socks, DEFAULT_RIDER.socks),
@@ -97,6 +105,26 @@ export function wheelRadiusM(profile: RiderProfile): number {
 /** Factor applied to the body drawn for `REFERENCE_HEIGHT_CM`. */
 export function bodyScale(profile: RiderProfile): number {
   return clamp(profile.heightCm / REFERENCE_HEIGHT_CM, 0.8, 1.15);
+}
+
+/**
+ * The five heart-rate zones, cut from the max heart rate on the usual 50 to
+ * 100 % bands. They are shown in the Utilisateur tab; nothing else uses them
+ * yet, so a stored max HR is enough.
+ */
+export interface HrZone {
+  name: string;
+  low: number;
+  high: number;
+}
+
+export function hrZones(fcMax: number): HrZone[] {
+  const bands = [0.5, 0.6, 0.7, 0.8, 0.9, 1];
+  return bands.slice(0, 5).map((low, index) => ({
+    name: `Z${index + 1}`,
+    low: Math.round(fcMax * low),
+    high: Math.round(fcMax * bands[index + 1]),
+  }));
 }
 
 /** Bike + shoes + helmet + bottles: what the physics adds to the rider. */

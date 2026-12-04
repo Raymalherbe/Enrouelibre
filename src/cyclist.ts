@@ -27,8 +27,8 @@ const UP = new THREE.Vector3(0, 1, 0);
 const BOTTOM_BRACKET = new THREE.Vector3(0, 0.272, 0.14);
 const SADDLE = new THREE.Vector3(0, 0.95, 0.364);
 // Compact frame like the build in the photo: the seat tube stops low and the
-// post is left showing for about ten centimetres.
-const SEAT_TOP = new THREE.Vector3(0, 0.848, 0.33);
+// post is left showing for about fifteen centimetres.
+const SEAT_TOP = new THREE.Vector3(0, 0.8, 0.328);
 const HEAD_TUBE_BOTTOM = new THREE.Vector3(0, 0.685, -0.375);
 const HEAD_TUBE_TOP = new THREE.Vector3(0, 0.855, -0.323);
 /** Hoods: 7 cm under the saddle, 0,75 m in front of it — a road position. */
@@ -55,7 +55,12 @@ const TORSO_PROFILE: Array<[number, number]> = [
   [0.136, 0.62],
   [0.145, 0.78],
   [0.13, 0.86],
-  [0.06, 0.9],
+  [0.05, 0.93],
+  // Snug collar above the shoulders: its opening is narrower than the neck,
+  // so the shell has no hole and the neck shows instead of the inside. It
+  // rises to the base of the neck, not to the collarbone: a collar that stops
+  // low leaves the neck absurdly long.
+  [0.036, 0.955],
 ];
 /**
  * The shorts: a pear that goes on below the hip and closes under the seat, so
@@ -151,7 +156,7 @@ function makeMaterials(profile: RiderProfile): CyclistMaterials {
     }),
     sole: new THREE.MeshStandardMaterial({ color: 0x2a2f36, roughness: 0.7 }),
     helmet: new THREE.MeshStandardMaterial({ color: 0xf4f6f9, roughness: 0.3, metalness: 0.05 }),
-    helmetTrim: new THREE.MeshStandardMaterial({ color: 0xeef1f6, roughness: 0.3, metalness: 0.05 }),
+    helmetTrim: new THREE.MeshStandardMaterial({ color: 0xc7cfd9, roughness: 0.35, metalness: 0.05 }),
     glasses: new THREE.MeshStandardMaterial({ color: 0x141a20, roughness: 0.16, metalness: 0.6 }),
     hair: new THREE.MeshStandardMaterial({ color: 0x2b2119, roughness: 0.92 }),
     black: new THREE.MeshStandardMaterial({ color: 0x14171c, roughness: 0.42, metalness: 0.4 }),
@@ -403,6 +408,8 @@ interface ArmBone {
   shoulder: THREE.Vector3;
   hand: THREE.Vector3;
   deltoid: THREE.Mesh;
+  /** Short sleeve: a straight tube, cut square at the bicep. */
+  sleeve: THREE.Mesh;
   upper: THREE.Mesh;
   fore: THREE.Mesh;
   joint: THREE.Mesh;
@@ -476,7 +483,7 @@ export class Cyclist {
     );
     // Seat post, in black, with its clamp: the compact frame leaves it visible.
     const seatPost = tube(
-      new THREE.Vector3(0, 0.826, 0.323),
+      new THREE.Vector3(0, 0.778, 0.318),
       SADDLE,
       0.0145,
       0.0135,
@@ -486,7 +493,7 @@ export class Cyclist {
       new THREE.CylinderGeometry(0.019, 0.019, 0.03, 12),
       materials.black,
     );
-    postClamp.position.set(0, 0.862, 0.334);
+    postClamp.position.set(0, 0.808, 0.33);
     this.leanGroup.add(seatPost, postClamp);
     for (const side of [-1, 1]) {
       this.leanGroup.add(
@@ -586,21 +593,29 @@ export class Cyclist {
     );
 
     // Two black bottles in their cages, on the down tube and the seat tube.
-    // Each one is laid along its tube and offset sideways by the two radii: a
-    // bottle turned by hand-picked angles floated off the frame.
-    const bottles: Array<{ a: THREE.Vector3; b: THREE.Vector3; t: number; side: number }> = [
-      { a: BOTTOM_BRACKET, b: HEAD_TUBE_BOTTOM, t: 0.5, side: 1 },
-      { a: BOTTOM_BRACKET, b: SEAT_TOP, t: 0.46, side: -1 },
+    // Each one lies along its tube, set off along the tube's own normal in the
+    // frame plane (towards the rider on the down tube, forward on the seat
+    // tube), never sideways: a bottle belongs on the frame, not beside it.
+    const bottles: Array<{
+      a: THREE.Vector3;
+      b: THREE.Vector3;
+      t: number;
+      side: number;
+      off: number;
+    }> = [
+      // Down tube: the cage sits on top of the tube, towards the rider.
+      { a: BOTTOM_BRACKET, b: HEAD_TUBE_BOTTOM, t: 0.52, side: 1, off: 0.066 },
+      // Seat tube: on its front face, towards the down tube.
+      { a: BOTTOM_BRACKET, b: SEAT_TOP, t: 0.5, side: -1, off: 0.062 },
     ];
-    for (const { a, b, t, side } of bottles) {
+    for (const { a, b, t, side, off } of bottles) {
       const dir = new THREE.Vector3().subVectors(b, a).normalize();
+      // Normal of the tube in the bike's plane: a quarter turn about x.
+      const normal = new THREE.Vector3(0, -dir.z, dir.y).multiplyScalar(side);
       const holder = new THREE.Group();
-      holder.position
-        .copy(a)
-        .lerp(b, t)
-        .add(new THREE.Vector3(side * 0.062, 0, 0));
+      holder.position.copy(a).lerp(b, t).addScaledVector(normal, off);
       holder.quaternion.setFromUnitVectors(UP, dir);
-      const bottle = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.032, 0.17, 14), materials.sole);
+      const bottle = new THREE.Mesh(new THREE.CylinderGeometry(0.034, 0.034, 0.19, 14), materials.sole);
       const cap = new THREE.Mesh(new THREE.CylinderGeometry(0.024, 0.028, 0.03, 12), materials.tape);
       cap.position.y = 0.098;
       const cage = new THREE.Mesh(new THREE.TorusGeometry(0.036, 0.0035, 4, 18), materials.chain);
@@ -694,119 +709,121 @@ export class Cyclist {
     // The jersey closes at the base of the neck and the head sits higher: a
     // collar level with the jaw swallowed the neck whole, so a hand's width of
     // it now shows between the collar and the chin.
-    const neckBase = HIP.clone().addScaledVector(torsoDir, torsoLength * 0.84);
+    const neckBase = HIP.clone().addScaledVector(torsoDir, torsoLength * 0.86);
     const neckTop = body(0, 1.545, -0.2);
-    // Thick enough to fill the collar: a thinner neck left a dark ring of
-    // jersey interior showing between the skin and the fabric.
-    upperInner.add(tube(neckBase, neckTop, 0.066, 0.056, materials.skin, 14));
+    // A neck is about 11 cm across, not 13: wider than the collar's opening so
+    // no ring of jersey interior shows, but no longer a tree trunk.
+    upperInner.add(tube(neckBase, neckTop, 0.049, 0.043, materials.skin, 14));
 
     const head = new THREE.Group();
     head.position.copy(body(0, 1.565, -0.213));
     upperInner.add(head);
 
+    // The skull is longer than it is wide, and taller than wide, so the head
+    // has a face and a nape instead of reading as a ball under the helmet.
     const skull = ball(0.1, materials.skin, 20);
-    skull.scale.set(0.95, 1.05, 1.02);
+    skull.scale.set(0.84, 1.02, 1.06);
     // The jaw recedes from the brow, and the chin closes it without a snout.
     const jaw = ball(0.081, materials.skin, 18);
-    jaw.scale.set(0.8, 0.72, 0.8);
-    jaw.position.set(0, -0.046, -0.022);
+    jaw.scale.set(0.68, 0.68, 0.74);
+    jaw.position.set(0, -0.046, -0.026);
     const chin = ball(0.028, materials.skin, 12);
-    chin.scale.set(1.05, 0.62, 0.8);
-    chin.position.set(0, -0.078, -0.058);
+    chin.scale.set(0.95, 0.6, 0.72);
+    chin.position.set(0, -0.078, -0.06);
     head.add(skull, jaw, chin);
     for (const side of [-1, 1]) {
-      // Cheekbones stay half sunk in the skull: a ball sitting on the face
-      // reads as a lump, not as a cheek.
-      const cheek = ball(0.021, materials.skin, 10);
-      cheek.scale.set(0.95, 0.85, 0.7);
-      cheek.position.set(side * 0.05, -0.03, -0.058);
+      // One ear per side, tucked under the helmet edge. No cheekbone ball: half
+      // sunk in the skull it only showed as a dark seam where the two surfaces
+      // met, and the face reads better without it.
       const ear = ball(0.022, materials.skin, 10);
-      ear.scale.set(0.3, 1, 0.7);
-      ear.position.set(side * 0.09, -0.006, 0.006);
-      head.add(cheek, ear);
+      ear.scale.set(0.22, 0.8, 0.55);
+      ear.position.set(side * 0.072, -0.018, 0.014);
+      head.add(ear);
     }
     // The nose passes just under the glasses, the mouth is a thin shadow line.
     const nose = ball(0.011, materials.skin, 10);
-    nose.scale.set(0.8, 1.3, 1.35);
-    nose.position.set(0, -0.036, -0.086);
-    const mouth = new THREE.Mesh(new THREE.BoxGeometry(0.029, 0.004, 0.006), materials.glasses);
-    mouth.position.set(0, -0.059, -0.09);
+    nose.scale.set(0.72, 1.2, 1.15);
+    nose.position.set(0, -0.036, -0.09);
+    const mouth = new THREE.Mesh(new THREE.BoxGeometry(0.024, 0.003, 0.006), materials.glasses);
+    mouth.position.set(0, -0.059, -0.094);
     mouth.rotation.x = 0.12;
     head.add(nose, mouth);
     // Hair at the nape, the only part the helmet leaves showing from behind.
     const hair = ball(0.055, materials.hair, 12);
-    hair.scale.set(0.9, 0.5, 0.62);
-    hair.position.set(0, -0.046, 0.06);
+    hair.scale.set(0.78, 0.32, 0.5);
+    hair.position.set(0, -0.032, 0.052);
     head.add(hair);
 
-    // Helmet: a shell with an edge, an aero tail, a front lip, dark vents and
-    // the chin straps — the outline a cyclist's head actually has.
+    // Helmet: a road shell, longer than it is wide, low over the ears and
+    // tapering at the back, with a thin rim along its edge, dark vent slots and
+    // the straps — the outline of a cycling helmet, not a bowl.
     const helmet = new THREE.Group();
-    helmet.position.set(0, 0.016, -0.006);
+    helmet.position.set(0, 0.03, -0.006);
     // Tipped back a little: the shell rides higher over the brow than over the
     // nape, which is what stops it reading as a hard hat.
-    helmet.rotation.x = 0.1;
+    helmet.rotation.x = 0.07;
     head.add(helmet);
 
-    // Ellipsoid radii of the shell: width, height, front-to-back.
-    const RX = 0.1061;
-    const RY = 0.0936;
-    const RZ = 0.1248;
-    const shellScale = [RX / 0.104, RY / 0.104, RZ / 0.104] as const;
-    const helmetShell = new THREE.Mesh(
-      new THREE.SphereGeometry(0.104, 26, 14, 0, Math.PI * 2, 0, Math.PI * 0.56),
-      materials.helmet,
-    );
-    helmetShell.scale.set(...shellScale);
+    // Ellipsoid radii: width, height, front-to-back. 20 cm wide, 16 high and
+    // 24 long, covering the skull down to just above the ears.
+    const HX = 0.1;
+    const HY = 0.082;
+    const HZ = 0.12;
+    const shellGeometry = new THREE.SphereGeometry(1, 30, 18, 0, Math.PI * 2, 0, Math.PI * 0.6);
+    const helmetShell = new THREE.Mesh(shellGeometry, materials.helmet);
+    helmetShell.scale.set(HX, HY, HZ);
     helmet.add(helmetShell);
 
-    // Vents: strips of the same shell, 0,3 % further out, so they follow the
-    // curve exactly instead of lifting at their ends like a box would.
+    // Rim: the same shell, sliced along its bottom edge and a hair wider, so
+    // the helmet has a visible border instead of ending in mid-air.
+    const rim = new THREE.Mesh(
+      new THREE.SphereGeometry(1, 30, 3, 0, Math.PI * 2, Math.PI * 0.55, Math.PI * 0.05),
+      materials.helmetTrim,
+    );
+    rim.scale.set(HX * 1.006, HY * 1.006, HZ * 1.006);
+    helmet.add(rim);
+
+    // Vents: dark slots 0,25 % over the shell, following its curve. They run
+    // along the meridians, so each one goes from the brow over the crown to
+    // the back — the long channels of a road helmet, not painted stripes.
     const vents: Array<[number, number, number, number]> = [
-      [-Math.PI / 2 - 0.23, 0.08, 0.24, 0.15],
-      [-Math.PI / 2, 0.085, 0.22, 0.18],
-      [-Math.PI / 2 + 0.23, 0.08, 0.24, 0.15],
-      [Math.PI / 2 - 0.2, 0.075, 0.27, 0.13],
-      [Math.PI / 2, 0.08, 0.25, 0.15],
-      [Math.PI / 2 + 0.2, 0.075, 0.27, 0.13],
-      [0, 0.08, 0.34, 0.11],
-      [Math.PI, 0.08, 0.34, 0.11],
+      [-Math.PI / 2 - 0.34, 0.14, 0.22, 0.3],
+      [-Math.PI / 2 + 0.34, 0.14, 0.22, 0.3],
+      [Math.PI / 2 - 0.34, 0.14, 0.22, 0.3],
+      [Math.PI / 2 + 0.34, 0.14, 0.22, 0.3],
+      [Math.PI / 2, 0.12, 0.18, 0.22],
+      [0, 0.12, 0.32, 0.18],
+      [Math.PI, 0.12, 0.32, 0.18],
     ];
     for (const [phi, width, thetaStart, thetaLength] of vents) {
       const vent = new THREE.Mesh(
-        new THREE.SphereGeometry(
-          0.104 * 1.003,
-          3,
-          6,
-          phi - width / 2,
-          width,
-          thetaStart * Math.PI,
-          thetaLength * Math.PI,
-        ),
+        new THREE.SphereGeometry(1.0025, 3, 6, phi - width / 2, width, thetaStart * Math.PI, thetaLength * Math.PI),
         materials.tire,
       );
-      vent.scale.set(...shellScale);
+      vent.scale.set(HX, HY, HZ);
       helmet.add(vent);
     }
 
-    const lip = ball(0.046, materials.helmetTrim, 14);
-    lip.scale.set(1.18, 0.13, 0.5);
-    lip.position.set(0, 0.0, -0.088);
-    helmet.add(lip);
+    // Aero tail: the shell stretches a couple of centimetres behind the nape.
+    const tail = ball(1, materials.helmet, 14);
+    tail.scale.set(0.058, 0.026, 0.036);
+    tail.position.set(0, 0.004, 0.1);
+    helmet.add(tail);
 
-    // Chin straps: down in front of the ear, then under the jaw to the buckle.
+    // Chin straps: from under the shell, down in front of the ear, then under
+    // the jaw to the buckle.
     for (const side of [-1, 1]) {
       helmet.add(
         tube(
-          new THREE.Vector3(side * 0.076, -0.02, -0.028),
-          new THREE.Vector3(side * 0.066, -0.062, -0.032),
+          new THREE.Vector3(side * 0.08, -0.026, -0.026),
+          new THREE.Vector3(side * 0.064, -0.062, -0.032),
           0.0032,
           0.003,
           materials.tire,
           6,
         ),
         tube(
-          new THREE.Vector3(side * 0.066, -0.062, -0.032),
+          new THREE.Vector3(side * 0.064, -0.062, -0.032),
           new THREE.Vector3(side * 0.04, -0.096, -0.048),
           0.003,
           0.0026,
@@ -852,21 +869,36 @@ export class Cyclist {
         .clone()
         .lerp(hand, 0.52)
         .add(new THREE.Vector3(side * 0.05, -0.055, 0.015));
-      // The deltoid blends the arm into the shoulder, the arm itself stays slim.
-      const deltoid = ball(0.062, materials.jersey, 14);
-      deltoid.scale.set(1, 0.9, 1);
+      // The deltoid blends the arm into the shoulder. The sleeve is a short
+      // straight tube cut square above the elbow, the skin shows from there: a
+      // jersey sleeve that runs down to the elbow and tapers reads as a shirt.
+      // The shoulder is the rounded end of the sleeve: same radius, so the two
+      // meet at a circle instead of cutting each other in a jagged line.
+      const deltoid = ball(0.055, materials.jersey, 14);
       deltoid.position.copy(shoulderSide);
-      const upperArm = limb(0.046, 0.04, materials.jersey, 12);
+      const sleeveEnd = shoulderSide.clone().lerp(elbow, 0.42);
+      const sleeve = limb(0.055, 0.055, materials.jersey, 12);
+      const upperArm = limb(0.045, 0.038, materials.skin, 12);
       const foreArm = limb(0.038, 0.031, materials.skin, 12);
-      setLimb(upperArm, shoulderSide, elbow);
+      setLimb(sleeve, shoulderSide, sleeveEnd);
+      setLimb(upperArm, sleeveEnd, elbow);
       setLimb(foreArm, elbow, hand);
-      const joint = ball(0.042, materials.jersey);
+      const joint = ball(0.04, materials.skin);
       joint.position.copy(elbow);
       const glove = ball(0.038, materials.shorts);
       glove.scale.set(1, 0.8, 1.3);
       glove.position.copy(hand);
-      this.leanGroup.add(deltoid, upperArm, foreArm, joint, glove);
-      this.arms.push({ side, shoulder: shoulderSide, hand, deltoid, upper: upperArm, fore: foreArm, joint });
+      this.leanGroup.add(deltoid, sleeve, upperArm, foreArm, joint, glove);
+      this.arms.push({
+        side,
+        shoulder: shoulderSide,
+        hand,
+        deltoid,
+        sleeve,
+        upper: upperArm,
+        fore: foreArm,
+        joint,
+      });
     }
 
     // Legs: shorts down to mid-thigh, then skin, socks and shoes on the pedals.
@@ -995,7 +1027,8 @@ export class Cyclist {
         .clone()
         .lerp(arm.hand, 0.52)
         .add(new THREE.Vector3(arm.side * 0.05, -0.055, 0.015));
-      setLimb(arm.upper, shoulder, elbow);
+      setLimb(arm.sleeve, shoulder, shoulder.clone().lerp(elbow, 0.42));
+      setLimb(arm.upper, shoulder.clone().lerp(elbow, 0.42), elbow);
       setLimb(arm.fore, elbow, arm.hand);
       arm.joint.position.copy(elbow);
     }

@@ -21,6 +21,7 @@ import { RouteGuide, routeToWorld } from './guide';
 import { HeightField } from './height';
 import {
   addDays,
+  fetchIcuAthlete,
   fetchIcuEvents,
   IcuEvent,
   ICU_KEY_STORAGE,
@@ -191,6 +192,7 @@ function boot(): void {
       if (tab === 'rider') showRiderPreview();
     },
     onRider: (profile) => applyRider(profile),
+    onIcuAthlete: () => void pullIcuAthlete(),
     onIcuConnect: (key) => {
       icuKey = key.trim();
       writeIcuKey(icuKey);
@@ -921,6 +923,47 @@ function icuWeekLabel(start: Date): string {
   const from = start.toLocaleDateString('fr-FR', { day: 'numeric', month: 'short' });
   const to = end.toLocaleDateString('fr-FR', { day: 'numeric', month: 'short', year: 'numeric' });
   return `Semaine du ${from} au ${to}`;
+}
+
+/**
+ * intervals.icu already knows the athlete's FTP, max heart rate and weight: one
+ * tap in the Utilisateur tab fills them from there, instead of typing them
+ * twice. Nothing is written to intervals.icu, the key stays on the phone.
+ */
+async function pullIcuAthlete(): Promise<void> {
+  if (!icuKey) {
+    ui.setAthleteStatus(
+      'Connecte d’abord intervals.icu dans l’onglet Connexions : la clé reste sur cet appareil.',
+    );
+    return;
+  }
+  ui.setAthleteStatus('Lecture du profil intervals.icu…');
+  try {
+    const athlete = await fetchIcuAthlete(icuKey);
+    const next = { ...riderProfile };
+    const parts: string[] = [];
+    if (athlete.ftp) {
+      next.ftpW = athlete.ftp;
+      parts.push(`FTP ${athlete.ftp} W`);
+    }
+    if (athlete.maxHr) {
+      next.fcMax = athlete.maxHr;
+      parts.push(`FC max ${athlete.maxHr} bpm`);
+    }
+    if (athlete.weightKg) {
+      next.weightKg = athlete.weightKg;
+      parts.push(`${athlete.weightKg} kg`);
+    }
+    if (parts.length === 0) {
+      ui.setAthleteStatus('intervals.icu n’a pas ces valeurs : règle-les à la main.');
+      return;
+    }
+    applyRider(next);
+    ui.setAthleteStatus(`Repris d’intervals.icu : ${parts.join(', ')}.`);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    ui.setAthleteStatus(`Profil non lu : ${message}. Vérifie la clé et la connexion.`);
+  }
 }
 
 /** Read the week displayed in the Connexions tab from intervals.icu. */

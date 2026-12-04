@@ -900,6 +900,54 @@ code {
   color: var(--accent);
 }
 
+/* Cycliste / Utilisateur, sous l'aperçu 3D. */
+.rider-subtabs {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+  margin: 8px 0 4px;
+}
+
+.rider-subtabs button {
+  font-size: 12px;
+  padding: 8px 6px;
+  min-height: 36px;
+}
+
+.rider-subtabs button.on {
+  background: rgba(182, 242, 74, 0.18);
+  border-color: rgba(182, 242, 74, 0.6);
+  color: var(--accent);
+}
+
+.rider-zones {
+  margin-top: 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--panel-b);
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.04);
+}
+
+.rider-zones b {
+  display: block;
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--dim);
+  margin-bottom: 4px;
+}
+
+.rider-zones ul {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 2px 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 12px;
+  color: var(--fg);
+}
+
 /* ---------------------- personnalisation (accueil) ---------------------- */
 
 /* Le cycliste tourne sous le doigt : aucune gestuelle du navigateur ne doit

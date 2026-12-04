@@ -14,7 +14,7 @@ import {
   IcuEvent,
   plainDescription,
 } from './intervals';
-import { RiderProfile, WHEEL_SIZES } from './rider';
+import { hrZones, RiderProfile } from './rider';
 import { buildWorkout, formatStepDuration, formatStepPower } from './workout';
 
 export type ChoiceSide = 'left' | 'straight' | 'right' | 'uturn';
@@ -124,6 +124,8 @@ export interface UiHandlers {
   onMapToggle(collapsed: boolean): void;
   onTab(tab: 'ride' | 'link' | 'settings' | 'rider'): void;
   onRider(profile: RiderProfile): void;
+  /** Fill FTP, max HR and weight from intervals.icu. */
+  onIcuAthlete(): void;
   onIcuConnect(key: string): void;
   onIcuForget(): void;
   onIcuWeek(delta: number): void;
@@ -227,9 +229,19 @@ export class Ui {
   private rdShoes = must<HTMLInputElement>('rd-shoes');
   private rdFrame = must<HTMLInputElement>('rd-frame');
   private rdRim = must<HTMLInputElement>('rd-rim');
-  private rdWheel = must<HTMLSelectElement>('rd-wheel');
   private rdRimDepth = must<HTMLInputElement>('rd-rimdepth');
   private rdRimDepthVal = must('rd-rimdepth-val');
+  private rdFtp = must<HTMLInputElement>('rd-ftp');
+  private rdFtpVal = must('rd-ftp-val');
+  private rdFcMax = must<HTMLInputElement>('rd-fcmax');
+  private rdFcMaxVal = must('rd-fcmax-val');
+  private rdZones = must('rd-zones');
+  private rdIcuNote = must('rd-icu-note');
+  /** The wheel size stays in the profile but is no longer chosen by hand. */
+  private wheelSize = '700x25';
+  private riderSubtabs = must('rider-subtabs');
+  private riderCyclist = must('rider-cyclist');
+  private riderUser = must('rider-user');
 
   private toastEl = must('toast');
   private toastTimer: number | null = null;
@@ -248,6 +260,7 @@ export class Ui {
     this.bindSimBar();
     this.bindSettings();
     this.bindConnections();
+    this.bindRiderTabs();
     this.bindRiderForm();
     this.bindChrome();
     this.setTurns(false, null);
@@ -788,13 +801,21 @@ export class Ui {
 
   // ------------------------------------------------------ personnalisation
 
+  /** Cycliste / Utilisateur: two panes under the same 3D preview. */
+  private bindRiderTabs(): void {
+    this.riderSubtabs.addEventListener('click', (event) => {
+      const target = (event.target as HTMLElement).closest('button');
+      const tab = target?.dataset.riderTab;
+      if (!tab) return;
+      for (const button of Array.from(this.riderSubtabs.children)) {
+        button.classList.toggle('on', button === target);
+      }
+      this.riderCyclist.classList.toggle('hidden', tab !== 'cyclist');
+      this.riderUser.classList.toggle('hidden', tab !== 'user');
+    });
+  }
+
   private bindRiderForm(): void {
-    for (const size of WHEEL_SIZES) {
-      const option = document.createElement('option');
-      option.value = size.id;
-      option.textContent = size.label;
-      this.rdWheel.append(option);
-    }
     const update = () => this.handlers.onRider(this.readRider());
     this.rdWeight.addEventListener('input', () => {
       this.rdWeightVal.textContent = this.rdWeight.value;
@@ -802,6 +823,15 @@ export class Ui {
     });
     this.rdHeight.addEventListener('input', () => {
       this.rdHeightVal.textContent = this.rdHeight.value;
+      update();
+    });
+    this.rdFtp.addEventListener('input', () => {
+      this.rdFtpVal.textContent = this.rdFtp.value;
+      update();
+    });
+    this.rdFcMax.addEventListener('input', () => {
+      this.rdFcMaxVal.textContent = this.rdFcMax.value;
+      this.paintZones(Number(this.rdFcMax.value));
       update();
     });
     this.rdRimDepth.addEventListener('input', () => {
@@ -818,20 +848,33 @@ export class Ui {
     ]) {
       input.addEventListener('input', update);
     }
-    this.rdWheel.addEventListener('change', update);
+    must('rd-icu').addEventListener('click', () => this.handlers.onIcuAthlete());
+    this.paintZones(Number(this.rdFcMax.value));
+  }
+
+  /** The five zones, as cutting the max heart rate into 50 → 100 % bands. */
+  private paintZones(fcMax: number): void {
+    this.rdZones.replaceChildren();
+    for (const zone of hrZones(fcMax)) {
+      const item = document.createElement('li');
+      item.textContent = `${zone.name} · ${zone.low}–${zone.high} bpm`;
+      this.rdZones.append(item);
+    }
   }
 
   readRider(): RiderProfile {
     return {
       weightKg: Number(this.rdWeight.value),
       heightCm: Number(this.rdHeight.value),
+      ftpW: Number(this.rdFtp.value),
+      fcMax: Number(this.rdFcMax.value),
       jersey: this.rdJersey.value,
       shorts: this.rdShorts.value,
       socks: this.rdSocks.value,
       shoes: this.rdShoes.value,
       frame: this.rdFrame.value,
       rim: this.rdRim.value,
-      wheelSize: this.rdWheel.value,
+      wheelSize: this.wheelSize,
       rimDepthMm: Number(this.rdRimDepth.value),
     };
   }
@@ -842,15 +885,24 @@ export class Ui {
     this.rdWeightVal.textContent = String(profile.weightKg);
     this.rdHeight.value = String(profile.heightCm);
     this.rdHeightVal.textContent = String(profile.heightCm);
+    this.rdFtp.value = String(profile.ftpW);
+    this.rdFtpVal.textContent = String(profile.ftpW);
+    this.rdFcMax.value = String(profile.fcMax);
+    this.rdFcMaxVal.textContent = String(profile.fcMax);
+    this.wheelSize = profile.wheelSize;
     this.rdJersey.value = profile.jersey;
     this.rdShorts.value = profile.shorts;
     this.rdSocks.value = profile.socks;
     this.rdShoes.value = profile.shoes;
     this.rdFrame.value = profile.frame;
     this.rdRim.value = profile.rim;
-    this.rdWheel.value = profile.wheelSize;
     this.rdRimDepth.value = String(profile.rimDepthMm);
     this.rdRimDepthVal.textContent = String(profile.rimDepthMm);
+    this.paintZones(profile.fcMax);
+  }
+
+  setAthleteStatus(text: string): void {
+    this.rdIcuNote.textContent = text;
   }
 
   /** Summary of the imported GPX track, or the default hint when none is loaded. */
