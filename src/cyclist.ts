@@ -25,8 +25,10 @@ const UP = new THREE.Vector3(0, 1, 0);
 
 // --- Bike, in metres (700 × 25 reference) -----------------------------------
 const BOTTOM_BRACKET = new THREE.Vector3(0, 0.272, 0.14);
-const SADDLE = new THREE.Vector3(0, 0.95, 0.345);
-const SEAT_TOP = new THREE.Vector3(0, 0.925, 0.325);
+const SADDLE = new THREE.Vector3(0, 0.95, 0.364);
+// Compact frame like the build in the photo: the seat tube stops low and the
+// post is left showing for about ten centimetres.
+const SEAT_TOP = new THREE.Vector3(0, 0.848, 0.33);
 const HEAD_TUBE_BOTTOM = new THREE.Vector3(0, 0.685, -0.375);
 const HEAD_TUBE_TOP = new THREE.Vector3(0, 0.855, -0.323);
 /** Hoods: 7 cm under the saddle, 0,75 m in front of it — a road position. */
@@ -44,7 +46,9 @@ const SHIN = 0.45;
  * length): narrow at the waist, wide at the chest, closing on the trapezius.
  */
 const TORSO_PROFILE: Array<[number, number]> = [
-  [0.058, 0.0],
+  // The jersey closes to a point at the hip, inside the shorts: a wider ring
+  // there showed as a red lip sticking out of the waistband.
+  [0.03, 0.0],
   [0.106, 0.05],
   [0.1, 0.2],
   [0.118, 0.4],
@@ -55,10 +59,10 @@ const TORSO_PROFILE: Array<[number, number]> = [
 ];
 /** The shorts share the same profile up to the jersey hem, lower down. */
 const SHORTS_PROFILE: Array<[number, number]> = [
-  [0.04, 0.0],
-  [0.104, 0.05],
-  [0.109, 0.13],
-  [0.11, 0.22],
+  [0.045, 0.0],
+  [0.112, 0.05],
+  [0.116, 0.13],
+  [0.118, 0.22],
 ];
 const HEM = 0.22;
 
@@ -80,6 +84,10 @@ export interface CyclistMaterials {
   helmetTrim: THREE.MeshStandardMaterial;
   glasses: THREE.MeshStandardMaterial;
   hair: THREE.MeshStandardMaterial;
+  /** Black anodised parts: post, cranks, calipers, mount, bottles. */
+  black: THREE.MeshStandardMaterial;
+  /** Bar tape and hoods. */
+  tape: THREE.MeshStandardMaterial;
   chain: THREE.MeshStandardMaterial;
 }
 
@@ -141,6 +149,8 @@ function makeMaterials(profile: RiderProfile): CyclistMaterials {
     helmetTrim: new THREE.MeshStandardMaterial({ color: 0xeef1f6, roughness: 0.3, metalness: 0.05 }),
     glasses: new THREE.MeshStandardMaterial({ color: 0x141a20, roughness: 0.16, metalness: 0.6 }),
     hair: new THREE.MeshStandardMaterial({ color: 0x2b2119, roughness: 0.92 }),
+    black: new THREE.MeshStandardMaterial({ color: 0x14171c, roughness: 0.42, metalness: 0.4 }),
+    tape: new THREE.MeshStandardMaterial({ color: 0x101318, roughness: 0.95, metalness: 0.02 }),
     chain: new THREE.MeshStandardMaterial({ color: 0x9099a3, roughness: 0.42, metalness: 0.6 }),
   };
 }
@@ -309,6 +319,19 @@ function makeWheel(
   valve.position.set(0, rimRadius - depth - 0.012, 0);
   spin.add(valve);
 
+  // Disc: a steel rotor on the non-drive side, turning with the wheel.
+  const rotor = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.075, 0.075, 0.0025, 30),
+    materials.chain,
+  );
+  rotor.rotation.z = Math.PI / 2;
+  rotor.position.x = -0.052;
+  spin.add(rotor);
+  const spider = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.032, 0.006, 16), materials.black);
+  spider.rotation.z = Math.PI / 2;
+  spider.position.x = -0.052;
+  spin.add(spider);
+
   return { spin, mesh: root };
 }
 
@@ -316,10 +339,29 @@ function makeWheel(
 function makeHandlebar(materials: CyclistMaterials): THREE.Group {
   const bar = new THREE.Group();
 
-  const top = new THREE.Mesh(new THREE.CylinderGeometry(0.013, 0.013, 0.4, 10), materials.frame);
-  top.rotation.z = Math.PI / 2;
-  top.position.copy(HANDLEBAR);
-  bar.add(top);
+  // Black bar tape on the tops, either side of the stem clamp, and on the
+  // drops: the bar itself is only bare at the clamp.
+  for (const side of [-1, 1]) {
+    const top = new THREE.Mesh(new THREE.CylinderGeometry(0.0165, 0.0165, 0.15, 10), materials.tape);
+    top.rotation.z = Math.PI / 2;
+    top.position.copy(HANDLEBAR).add(new THREE.Vector3(side * 0.112, 0, 0));
+    bar.add(top);
+  }
+  const clamp = new THREE.Mesh(new THREE.CylinderGeometry(0.019, 0.019, 0.07, 12), materials.black);
+  clamp.rotation.z = Math.PI / 2;
+  clamp.position.copy(HANDLEBAR);
+  bar.add(clamp);
+
+  // Out-front GPS mount with its head unit, ahead of the clamp.
+  const mount = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.012, 0.07), materials.black);
+  mount.position.set(0, HANDLEBAR.y + 0.013, HANDLEBAR.z - 0.055);
+  const unit = new THREE.Mesh(new THREE.BoxGeometry(0.062, 0.024, 0.088), materials.black);
+  unit.position.set(0, HANDLEBAR.y + 0.03, HANDLEBAR.z - 0.115);
+  unit.rotation.x = -0.1;
+  const screen = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.0025, 0.072), materials.glasses);
+  screen.position.set(0, HANDLEBAR.y + 0.042, HANDLEBAR.z - 0.113);
+  screen.rotation.x = -0.1;
+  bar.add(mount, unit, screen);
 
   for (const side of [-1, 1]) {
     const points = [
@@ -331,10 +373,10 @@ function makeHandlebar(materials: CyclistMaterials): THREE.Group {
       new THREE.Vector3(side * 0.19, HANDLEBAR.y - 0.185, HANDLEBAR.z + 0.02),
     ];
     const curve = new THREE.CatmullRomCurve3(points);
-    bar.add(new THREE.Mesh(new THREE.TubeGeometry(curve, 22, 0.012, 8, false), materials.frame));
+    bar.add(new THREE.Mesh(new THREE.TubeGeometry(curve, 22, 0.0135, 8, false), materials.tape));
 
     // Hoods and brake levers, where the hands actually rest.
-    const hood = new THREE.Mesh(new THREE.BoxGeometry(0.036, 0.032, 0.1), materials.tire);
+    const hood = new THREE.Mesh(new THREE.BoxGeometry(0.036, 0.032, 0.1), materials.tape);
     hood.position.set(side * 0.198, HANDLEBAR.y + 0.028, HANDLEBAR.z - 0.05);
     bar.add(hood);
     const lever = tube(
@@ -342,12 +384,23 @@ function makeHandlebar(materials: CyclistMaterials): THREE.Group {
       new THREE.Vector3(side * 0.2, HANDLEBAR.y - 0.1, HANDLEBAR.z - 0.12),
       0.006,
       0.005,
-      materials.rim,
+      materials.black,
       6,
     );
     bar.add(lever);
   }
   return bar;
+}
+
+/** One arm, kept so it can be re-aimed when the rider stands up. */
+interface ArmBone {
+  side: number;
+  shoulder: THREE.Vector3;
+  hand: THREE.Vector3;
+  deltoid: THREE.Mesh;
+  upper: THREE.Mesh;
+  fore: THREE.Mesh;
+  joint: THREE.Mesh;
 }
 
 export class Cyclist {
@@ -361,6 +414,10 @@ export class Cyclist {
   private frontWheel: THREE.Group;
   private crank = new THREE.Group();
   private pedals: THREE.Group[] = [];
+  /** Upper body, pivoted on the hip so the rider can stand up. */
+  private upper = new THREE.Group();
+  private arms: ArmBone[] = [];
+  private stand = 0;
 
   private thighs: THREE.Mesh[] = [];
   private thighLows: THREE.Mesh[] = [];
@@ -411,9 +468,21 @@ export class Cyclist {
       tube(BOTTOM_BRACKET, HEAD_TUBE_BOTTOM, 0.03, 0.024, materials.frame),
       tube(SEAT_TOP, HEAD_TUBE_TOP, 0.02, 0.019, materials.frame),
       tube(HEAD_TUBE_BOTTOM, HEAD_TUBE_TOP, 0.027, 0.027, materials.frame),
-      // Seat post, a darker sleeve under the saddle.
-      tube(new THREE.Vector3(0, 0.85, 0.29), SADDLE, 0.012, 0.011, materials.frameDark),
     );
+    // Seat post, in black, with its clamp: the compact frame leaves it visible.
+    const seatPost = tube(
+      new THREE.Vector3(0, 0.826, 0.323),
+      SADDLE,
+      0.0145,
+      0.0135,
+      materials.black,
+    );
+    const postClamp = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.019, 0.019, 0.03, 12),
+      materials.black,
+    );
+    postClamp.position.set(0, 0.862, 0.334);
+    this.leanGroup.add(seatPost, postClamp);
     for (const side of [-1, 1]) {
       this.leanGroup.add(
         tube(
@@ -449,22 +518,41 @@ export class Cyclist {
         materials.frame,
       ),
     );
+    // Disc-brake calipers, fixed on the fork blade and on the chainstay.
+    for (const [hub, dz] of [
+      [frontHub, -0.05],
+      [rearHub, 0.03],
+    ] as const) {
+      const caliper = new THREE.Mesh(
+        new THREE.BoxGeometry(0.024, 0.06, 0.04),
+        materials.black,
+      );
+      caliper.position.set(-0.062, hub.y + 0.07, hub.z + dz);
+      this.leanGroup.add(caliper);
+    }
 
     // --- Saddle ----------------------------------------------------------
-    const saddle = ball(0.078, materials.shorts, 16);
+    const saddle = ball(0.078, materials.black, 16);
     saddle.scale.set(0.9, 0.34, 1.85);
     saddle.position.copy(SADDLE).add(new THREE.Vector3(0, 0.03, -0.02));
     this.leanGroup.add(saddle);
 
     // --- Cockpit ---------------------------------------------------------
     this.leanGroup.add(makeHandlebar(materials));
-    this.leanGroup.add(tube(HEAD_TUBE_TOP, HANDLEBAR, 0.015, 0.014, materials.frameDark));
+    this.leanGroup.add(tube(HEAD_TUBE_TOP, HANDLEBAR, 0.015, 0.014, materials.black));
 
     // --- Drivetrain ------------------------------------------------------
-    const chainring = new THREE.Mesh(new THREE.TorusGeometry(0.1, 0.008, 5, 26), materials.chain);
-    chainring.rotation.y = Math.PI / 2;
+    // Black crankset: a solid ring with only the teeth left in bare steel.
+    const chainring = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.092, 0.092, 0.004, 26),
+      materials.black,
+    );
+    chainring.rotation.z = Math.PI / 2;
     chainring.position.set(0.048, BOTTOM_BRACKET.y, BOTTOM_BRACKET.z);
-    this.leanGroup.add(chainring);
+    const teeth = new THREE.Mesh(new THREE.TorusGeometry(0.098, 0.005, 5, 30), materials.chain);
+    teeth.rotation.y = Math.PI / 2;
+    teeth.position.set(0.048, BOTTOM_BRACKET.y, BOTTOM_BRACKET.z);
+    this.leanGroup.add(chainring, teeth);
 
     const cassette = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.045, 0.035, 16), materials.chain);
     cassette.rotation.z = Math.PI / 2;
@@ -490,18 +578,36 @@ export class Cyclist {
       ),
     );
 
-    // Bottle on the down tube, in the kit's colour.
-    const bottle = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.032, 0.17, 14), materials.jersey);
-    const bottleAt = BOTTOM_BRACKET.clone().lerp(HEAD_TUBE_BOTTOM, 0.45);
-    bottle.position.copy(bottleAt).add(new THREE.Vector3(0.05, 0.06, -0.02));
-    bottle.rotation.z = 0.18;
-    bottle.rotation.x = -0.42;
-    this.leanGroup.add(bottle);
-    const cap = new THREE.Mesh(new THREE.CylinderGeometry(0.024, 0.028, 0.03, 12), materials.tire);
-    cap.position.copy(bottle.position).add(new THREE.Vector3(-0.045, 0.082, 0.028));
-    cap.rotation.z = 0.18;
-    cap.rotation.x = -0.42;
-    this.leanGroup.add(cap);
+    // Two black bottles in their cages, on the down tube and the seat tube.
+    const bottles: Array<{ at: THREE.Vector3; tilt: number; lean: number }> = [
+      {
+        at: BOTTOM_BRACKET.clone()
+          .lerp(HEAD_TUBE_BOTTOM, 0.45)
+          .add(new THREE.Vector3(0.05, 0.06, -0.02)),
+        tilt: -0.42,
+        lean: 0.18,
+      },
+      {
+        at: BOTTOM_BRACKET.clone()
+          .lerp(SEAT_TOP, 0.52)
+          .add(new THREE.Vector3(-0.052, 0.02, 0.005)),
+        tilt: 0.3,
+        lean: -0.16,
+      },
+    ];
+    for (const { at, tilt, lean } of bottles) {
+      const holder = new THREE.Group();
+      holder.position.copy(at);
+      holder.rotation.set(tilt, 0, lean);
+      const bottle = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.032, 0.17, 14), materials.sole);
+      const cap = new THREE.Mesh(new THREE.CylinderGeometry(0.024, 0.028, 0.03, 12), materials.tape);
+      cap.position.y = 0.098;
+      const cage = new THREE.Mesh(new THREE.TorusGeometry(0.036, 0.0035, 4, 18), materials.chain);
+      cage.rotation.x = Math.PI / 2;
+      cage.position.y = -0.02;
+      holder.add(bottle, cap, cage);
+      this.leanGroup.add(holder);
+    }
 
     // --- Crank and pedals ------------------------------------------------
     // The arms live in the crank group and turn with it; the pedals are set at
@@ -511,7 +617,7 @@ export class Cyclist {
     this.leanGroup.add(this.crank);
     for (const side of [-1, 1]) {
       const sign = side;
-      const arm = new THREE.Mesh(new THREE.BoxGeometry(0.017, CRANK_RADIUS, 0.026), materials.chain);
+      const arm = new THREE.Mesh(new THREE.BoxGeometry(0.017, CRANK_RADIUS, 0.026), materials.black);
       arm.position.set(side * 0.085, (sign * CRANK_RADIUS) / 2, 0);
       this.crank.add(arm);
 
@@ -532,17 +638,25 @@ export class Cyclist {
     const torsoDir = new THREE.Vector3().subVectors(torsoTop, HIP).normalize();
     const shoulderJoint = body(0, 1.335, -0.1);
 
+    // Everything above the hips is one group pivoted on the hip: standing up is
+    // a lift and a rock of this group, the legs staying solved by IK.
+    this.upper.position.copy(HIP);
+    const upperInner = new THREE.Group();
+    upperInner.position.copy(HIP).multiplyScalar(-1);
+    this.upper.add(upperInner);
+    this.leanGroup.add(this.upper);
+
     // One continuous shell for the shorts, one for the jersey: same profile at
     // the hem, so the body has no seam and no tube-and-ball look.
     const shorts = shell(SHORTS_PROFILE, materials.shorts, torsoLength);
     shorts.position.copy(HIP);
     shorts.quaternion.setFromUnitVectors(UP, torsoDir);
-    this.leanGroup.add(shorts);
+    upperInner.add(shorts);
 
     const torso = shell(TORSO_PROFILE, materials.jersey, torsoLength, 0.002);
     torso.position.copy(HIP);
     torso.quaternion.setFromUnitVectors(UP, torsoDir);
-    this.leanGroup.add(torso);
+    upperInner.add(torso);
 
     // Jersey hem and chest band, both following the oval and the curve of the
     // torso: sitting on the hip axis, they would float off the chest.
@@ -552,17 +666,15 @@ export class Cyclist {
         .addScaledVector(torsoDir, torsoLength * fraction)
         .addScaledVector(backAxis, spineOffset(fraction) * SHELL_DEPTH);
 
-    const hem = new THREE.Mesh(new THREE.TorusGeometry(0.103, 0.0075, 6, 24), materials.jerseyDark);
-    hem.position.copy(onSpine(HEM));
-    hem.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), torsoDir);
-    hem.scale.set(1.04, SHELL_DEPTH, 1);
-    this.leanGroup.add(hem);
+    // No hem ring: the shorts are a touch wider than the jersey, so the change
+    // of colour already marks the waist, and a ring there stuck out as a flap.
+    void HEM;
 
     const band = new THREE.Mesh(new THREE.TorusGeometry(0.138, 0.01, 6, 26), materials.jerseyDark);
     band.position.copy(onSpine(0.62));
     band.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), torsoDir);
     band.scale.set(1.04, SHELL_DEPTH, 1);
-    this.leanGroup.add(band);
+    upperInner.add(band);
 
     // Rear pocket panel: a shallow curved shell on the back of the jersey, the
     // rider being mostly seen from behind in the ride.
@@ -572,18 +684,18 @@ export class Cyclist {
     );
     pockets.position.copy(onSpine(0.26));
     pockets.quaternion.setFromUnitVectors(UP, torsoDir);
-    this.leanGroup.add(pockets);
+    upperInner.add(pockets);
 
     // Neck, head, helmet, glasses. The face is a few volumes (skull, jaw, chin,
     // cheekbones, nose, ears) rather than one ball, so it holds up in the
     // preview where the camera can come within two metres of the head.
     const neckBase = HIP.clone().addScaledVector(torsoDir, torsoLength * 0.9);
     const neckTop = body(0, 1.47, -0.21);
-    this.leanGroup.add(tube(neckBase, neckTop, 0.062, 0.05, materials.skin, 12));
+    upperInner.add(tube(neckBase, neckTop, 0.062, 0.05, materials.skin, 12));
 
     const head = new THREE.Group();
     head.position.copy(body(0, 1.49, -0.225));
-    this.leanGroup.add(head);
+    upperInner.add(head);
 
     const skull = ball(0.1, materials.skin, 20);
     skull.scale.set(0.95, 1.05, 1.02);
@@ -721,7 +833,9 @@ export class Cyclist {
     bridge.position.set(0, 0.004, -0.097);
     head.add(bridge);
 
-    // Arms: shoulder -> elbow -> hand resting on the hoods.
+    // Arms: shoulder -> elbow -> hand resting on the hoods. The bones are unit
+    // limbs re-aimed every frame, so the hands stay on the bar when the rider
+    // stands up and the shoulders rise above them.
     for (const side of [-1, 1]) {
       const shoulderSide = shoulderJoint
         .clone()
@@ -735,16 +849,17 @@ export class Cyclist {
       const deltoid = ball(0.062, materials.jersey, 14);
       deltoid.scale.set(1, 0.9, 1);
       deltoid.position.copy(shoulderSide);
-      this.leanGroup.add(deltoid);
-      this.leanGroup.add(tube(shoulderSide, elbow, 0.046, 0.04, materials.jersey, 12));
-      this.leanGroup.add(tube(elbow, hand, 0.038, 0.031, materials.skin, 12));
+      const upperArm = limb(0.046, 0.04, materials.jersey, 12);
+      const foreArm = limb(0.038, 0.031, materials.skin, 12);
+      setLimb(upperArm, shoulderSide, elbow);
+      setLimb(foreArm, elbow, hand);
       const joint = ball(0.042, materials.jersey);
       joint.position.copy(elbow);
-      this.leanGroup.add(joint);
       const glove = ball(0.038, materials.shorts);
       glove.scale.set(1, 0.8, 1.3);
       glove.position.copy(hand);
-      this.leanGroup.add(glove);
+      this.leanGroup.add(deltoid, upperArm, foreArm, joint, glove);
+      this.arms.push({ side, shoulder: shoulderSide, hand, deltoid, upper: upperArm, fore: foreArm, joint });
     }
 
     // Legs: shorts down to mid-thigh, then skin, socks and shoes on the pedals.
@@ -815,8 +930,16 @@ export class Cyclist {
   /**
    * @param distance total distance ridden (m) — drives wheels and cranks
    * @param leanTarget positive = leaning right
+   * @param standTarget 0 sitting, 1 out of the saddle
    */
-  update(dt: number, speed: number, distance: number, leanTarget: number, pitch: number): void {
+  update(
+    dt: number,
+    speed: number,
+    distance: number,
+    leanTarget: number,
+    pitch: number,
+    standTarget = 0,
+  ): void {
     this.distance = distance;
 
     const wheelAngle = -distance / this.wheelRadius;
@@ -827,16 +950,47 @@ export class Cyclist {
     const crankAngle = wheelAngle / GEAR_RATIO;
     this.crank.rotation.x = crankAngle;
 
+    // Out of the saddle: the hips lift over the pedals, the body rocks with each
+    // pedal stroke and the bike sways the other way.
+    this.stand = damp(this.stand, clamp(standTarget, 0, 1), 2.5, dt);
+    const rock = Math.sin(crankAngle) * 0.1 * this.stand;
+    const lift = 0.07 * this.stand;
+    const forward = 0.03 * this.stand;
+    const tilt = 0.14 * this.stand;
+    this.upper.position.set(HIP.x, HIP.y + lift, HIP.z - forward);
+    this.upper.rotation.set(tilt, 0, rock);
+    const shape = new THREE.Quaternion().setFromEuler(new THREE.Euler(tilt, 0, rock));
+    const shift = new THREE.Vector3(0, lift, -forward);
+    /** A body point once the rider has stood up: the hip is the pivot. */
+    const bodyPoint = (point: THREE.Vector3) =>
+      point.clone().sub(HIP).applyQuaternion(shape).add(HIP).add(shift);
+
     this.lean = damp(this.lean, clamp(leanTarget, -0.45, 0.45), 6, dt);
-    this.leanGroup.rotation.z = -this.lean;
+    this.leanGroup.rotation.z = -this.lean - rock * 0.35;
     this.roadPitch = damp(this.roadPitch, pitch, 5, dt);
     this.pitchGroup.rotation.x = this.roadPitch;
 
-    this.animateLegs(crankAngle);
+    // The hands stay on the hoods whatever the shoulders do.
+    for (const arm of this.arms) {
+      const shoulder = bodyPoint(arm.shoulder);
+      arm.deltoid.position.copy(shoulder);
+      const elbow = shoulder
+        .clone()
+        .lerp(arm.hand, 0.52)
+        .add(new THREE.Vector3(arm.side * 0.05, -0.055, 0.015));
+      setLimb(arm.upper, shoulder, elbow);
+      setLimb(arm.fore, elbow, arm.hand);
+      arm.joint.position.copy(elbow);
+    }
+
+    this.animateLegs(crankAngle, bodyPoint);
     void speed;
   }
 
-  private animateLegs(crankAngle: number): void {
+  private animateLegs(
+    crankAngle: number,
+    bodyPoint: (point: THREE.Vector3) => THREE.Vector3,
+  ): void {
     for (let i = 0; i < 2; i++) {
       const side = i === 0 ? -1 : 1;
       const phase = crankAngle + (side > 0 ? 0 : Math.PI);
@@ -851,7 +1005,7 @@ export class Cyclist {
 
       // Ankle above the pedal axle, the ball of the foot over it.
       const foot = new THREE.Vector3(pedalX, pedalY + 0.077, pedalZ + 0.035);
-      const hip = new THREE.Vector3(side * 0.092, HIP.y - 0.035, HIP.z - 0.02);
+      const hip = bodyPoint(new THREE.Vector3(side * 0.092, HIP.y - 0.035, HIP.z - 0.02));
       const knee = solveKnee(hip, foot, this.thighLength, this.shinLength);
 
       // Bib shorts end at mid-thigh, the rest of the leg is bare skin.

@@ -534,14 +534,19 @@ function loop(): void {
   const dt = Math.min(scene.tick(), 0.08);
 
   if (!started || !ride || !hf || !proj || !graph) {
-    scene.update(dt, {
-      x: 0,
-      z: 0,
-      bearing: 0,
-      altitude: 0,
-      grade: 0,
-      lean: 0,
-    }, false);
+    scene.update(
+      dt,
+      {
+        x: 0,
+        z: 0,
+        bearing: 0,
+        altitude: 0,
+        grade: 0,
+        lean: 0,
+        power: 0,
+      },
+      false,
+    );
     scene.render();
     return;
   }

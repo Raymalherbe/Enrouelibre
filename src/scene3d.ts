@@ -9,13 +9,23 @@ import { DetailLayer } from './details';
 import { DirectionOption } from './graph';
 import { HeightField } from './height';
 import { LandCover } from './landcover';
-import { LocalProjection } from './geo';
+import { clamp, LocalProjection } from './geo';
 import { RoadGraph } from './graph';
 import { BridgeLayer } from './bridges';
-import { RoadLayer } from './roads3d';
+import { ROAD_LIFT, RoadLayer } from './roads3d';
 import { TerrainLayer } from './terrain';
 import { RawWay, WorldData } from './osm';
 import { RidePose } from './ride';
+
+/**
+ * 0 sitting on the saddle, 1 out of the saddle: the rider stands for the steep
+ * ramps and for the big efforts, and sits again on the flat or when cruising.
+ */
+function standTarget(grade: number, power: number): number {
+  const slope = clamp((grade - 4) / 4, 0, 1);
+  const effort = clamp((power - 330) / 150, 0, 1);
+  return Math.max(slope, effort * 0.85);
+}
 
 export interface CameraSettings {
   distance: number;
@@ -349,7 +359,9 @@ export class Scene3D {
   }
 
   update(dt: number, pose: RidePose, running: boolean): void {
-    const y = pose.altitude + 0.02;
+    // The road ribbon is drawn above the DEM: the wheels stand on the asphalt,
+    // not on the terrain the asphalt hides.
+    const y = pose.altitude + ROAD_LIFT + 0.004;
     this.cyclist.group.position.set(pose.x, y, pose.z);
     this.cyclist.group.rotation.y = (-pose.bearing * Math.PI) / 180;
     this.cyclist.update(
@@ -358,12 +370,13 @@ export class Scene3D {
       this.lastDistance,
       pose.lean,
       Math.atan(pose.grade / 100),
+      standTarget(pose.grade, pose.power),
     );
 
-    this.shadowPlane.position.set(pose.x, y + 0.06, pose.z);
+    this.shadowPlane.position.set(pose.x, y, pose.z);
     this.shadowPlane.rotation.z = (-pose.bearing * Math.PI) / 180;
-    const groundForShadow = this.world?.hf.at(pose.x, pose.z) ?? y;
-    this.shadowPlane.position.y = groundForShadow + 0.08;
+    const groundForShadow = this.world?.hf.at(pose.x, pose.z) ?? pose.altitude;
+    this.shadowPlane.position.y = groundForShadow + ROAD_LIFT + 0.012;
 
     // Gestures glide, and the view comes back to the chase camera once the
     // fingers have been off the screen for a few seconds.

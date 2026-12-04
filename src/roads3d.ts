@@ -6,6 +6,13 @@ import { HeightField } from './height';
 import { RoadGraph, GraphEdge } from './graph';
 import { resamplePolyline } from './polyline';
 
+/**
+ * Height of the road ribbon above the terrain. The terrain mesh is built from
+ * the DEM as-is and the ribbon is lifted to stop it z-fighting; the bike has to
+ * stand on this surface, not on the raw DEM, or its wheels sink into the road.
+ */
+export const ROAD_LIFT = 0.22;
+
 const PAVED = new Set([
   'motorway',
   'trunk',
@@ -72,7 +79,7 @@ export class RoadLayer {
       let radius = 0;
       for (const id of node.edges) radius = Math.max(radius, graph.edges[id].width * 0.62);
       radius = Math.max(radius, 2.4);
-      this.addDisc(node.x, node.z, h + 0.2, radius, positions, colors, indices);
+      this.addDisc(node.x, node.z, h + ROAD_LIFT - 0.02, radius, positions, colors, indices);
     }
 
     if (positions.length === 0) return;
@@ -129,9 +136,9 @@ export class RoadLayer {
       const hC = hf.at(pts[i].x, pts[i].z);
       if (hL === null || hR === null || hC === null) continue;
 
-      positions.push(pts[i].x + nx * half, hL + 0.22, pts[i].z + nz * half);
+      positions.push(pts[i].x + nx * half, hL + ROAD_LIFT, pts[i].z + nz * half);
       colors.push(r, g, b);
-      positions.push(pts[i].x - nx * half, hR + 0.22, pts[i].z - nz * half);
+      positions.push(pts[i].x - nx * half, hR + ROAD_LIFT, pts[i].z - nz * half);
       colors.push(r * 0.97, g * 0.97, b * 0.97);
 
       if (i > 0) {

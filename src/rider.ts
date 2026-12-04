@@ -42,10 +42,10 @@ export const DEFAULT_RIDER: RiderProfile = {
   shorts: '#141a24',
   socks: '#f2f4f7',
   shoes: '#e6e9ee',
-  frame: '#1b1f24',
-  rim: '#b9c2cc',
+  frame: '#e7eaee',
+  rim: '#20242a',
   wheelSize: '700x25',
-  rimDepthMm: 30,
+  rimDepthMm: 45,
 };
 
 export const RIDER_STORAGE = 'enrouelibre.rider';

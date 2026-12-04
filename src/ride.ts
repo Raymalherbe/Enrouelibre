@@ -14,6 +14,8 @@ export interface RidePose {
   altitude: number;
   grade: number;
   lean: number;
+  /** Power being produced, in W: the rider stands up for the hard efforts. */
+  power: number;
 }
 
 export interface RideListener {
@@ -249,6 +251,7 @@ export class RideController {
       altitude: this.altitude,
       grade: this.grade,
       lean: this.lean,
+      power: this.physics.power,
     };
   }
 
@@ -435,6 +438,7 @@ export class RideController {
       altitude: this.altitude,
       grade: this.grade,
       lean: this.lean,
+      power: this.physics.power,
     };
   }
 

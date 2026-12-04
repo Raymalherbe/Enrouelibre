@@ -68,11 +68,19 @@ sans reconstruire le modèle, et la géométrie (taille, roue) n'est reconstruit
 qu'au plus toutes les 70 ms, une fois les événements du curseur regroupés.
 L'aperçu continue donc de tourner pendant qu'on fait glisser un curseur.
 
+Le vélo roule sur la **surface visible de la chaussée** : les rubans de route sont
+posés 22 cm au-dessus du MNT pour ne pas clignoter avec lui, et les roues sont
+placées sur ce niveau-là, plus bas dans le terrain.
+
 Le coureur est dessiné d'une seule pièce du bassin aux épaules (profil de
 révolution, maillot et cuissard sur la même silhouette), assis sur une selle,
 les mains sur les cocottes ; le vélo reprend les cotes d'un vrai vélo de route
-(empattement 0,99 m, bases 0,405 m, boîtier 27 cm, cintre course, plateau et
-chaîne), les pédales restant à plat sous les chaussures.
+(empattement 0,99 m, bases 0,405 m, boîtier 27 cm, cadre compact à tige de selle
+visible, cintre course à ruban noir, freins à disque, compteur déporté, plateau
+et chaîne), les pédales restant à plat sous les chaussures. Le coureur se met
+**en danseuse** dans les rampes au-delà de 4 % et sur les efforts au-delà de
+330 W : les hanches se lèvent au-dessus de la selle, le corps balance au rythme
+des pédales et la main reste sur les cocottes.
 
 L'onglet **Connexions** relie **intervals.icu** avec une clé API personnelle et
 ouvre son calendrier : la séance du jour, les autres jours de la semaine (◀ ▶,
@@ -108,7 +116,7 @@ En arrivant à 60 % du rayon, la zone suivante est automatiquement rechargée
 | Pincement | deux doigts sur la vue 3D : les écarter rapproche la caméra du cycliste (les serrer l'éloigne), les tourner fait aussi le tour du cycliste. |
 | ⚙ | qualité graphique, caméra (recul / hauteur / angle / FOV), ombres, bocage photo IGN, téléchargement GPX, home trainer |
 | Séance chargée | panneau sous les stats : nom, bloc en cours, puissance cible, temps restant, bloc suivant ; ✕ retire l'entraînement |
-| Profil cycliste | le poids entre dans la masse du modèle physique (cycliste + vélo + équipement), la taille de roue dans le développement utilisé pour la cadence ; le reste est visuel |
+| Profil cycliste | le poids entre dans la masse du modèle physique (cycliste + vélo + équipement), la taille de roue dans le développement utilisé pour la cadence, la hauteur de jante et les couleurs dans le modèle 3D |
 | 🔈 | consignes vocales (annonce l'intersection, la direction par défaut, la direction du panneau touché, les blocs d'entraînement et, au départ d'un parcours GPX, sa distance totale) |
 
 Le panneau d'entraînement montre le bloc en cours (`Bloc 2/8`), sa **puissance
