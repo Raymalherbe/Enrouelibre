@@ -31,6 +31,7 @@ export class RiderPreview {
   private camera: THREE.PerspectiveCamera;
   private cyclist: Cyclist;
   private helmet: THREE.Object3D | null = null;
+  private glasses: THREE.Object3D | null = null;
   private jersey: THREE.Texture | null = null;
   private socks: THREE.Texture | null = null;
   private ground: THREE.Mesh;
@@ -133,6 +134,7 @@ export class RiderPreview {
     this.cyclist.dispose();
     this.cyclist = new Cyclist(profile);
     this.cyclist.setCustomHelmet(this.helmet);
+    this.cyclist.setCustomGlasses(this.glasses);
     this.cyclist.setJerseyTexture(this.jersey);
     this.cyclist.setSockTexture(this.socks);
     this.colours = colourKey(profile);
@@ -143,6 +145,12 @@ export class RiderPreview {
   setHelmet(model: THREE.Object3D | null): void {
     this.helmet = model;
     this.cyclist.setCustomHelmet(model);
+  }
+
+  /** Wear downloaded glasses, or the drawn pair when given null. */
+  setGlasses(model: THREE.Object3D | null): void {
+    this.glasses = model;
+    this.cyclist.setCustomGlasses(model);
   }
 
   /** Wear a downloaded jersey, or the plain one when given null. */

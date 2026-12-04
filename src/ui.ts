@@ -176,6 +176,10 @@ export interface UiHandlers {
   onHelmetFile(file: File): void;
   onHelmetFlip(): void;
   onHelmetClear(): void;
+  /** A glasses model downloaded from the phone. */
+  onGlassesFile(file: File): void;
+  onGlassesFlip(): void;
+  onGlassesClear(): void;
   /** A jersey picture downloaded from the phone, for one side. */
   onJerseyFile(side: 'front' | 'back', file: File): void;
   /** Framing of the cut-out jersey: zoom, then vertical offset. */
@@ -313,6 +317,10 @@ export class Ui {
   private rdHelmetNote = must('rd-helmet-note');
   private rdHelmetFlip = must<HTMLButtonElement>('rd-helmet-flip');
   private rdHelmetClear = must<HTMLButtonElement>('rd-helmet-clear');
+  private rdGlassesFile = must<HTMLInputElement>('rd-glasses-file');
+  private rdGlassesNote = must('rd-glasses-note');
+  private rdGlassesFlip = must<HTMLButtonElement>('rd-glasses-flip');
+  private rdGlassesClear = must<HTMLButtonElement>('rd-glasses-clear');
   private rdJerseyFront = must<HTMLInputElement>('rd-jersey-front');
   private rdJerseyBack = must<HTMLInputElement>('rd-jersey-back');
   private rdJerseyCut = must<HTMLInputElement>('rd-jersey-cut');
@@ -992,6 +1000,13 @@ export class Ui {
     });
     this.rdHelmetFlip.addEventListener('click', () => this.handlers.onHelmetFlip());
     this.rdHelmetClear.addEventListener('click', () => this.handlers.onHelmetClear());
+    this.rdGlassesFile.addEventListener('change', () => {
+      const file = this.rdGlassesFile.files?.[0];
+      this.rdGlassesFile.value = '';
+      if (file) this.handlers.onGlassesFile(file);
+    });
+    this.rdGlassesFlip.addEventListener('click', () => this.handlers.onGlassesFlip());
+    this.rdGlassesClear.addEventListener('click', () => this.handlers.onGlassesClear());
 
     this.rdJerseyFront.addEventListener('change', () => {
       const file = this.rdJerseyFront.files?.[0];
@@ -1093,6 +1108,13 @@ export class Ui {
     this.rdHelmetNote.textContent = text;
     this.rdHelmetFlip.classList.toggle('hidden', !imported);
     this.rdHelmetClear.classList.toggle('hidden', !imported);
+  }
+
+  /** Glasses import: a status line, and the two buttons once a model is worn. */
+  setGlasses(text: string, imported: boolean): void {
+    this.rdGlassesNote.textContent = text;
+    this.rdGlassesFlip.classList.toggle('hidden', !imported);
+    this.rdGlassesClear.classList.toggle('hidden', !imported);
   }
 
   /** Jersey import: which sides are worn, and the framing of the cut-out. */

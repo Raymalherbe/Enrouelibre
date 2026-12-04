@@ -291,6 +291,24 @@
                 </p>
               </div>
 
+              <div class="rider-helmet">
+                <label for="rd-glasses-file">Lunettes téléchargées <small>(.glb / .gltf)</small></label>
+                <input
+                  id="rd-glasses-file"
+                  type="file"
+                  accept=".glb,.gltf,model/gltf-binary,model/gltf+json"
+                />
+                <div class="row">
+                  <button id="rd-glasses-flip" class="hidden">Pivoter de 180°</button>
+                  <button id="rd-glasses-clear" class="hidden">Retirer</button>
+                </div>
+                <p class="hint" id="rd-glasses-note">
+                  Les lunettes dessinées sont utilisées. Un modèle téléchargé se cale tout seul
+                  devant les yeux ; il suit la case « Lunettes » et sa couleur ne s'applique
+                  qu'aux lunettes dessinées.
+                </p>
+              </div>
+
               <div class="rider-jersey">
                 <label for="rd-jersey-front">Maillot téléchargé — devant <small>(image)</small></label>
                 <input id="rd-jersey-front" type="file" accept="image/png,image/jpeg,image/webp" />

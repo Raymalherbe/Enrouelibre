@@ -658,6 +658,7 @@ export class Cyclist {
   private hairNape!: THREE.Mesh;
   private beardGroup!: THREE.Group;
   private glassesGroup!: THREE.Group;
+  private glassesHolder: THREE.Group | null = null;
   private helmetHolder: THREE.Group | null = null;
 
   constructor(profile: RiderProfile = DEFAULT_RIDER) {
@@ -1281,7 +1282,10 @@ export class Cyclist {
     }
 
     this.materials.eyewear.color.set(profile.glassesColour);
-    this.glassesGroup.visible = profile.glasses;
+    // The drawn pair steps aside when a downloaded one is worn; the switch
+    // hides either of them.
+    this.glassesGroup.visible = profile.glasses && this.glassesHolder === null;
+    if (this.glassesHolder) this.glassesHolder.visible = profile.glasses;
   }
 
   /**
@@ -1345,6 +1349,43 @@ export class Cyclist {
     holder.rotation.x = 0.07;
     this.head.add(holder);
     this.helmetHolder = holder;
+  }
+
+  /**
+   * Wear downloaded glasses instead of the drawn pair. The model is scaled to
+   * the width of cycling glasses and set in front of the eyes, the temples
+   * running back along the head.
+   */
+  setCustomGlasses(model: THREE.Object3D | null): void {
+    if (this.glassesHolder) {
+      this.glassesHolder.removeFromParent();
+      this.glassesHolder = null;
+    }
+    if (!model) {
+      this.paintHead(this.profile);
+      return;
+    }
+    const holder = new THREE.Group();
+    const copy = model.clone(true);
+    copy.traverse((object) => {
+      if (object instanceof THREE.Mesh) {
+        object.castShadow = true;
+        // Shared geometry: a rebuild must not dispose the downloaded model.
+        object.userData.downloaded = true;
+      }
+    });
+    const box = new THREE.Box3().setFromObject(copy);
+    const size = box.getSize(new THREE.Vector3());
+    const centre = box.getCenter(new THREE.Vector3());
+    copy.position.sub(centre);
+    holder.add(copy);
+    // One ratio for the three axes: a 15 cm wide pair, whatever unit the file
+    // was drawn in.
+    holder.scale.setScalar(0.15 / Math.max(0.001, size.x, size.z));
+    holder.position.set(0, 0.002, -0.045);
+    this.head.add(holder);
+    this.glassesHolder = holder;
+    this.paintHead(this.profile);
   }
 
   /**

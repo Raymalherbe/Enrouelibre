@@ -1,7 +1,7 @@
-// A helmet downloaded by the rider: the file is kept on the phone (IndexedDB,
-// not localStorage, which is far too small for a mesh) and read with three's
-// glTF loader. Nothing leaves the device, and the model is scaled onto the
-// avatar's head by `Cyclist.setCustomHelmet`.
+// A helmet or a pair of glasses downloaded by the rider: the file is kept on the
+// phone (IndexedDB, not localStorage, which is far too small for a mesh) and
+// read with three's glTF loader. Nothing leaves the device, and the model is
+// scaled onto the avatar by `Cyclist.setCustomHelmet` / `setCustomGlasses`.
 
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
@@ -16,9 +16,10 @@ export interface HelmetRecord {
 
 const DB_NAME = 'enrouelibre';
 const STORE = 'helmet';
+const GLASSES_STORE = 'glasses';
 const KEY = 'model';
-/** Version 2 added the jersey store, in `src/jersey.ts`. */
-const DB_VERSION = 2;
+/** Version 2 added the jersey store, in `src/jersey.ts`; 3 the glasses. */
+const DB_VERSION = 3;
 
 /** The models kept on the phone (helmet, jersey), in one database. */
 export function openModelDb(): Promise<IDBDatabase> {
@@ -32,17 +33,18 @@ export function openModelDb(): Promise<IDBDatabase> {
       const db = request.result;
       if (!db.objectStoreNames.contains(STORE)) db.createObjectStore(STORE);
       if (!db.objectStoreNames.contains('jersey')) db.createObjectStore('jersey');
+      if (!db.objectStoreNames.contains(GLASSES_STORE)) db.createObjectStore(GLASSES_STORE);
     };
     request.onsuccess = () => resolve(request.result);
     request.onerror = () => reject(request.error ?? new Error('IndexedDB indisponible'));
   });
 }
 
-export async function loadHelmetModel(): Promise<HelmetRecord | null> {
+async function readModel(store: string): Promise<HelmetRecord | null> {
   try {
     const db = await openModelDb();
     return await new Promise((resolve) => {
-      const request = db.transaction(STORE, 'readonly').objectStore(STORE).get(KEY);
+      const request = db.transaction(store, 'readonly').objectStore(store).get(KEY);
       request.onsuccess = () => resolve((request.result as HelmetRecord | undefined) ?? null);
       request.onerror = () => resolve(null);
     });
@@ -51,22 +53,22 @@ export async function loadHelmetModel(): Promise<HelmetRecord | null> {
   }
 }
 
-export async function saveHelmetModel(record: HelmetRecord): Promise<void> {
+async function writeModel(store: string, record: HelmetRecord): Promise<void> {
   const db = await openModelDb();
   await new Promise<void>((resolve, reject) => {
-    const transaction = db.transaction(STORE, 'readwrite');
-    transaction.objectStore(STORE).put(record, KEY);
+    const transaction = db.transaction(store, 'readwrite');
+    transaction.objectStore(store).put(record, KEY);
     transaction.oncomplete = () => resolve();
     transaction.onerror = () => reject(transaction.error ?? new Error('écriture impossible'));
   });
 }
 
-export async function clearHelmetModel(): Promise<void> {
+async function deleteModel(store: string): Promise<void> {
   try {
     const db = await openModelDb();
     await new Promise<void>((resolve) => {
-      const transaction = db.transaction(STORE, 'readwrite');
-      transaction.objectStore(STORE).delete(KEY);
+      const transaction = db.transaction(store, 'readwrite');
+      transaction.objectStore(store).delete(KEY);
       transaction.oncomplete = () => resolve();
       transaction.onerror = () => resolve();
     });
@@ -75,11 +77,21 @@ export async function clearHelmetModel(): Promise<void> {
   }
 }
 
+export const loadHelmetModel = (): Promise<HelmetRecord | null> => readModel(STORE);
+export const saveHelmetModel = (record: HelmetRecord): Promise<void> =>
+  writeModel(STORE, record);
+export const clearHelmetModel = (): Promise<void> => deleteModel(STORE);
+
+export const loadGlassesModel = (): Promise<HelmetRecord | null> => readModel(GLASSES_STORE);
+export const saveGlassesModel = (record: HelmetRecord): Promise<void> =>
+  writeModel(GLASSES_STORE, record);
+export const clearGlassesModel = (): Promise<void> => deleteModel(GLASSES_STORE);
+
 /**
  * Parse the file into a scene graph. A refused file throws: the caller tells
  * the rider instead of silently keeping the built-in helmet.
  */
-export async function parseHelmet(record: HelmetRecord): Promise<THREE.Object3D> {
+export async function parseModel(record: HelmetRecord): Promise<THREE.Object3D> {
   const loader = new GLTFLoader();
   const gltf = await loader.parseAsync(record.data, '');
   const root: THREE.Object3D = gltf.scene;
@@ -89,3 +101,6 @@ export async function parseHelmet(record: HelmetRecord): Promise<THREE.Object3D>
   });
   return root;
 }
+
+/** The helmet import reads any glTF model through the same loader. */
+export const parseHelmet = parseModel;

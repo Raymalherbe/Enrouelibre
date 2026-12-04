@@ -32,10 +32,14 @@ import {
   weekDays,
 } from './intervals';
 import {
+  clearGlassesModel,
   clearHelmetModel,
   HelmetRecord,
+  loadGlassesModel,
   loadHelmetModel,
   parseHelmet,
+  parseModel,
+  saveGlassesModel,
   saveHelmetModel,
 } from './helmet';
 import {
@@ -119,6 +123,9 @@ let riderProfile = loadRider();
 /** A helmet downloaded by the rider, kept on the phone (IndexedDB). */
 let helmetRecord: HelmetRecord | null = null;
 let helmetModel: Object3D | null = null;
+/** Downloaded glasses, in the same database as the helmet. */
+let glassesRecord: HelmetRecord | null = null;
+let glassesModel: Object3D | null = null;
 /** The jersey worn, taken from the dressing: front and back pictures, on the phone. */
 let jerseyRecord: WardrobeItem | null = null;
 /** Everything hanging in the dressing, and the kit in use. */
@@ -238,6 +245,9 @@ function boot(): void {
     onHelmetFile: (file) => void importHelmet(file),
     onHelmetFlip: () => void flipHelmet(),
     onHelmetClear: () => void removeHelmet(),
+    onGlassesFile: (file) => void importGlasses(file),
+    onGlassesFlip: () => void flipGlasses(),
+    onGlassesClear: () => void removeGlasses(),
     onJerseyFile: (side, file) => void importJersey(side, file),
     onJerseyAdjust: (zoom, shift) => setJerseyAdjust(zoom, shift),
     onJerseyOptions: (cutBackground) => setJerseyOptions(cutBackground),
@@ -280,6 +290,7 @@ function boot(): void {
   voiceEnabled = readVoice();
   ui.setVoiceEnabled(voiceEnabled);
   void restoreHelmet();
+  void restoreGlasses();
   void restoreJersey();
 
   pickerMap = new MapView(document.getElementById('pick-map')!, {
@@ -1168,6 +1179,7 @@ function showRiderPreview(): void {
   if (!canvas) return;
   riderPreview = new RiderPreview(canvas, riderProfile);
   riderPreview.setHelmet(helmetModel);
+  riderPreview.setGlasses(glassesModel);
   riderPreview.setJersey(jerseyMap);
   riderPreview.setSocks(sockMap);
 }
@@ -1234,6 +1246,75 @@ async function removeHelmet(): Promise<void> {
   wearHelmet(null);
   await clearHelmetModel();
   ui.setHelmet('Le casque fourni est utilisé.', false);
+}
+
+/** The downloaded glasses, on the preview and on the cyclist of the ride. */
+function wearGlasses(model: Object3D | null): void {
+  glassesModel = model;
+  riderPreview?.setGlasses(model);
+  scene.setRiderGlasses(model);
+  // Importing a pair while the switch is off would show nothing: put them on.
+  if (model && !riderProfile.glasses) applyRider({ ...riderProfile, glasses: true });
+}
+
+/** Read the glasses kept on the phone, at boot. */
+async function restoreGlasses(): Promise<void> {
+  const record = await loadGlassesModel();
+  if (!record) return;
+  try {
+    glassesRecord = record;
+    wearGlasses(await parseModel(record));
+    ui.setGlasses(`Lunettes importées : ${record.name}.`, true);
+  } catch {
+    glassesRecord = null;
+    ui.setGlasses(
+      'Les lunettes enregistrées n’ont pas pu être lues : les lunettes dessinées sont utilisées.',
+      false,
+    );
+  }
+}
+
+/** Import a glasses model downloaded from the phone: .glb, or .gltf as JSON. */
+async function importGlasses(file: File): Promise<void> {
+  ui.setGlasses('Lecture des lunettes…', glassesRecord !== null);
+  try {
+    const data = /\.gltf$/i.test(file.name) ? await file.text() : await file.arrayBuffer();
+    const record: HelmetRecord = { name: file.name, data, yaw: glassesRecord?.yaw ?? 0 };
+    const model = await parseModel(record);
+    glassesRecord = record;
+    wearGlasses(model);
+    await saveGlassesModel(record);
+    ui.setGlasses(`Lunettes importées : ${file.name}.`, true);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    ui.setGlasses(
+      `Import impossible : ${message}. Un fichier .glb est le plus sûr.`,
+      glassesRecord !== null,
+    );
+  }
+}
+
+/** Turn the imported glasses by half a turn: glTF models face either way. */
+async function flipGlasses(): Promise<void> {
+  if (!glassesRecord) return;
+  const record: HelmetRecord = { ...glassesRecord, yaw: glassesRecord.yaw ? 0 : Math.PI };
+  try {
+    const model = await parseModel(record);
+    glassesRecord = record;
+    wearGlasses(model);
+    await saveGlassesModel(record);
+    ui.setGlasses(`Lunettes importées : ${record.name}, pivotées de 180°.`, true);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    ui.setGlasses(`Rotation impossible : ${message}.`, true);
+  }
+}
+
+async function removeGlasses(): Promise<void> {
+  glassesRecord = null;
+  wearGlasses(null);
+  await clearGlassesModel();
+  ui.setGlasses('Les lunettes dessinées sont utilisées.', false);
 }
 
 // ---------------------------------------------------------------------------

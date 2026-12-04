@@ -65,8 +65,10 @@ tourner deux doigts). Trois onglets :
     **chaussettes**, des **chaussures**, du **cadre** et de la **roue** (jante et
     rayons), la **hauteur de jante** (15 à 65 mm : de la jante plate de grimpeur à
     la jante profonde aéro), un **casque téléchargé** (`.glb`, ou `.gltf` avec
-    textures incluses) qui remplace le casque dessiné et se cale sur la tête, et
-    un **maillot téléchargé** en deux images — **devant** et **dos**.
+    textures incluses) qui remplace le casque dessiné et se cale sur la tête,
+    des **lunettes téléchargées** (mêmes formats) qui remplacent la paire dessinée
+    et se calent devant les yeux, et un **maillot téléchargé** en deux images —
+    **devant** et **dos**.
   - **Utilisateur** — le **poids**, la **taille**, le **FTP** et la **FC max**,
     **saisis au clavier** (la valeur s'applique en quittant le champ), et les
     **cinq zones de FC** qui en découlent ; un bouton reprend FTP, FC max et
@@ -310,6 +312,11 @@ l'appareil.
   sur la tête, sans connaissance de son axe avant — d'où le bouton « Pivoter de
   180° » quand il regarde à l'envers. Les fichiers de plusieurs mégaoctets
   restent sur l'appareil (IndexedDB) et ne sont jamais envoyés.
+- **Lunettes téléchargées : le même chargeur, mis à l'échelle à 15 cm** : la
+  paire importée est centrée devant les yeux, ses branches filent vers les
+  oreilles, et le bouton « Pivoter de 180° » la retourne comme le casque. Elle
+  suit la case **Lunettes** (la décocher les enlève toutes) ; sa couleur ne
+  s'applique qu'à la paire dessinée, un modèle garde ses propres matériaux.
 - **Entraînement : les blocs viennent de `workout_doc` d'intervals.icu** : les
   pourcentages sont convertis avec le FTP renvoyé par l'API (`resolve=true`), les
   watts déjà résolus (`_power`) sont préférés, les répétitions (`reps`) et les rampes
