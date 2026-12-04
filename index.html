@@ -13,8 +13,8 @@
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <link rel="manifest" href="/Enrouelibre/manifest.webmanifest" />
     <link rel="icon" href="/Enrouelibre/icon.svg" type="image/svg+xml" />
-    <script type="module" crossorigin src="/Enrouelibre/assets/index-2yuAQncN.js"></script>
-    <link rel="stylesheet" crossorigin href="/Enrouelibre/assets/index-8Nv66S8B.css">
+    <script type="module" crossorigin src="/Enrouelibre/assets/index-EP4fCOnN.js"></script>
+    <link rel="stylesheet" crossorigin href="/Enrouelibre/assets/index-8iQ6er4f.css">
   </head>
   <body>
     <div id="app">
@@ -25,14 +25,30 @@
         <div id="stats">
           <div class="stat stat-main">
             <span id="st-speed">0,0</span><small>km/h</small>
+            <em id="st-speed-avg">moy. 0,0</em>
           </div>
-          <div class="stat"><span id="st-power">0</span><small>W</small></div>
-          <div class="stat"><span id="st-cadence">0</span><small>rpm</small></div>
-          <div class="stat"><span id="st-grade">0,0</span><small>% pente</small></div>
-          <div class="stat"><span id="st-alt">0</span><small>m alt.</small></div>
+          <div class="stat">
+            <span id="st-power">0</span><small>W</small>
+            <em id="st-power-avg">moy. 0</em>
+          </div>
+          <div class="stat">
+            <span id="st-cadence">0</span><small>rpm</small>
+            <em id="st-cadence-avg">moy. 0</em>
+          </div>
+          <div class="stat">
+            <span id="st-grade">0,0</span><small>% pente</small>
+            <em id="st-grade-avg">moy. 0,0</em>
+          </div>
+          <div class="stat">
+            <span id="st-alt">0</span><small>m alt.</small>
+            <em id="st-alt-avg">moy. 0</em>
+          </div>
           <div class="stat"><span id="st-dist">0,00</span><small>km</small></div>
           <div class="stat"><span id="st-time">0:00</span><small>temps</small></div>
           <div class="stat"><span id="st-gain">0</span><small>m D+</small></div>
+          <div id="avg-ride" class="avg-ride">
+            Moyenne de la sortie : <span id="avg-ride-text">—</span>
+          </div>
         </div>
 
         <!-- Séance intervals.icu chargée : le bloc en cours, sa cible et le suivant. -->
