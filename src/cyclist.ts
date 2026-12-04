@@ -106,6 +106,8 @@ export interface CyclistMaterials {
   sole: THREE.MeshStandardMaterial;
   helmet: THREE.MeshStandardMaterial;
   helmetTrim: THREE.MeshStandardMaterial;
+  /** Vent openings: rounded slots laid on the shell. */
+  vent: THREE.MeshStandardMaterial;
   glasses: THREE.MeshStandardMaterial;
   hair: THREE.MeshStandardMaterial;
   /** Black anodised parts: post, cranks, calipers, mount, bottles. */
@@ -176,6 +178,14 @@ function makeMaterials(profile: RiderProfile): CyclistMaterials {
     sole: new THREE.MeshStandardMaterial({ color: 0x2a2f36, roughness: 0.7 }),
     helmet: new THREE.MeshStandardMaterial({ color: 0xf7f9fc, roughness: 0.2, metalness: 0.04 }),
     helmetTrim: new THREE.MeshStandardMaterial({ color: 0xc7cfd9, roughness: 0.35, metalness: 0.05 }),
+    // Double sided: a vent is a single curved skin, visible from either side of
+    // its rim where the shell curves away.
+    vent: new THREE.MeshStandardMaterial({
+      color: 0x16181c,
+      roughness: 0.88,
+      metalness: 0.02,
+      side: THREE.DoubleSide,
+    }),
     glasses: new THREE.MeshStandardMaterial({ color: 0x141a20, roughness: 0.16, metalness: 0.6 }),
     hair: new THREE.MeshStandardMaterial({ color: 0x2b2119, roughness: 0.92 }),
     black: new THREE.MeshStandardMaterial({ color: 0x14171c, roughness: 0.42, metalness: 0.4 }),
@@ -199,6 +209,56 @@ function tube(
   mesh.position.copy(a).addScaledVector(dir, 0.5);
   mesh.quaternion.setFromUnitVectors(UP, dir.normalize());
   return mesh;
+}
+
+/**
+ * A vent: a rounded slot laid on the shell, not a rectangular patch of a
+ * sphere. Its width falls to nothing at both ends along a circular profile, so
+ * the opening ends in round corners like a real intake, and keeps its full
+ * width in the middle.
+ */
+function ventGeometry(
+  phiCentre: number,
+  phiWidth: number,
+  thetaStart: number,
+  thetaLength: number,
+  radius = 1.004,
+  stepsV = 14,
+  stepsU = 8,
+): THREE.BufferGeometry {
+  const positions: number[] = [];
+  const indices: number[] = [];
+  const rounded = 0.24;
+  for (let iy = 0; iy <= stepsV; iy++) {
+    const v = iy / stepsV;
+    const theta = thetaStart + v * thetaLength;
+    const edge = Math.min(v, 1 - v) / rounded;
+    // Quarter circle: 0 at the tip, 1 where the straight part begins.
+    const width = edge >= 1 ? 1 : Math.sqrt(Math.max(0, 1 - (1 - edge) ** 2));
+    for (let ix = 0; ix <= stepsU; ix++) {
+      const phi = phiCentre + (ix / stepsU - 0.5) * phiWidth * width;
+      const sin = Math.sin(theta);
+      positions.push(
+        -radius * Math.cos(phi) * sin,
+        radius * Math.cos(theta),
+        radius * Math.sin(phi) * sin,
+      );
+    }
+  }
+  for (let iy = 0; iy < stepsV; iy++) {
+    for (let ix = 0; ix < stepsU; ix++) {
+      const a = iy * (stepsU + 1) + ix;
+      const b = a + 1;
+      const c = a + stepsU + 1;
+      const d = c + 1;
+      indices.push(a, c, b, b, c, d);
+    }
+  }
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geometry.setIndex(indices);
+  geometry.computeVertexNormals();
+  return geometry;
 }
 
 /** A flat piece of webbing between two points, for the helmet straps. */
@@ -976,8 +1036,8 @@ export class Cyclist {
     ];
     for (const [phi, width, thetaStart, thetaLength] of vents) {
       const vent = new THREE.Mesh(
-        new THREE.SphereGeometry(1.003, 4, 7, phi - width / 2, width, thetaStart * Math.PI, thetaLength * Math.PI),
-        materials.tire,
+        ventGeometry(phi, width, thetaStart * Math.PI, thetaLength * Math.PI),
+        materials.vent,
       );
       vent.scale.set(HX, HY, HZ);
       helmet.add(vent);
