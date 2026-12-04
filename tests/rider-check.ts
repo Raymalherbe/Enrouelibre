@@ -108,6 +108,29 @@ export function runRiderChecks(): void {
     throw new Error(`cycliste : rayon de roue ${cyclist.wheelRadius} m`);
   }
 
+  // Colours are repainted in place: dragging a colour picker must not rebuild
+  // the model, and only the height or the wheel size may.
+  cyclist.setColours({ ...profile, jersey: '#ff8800' });
+  let repainted = 0;
+  let pieces = 0;
+  cyclist.group.traverse((obj) => {
+    if (obj instanceof THREE.Mesh) {
+      pieces++;
+      const material = obj.material as THREE.MeshStandardMaterial;
+      if (material?.color?.getHexString() === 'ff8800') repainted++;
+    }
+  });
+  if (repainted === 0) throw new Error('cycliste : les couleurs ne se repeignent pas sur place');
+  if (pieces !== meshes) {
+    throw new Error(`cycliste : le repeint a changé le modèle (${meshes} → ${pieces} pièces)`);
+  }
+  if (!cyclist.matchesGeometry({ ...profile, jersey: '#ff8800', weightKg: 60 })) {
+    throw new Error('cycliste : couleur ou poids déclenche une reconstruction');
+  }
+  if (cyclist.matchesGeometry({ ...profile, wheelSize: '700x32' })) {
+    throw new Error('cycliste : un changement de roue ne reconstruit pas le modèle');
+  }
+
   // A taller rider is actually taller on screen.
   const short = new Cyclist({ ...profile, heightCm: 150 });
   const tall = new Cyclist({ ...profile, heightCm: 205 });

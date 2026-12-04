@@ -1,21 +1,33 @@
 // The rider preview of the start screen's Personnalisation tab: the same 3D
-// cyclist, alone on a small stage, turned in every direction by dragging.
+// cyclist, alone on a small stage, turned in every direction by dragging,
+// pinching or twisting. Colours are repainted in place; the model is only
+// rebuilt when the height or the wheel size really changes.
 
 import * as THREE from 'three';
 import { Cyclist } from './cyclist';
 import { RiderProfile } from './rider';
+
+/** Changes with every colour field, so a drag never repaints for nothing. */
+function colourKey(profile: RiderProfile): string {
+  return [profile.jersey, profile.shorts, profile.socks, profile.shoes, profile.frame, profile.rim].join(
+    '|',
+  );
+}
 
 export class RiderPreview {
   private renderer: THREE.WebGLRenderer;
   private scene = new THREE.Scene();
   private camera: THREE.PerspectiveCamera;
   private cyclist: Cyclist;
-  private static_ground: THREE.Mesh;
-  private target = new THREE.Vector3(0, 0.95, 0.02);
+  private ground: THREE.Mesh;
+  private ring: THREE.Mesh;
+  private shadow: THREE.Mesh;
+  private target = new THREE.Vector3(0, 0.88, -0.02);
   /** Horizontal and vertical angles of the camera around the rider. */
   private yaw = 0.85;
-  private pitch = 0.2;
-  private distance = 3.4;
+  private pitch = 0.17;
+  private distance = 4;
+  private colours = '';
   /** Travelled distance, only used to pedal and spin the wheels. */
   private travelled = 0;
   private clock = new THREE.Clock();
@@ -23,6 +35,9 @@ export class RiderPreview {
   private lastX = 0;
   private lastY = 0;
   private dragging = false;
+  private fingers = new Map<number, { x: number; y: number }>();
+  private spread = 0;
+  private angle = 0;
   private listeners: Array<() => void> = [];
 
   constructor(
@@ -32,33 +47,55 @@ export class RiderPreview {
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     this.renderer.shadowMap.enabled = false;
-    this.scene.background = new THREE.Color('#0b1017');
+    // Same tone mapping as the ride, so the kit looks identical in both.
+    this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = 1.05;
+    this.scene.background = new THREE.Color('#101a24');
 
-    this.camera = new THREE.PerspectiveCamera(42, 1, 0.1, 60);
+    this.camera = new THREE.PerspectiveCamera(40, 1, 0.1, 60);
 
-    const hemi = new THREE.HemisphereLight(0xdfe9f5, 0x1b2028, 1.5);
+    const hemi = new THREE.HemisphereLight(0xdfe9f5, 0x243040, 1.7);
     this.scene.add(hemi);
-    const key = new THREE.DirectionalLight(0xffffff, 2.1);
+    const key = new THREE.DirectionalLight(0xffffff, 2.3);
     key.position.set(2.4, 4, 2.6);
     this.scene.add(key);
-    const rim = new THREE.DirectionalLight(0x8fd0ff, 0.9);
-    rim.position.set(-3, 2, -2.5);
+    const rim = new THREE.DirectionalLight(0x8fd0ff, 1.15);
+    rim.position.set(-3, 2.2, -2.5);
     this.scene.add(rim);
+    // A low fill from the front, so the face is never a silhouette.
+    const fill = new THREE.DirectionalLight(0xffe8cf, 0.5);
+    fill.position.set(0.4, 1.2, -3);
+    this.scene.add(fill);
 
-    const ground = new THREE.Mesh(
-      new THREE.CircleGeometry(2.2, 48),
-      new THREE.MeshStandardMaterial({ color: 0x1a2430, roughness: 0.9, metalness: 0.05 }),
+    this.ground = new THREE.Mesh(
+      new THREE.CircleGeometry(2.2, 56),
+      new THREE.MeshStandardMaterial({ color: 0x22303f, roughness: 0.9, metalness: 0.05 }),
     );
-    ground.rotation.x = -Math.PI / 2;
-    this.scene.add(ground);
-    const ring = new THREE.Mesh(
-      new THREE.RingGeometry(2.2, 2.28, 64),
+    this.ground.rotation.x = -Math.PI / 2;
+    this.scene.add(this.ground);
+    this.ring = new THREE.Mesh(
+      new THREE.RingGeometry(2.2, 2.28, 72),
       new THREE.MeshBasicMaterial({ color: 0x2f465c, side: THREE.DoubleSide }),
     );
-    ring.rotation.x = -Math.PI / 2;
-    ring.position.y = 0.002;
-    this.scene.add(ring);
-    this.static_ground = ground;
+    this.ring.rotation.x = -Math.PI / 2;
+    this.ring.position.y = 0.002;
+    this.scene.add(this.ring);
+
+    // Soft contact shadow, like the one under the bike on the road: it grounds
+    // the model on the stage instead of leaving it floating.
+    this.shadow = new THREE.Mesh(
+      new THREE.PlaneGeometry(1.6, 2.2),
+      new THREE.MeshBasicMaterial({
+        map: makeShadowTexture(),
+        transparent: true,
+        opacity: 0.55,
+        depthWrite: false,
+      }),
+    );
+    this.shadow.rotation.x = -Math.PI / 2;
+    this.shadow.position.y = 0.004;
+    this.scene.add(this.shadow);
 
     this.cyclist = new Cyclist(profile);
     this.scene.add(this.cyclist.group);
@@ -68,11 +105,25 @@ export class RiderPreview {
     this.loop();
   }
 
+  /** New colours, height or wheels: repaint in place when nothing moved. */
   setProfile(profile: RiderProfile): void {
+    if (this.cyclist.matchesGeometry(profile)) {
+      this.setColours(profile);
+      return;
+    }
     this.scene.remove(this.cyclist.group);
     this.cyclist.dispose();
     this.cyclist = new Cyclist(profile);
+    this.colours = colourKey(profile);
     this.scene.add(this.cyclist.group);
+  }
+
+  /** Paint the kit and the bike without rebuilding the model. */
+  setColours(profile: RiderProfile): void {
+    const key = colourKey(profile);
+    if (key === this.colours) return;
+    this.colours = key;
+    this.cyclist.setColours(profile);
   }
 
   /** Called when the tab becomes visible again: the canvas may have been 0×0. */
@@ -90,8 +141,10 @@ export class RiderPreview {
     this.listeners.forEach((off) => off());
     this.listeners = [];
     this.cyclist.dispose();
-    this.static_ground.geometry.dispose();
-    (this.static_ground.material as THREE.Material).dispose();
+    for (const mesh of [this.ground, this.ring, this.shadow]) {
+      mesh.geometry.dispose();
+      (mesh.material as THREE.Material).dispose();
+    }
     this.renderer.dispose();
   }
 
@@ -107,13 +160,55 @@ export class RiderPreview {
 
   private bindPointer(): void {
     const el = this.canvas;
+
+    /** Distance and screen angle between the first two fingers down. */
+    const measure = () => {
+      const [a, b] = [...this.fingers.values()];
+      return {
+        spread: Math.hypot(a.x - b.x, a.y - b.y),
+        angle: Math.atan2(b.y - a.y, b.x - a.x),
+      };
+    };
+
     const down = (event: PointerEvent) => {
-      this.dragging = true;
+      try {
+        el.setPointerCapture(event.pointerId);
+      } catch {
+        /* a pointer that is already gone cannot be captured */
+      }
+      this.fingers.set(event.pointerId, { x: event.clientX, y: event.clientY });
+      this.dragging = this.fingers.size === 1;
       this.lastX = event.clientX;
       this.lastY = event.clientY;
-      el.setPointerCapture?.(event.pointerId);
+      if (this.fingers.size === 2) {
+        const m = measure();
+        this.spread = m.spread;
+        this.angle = m.angle;
+      }
     };
+
     const move = (event: PointerEvent) => {
+      const point = this.fingers.get(event.pointerId);
+      if (!point) return;
+      point.x = event.clientX;
+      point.y = event.clientY;
+
+      // Two fingers: pinch to zoom, twist to turn the rider.
+      if (this.fingers.size >= 2) {
+        const m = measure();
+        if (this.spread > 10 && m.spread > 10) {
+          this.distance = Math.max(1.4, Math.min(6.5, this.distance * (this.spread / m.spread)));
+          let delta = m.angle - this.angle;
+          if (delta > Math.PI) delta -= Math.PI * 2;
+          if (delta < -Math.PI) delta += Math.PI * 2;
+          this.yaw -= delta * 1.4;
+        }
+        this.spread = m.spread;
+        this.angle = m.angle;
+        this.placeCamera();
+        return;
+      }
+
       if (!this.dragging) return;
       const dx = event.clientX - this.lastX;
       const dy = event.clientY - this.lastY;
@@ -123,12 +218,19 @@ export class RiderPreview {
       this.pitch = Math.max(-1.25, Math.min(1.25, this.pitch + dy * 0.01));
       this.placeCamera();
     };
-    const up = () => {
-      this.dragging = false;
+
+    const up = (event: PointerEvent) => {
+      this.fingers.delete(event.pointerId);
+      this.dragging = this.fingers.size === 1;
+      const remaining = [...this.fingers.values()][0];
+      if (remaining) {
+        this.lastX = remaining.x;
+        this.lastY = remaining.y;
+      }
     };
     const wheel = (event: WheelEvent) => {
       event.preventDefault();
-      this.distance = Math.max(1.5, Math.min(6.5, this.distance + event.deltaY * 0.002));
+      this.distance = Math.max(1.4, Math.min(6.5, this.distance + event.deltaY * 0.002));
       this.placeCamera();
     };
     const context = (event: Event) => event.preventDefault();
@@ -158,4 +260,21 @@ export class RiderPreview {
     this.cyclist.update(dt, 2.4, this.travelled, 0, 0);
     this.renderer.render(this.scene, this.camera);
   };
+}
+
+function makeShadowTexture(): THREE.Texture {
+  const size = 128;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d')!;
+  const gradient = ctx.createRadialGradient(size / 2, size / 2, 4, size / 2, size / 2, size / 2);
+  gradient.addColorStop(0, 'rgba(0,0,0,0.6)');
+  gradient.addColorStop(0.55, 'rgba(0,0,0,0.26)');
+  gradient.addColorStop(1, 'rgba(0,0,0,0)');
+  ctx.fillStyle = gradient;
+  ctx.fillRect(0, 0, size, size);
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  return texture;
 }

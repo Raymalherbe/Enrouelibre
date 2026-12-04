@@ -55,11 +55,16 @@ graphique, caméra recul / hauteur / angle / champ de vision, ombres, bocage pho
 IGN, connexion home trainer), sans le téléchargement GPX. Les deux panneaux
 partagent les mêmes valeurs : bouger un curseur ici le bouge aussi en balade.
 - **Personnalisation** : le cycliste est montré en 3D sur une petite scène que
-l'on fait tourner dans tous les sens au doigt (molette ou pincement pour
-approcher). On règle le **poids**, la **taille**, la **taille de roue** et les
-couleurs du **maillot**, du **cuissard**, des **chaussettes**, des **chaussures**,
-du **cadre** et de la **roue** (jante et rayons). Le profil est gardé sur
-l'appareil et s'applique au cycliste de la balade.
+l'on fait tourner dans tous les sens au doigt (glisser, pincer pour approcher,
+tourner deux doigts). On règle le **poids**, la **taille**, la **taille de roue**
+et les couleurs du **maillot**, du **cuissard**, des **chaussettes**, des
+**chaussures**, du **cadre** et de la **roue** (jante et rayons). Le profil est
+gardé sur l'appareil et s'applique au cycliste de la balade.
+
+Les réglages restent fluides au doigt : une **couleur est repeinte sur place**
+sans reconstruire le modèle, et la géométrie (taille, roue) n'est reconstruite
+qu'au plus toutes les 70 ms, une fois les événements du curseur regroupés.
+L'aperçu continue donc de tourner pendant qu'on fait glisser un curseur.
 
 L'onglet **Connexions** relie **intervals.icu** avec une clé API personnelle et
 ouvre son calendrier : la séance du jour, les autres jours de la semaine (◀ ▶,
@@ -91,6 +96,7 @@ En arrivant à 60 % du rayon, la zone suivante est automatiquement rechargée
 | Panneau de direction | toucher le panneau flottant posé sur la route voulue choisit cette direction (compteur « tout droit dans 2 s » au-dessus des flèches) |
 | ↰ ↑ ↱ | verrouille une direction pour tous les carrefours |
 | Carte | panneau MapLibre synchronisé, repliable |
+| Pincement | deux doigts sur la vue 3D : les écarter rapproche la caméra du cycliste (les serrer l'éloigne), les tourner fait le tour du cycliste. Le regard revient sur la route tout seul après quelques secondes sans geste. |
 | ⚙ | qualité graphique, caméra (recul / hauteur / angle / FOV), ombres, bocage photo IGN, téléchargement GPX, home trainer |
 | Séance chargée | panneau sous les stats : nom, bloc en cours, puissance cible, temps restant, bloc suivant ; ✕ retire l'entraînement |
 | Profil cycliste | le poids entre dans la masse du modèle physique (cycliste + vélo + équipement), la taille de roue dans le développement utilisé pour la cadence ; le reste est visuel |

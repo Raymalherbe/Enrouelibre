@@ -61,6 +61,12 @@ export class Scene3D {
   private clock = new THREE.Clock();
   settings: CameraSettings = { distance: 5.5, height: 2.1, pitch: 8, fov: 68 };
   private lastGroundY = 0;
+  /** Two-finger view: twisting orbits the cyclist, pinching zooms in on him. */
+  private orbitWanted = 0;
+  private orbit = 0;
+  private zoomWanted = 1;
+  private zoom = 1;
+  private gestureIdle = 99;
 
   constructor(canvas: HTMLCanvasElement, quality: QualityPreset) {
     this.quality = quality;
@@ -357,6 +363,18 @@ export class Scene3D {
     const groundForShadow = this.world?.hf.at(pose.x, pose.z) ?? y;
     this.shadowPlane.position.y = groundForShadow + 0.08;
 
+    // Gestures glide, and the view comes back to the chase camera once the
+    // fingers have been off the screen for a few seconds.
+    this.gestureIdle += dt;
+    if (this.gestureIdle > 3.5) {
+      const back = 1 - Math.exp(-0.8 * dt);
+      this.orbitWanted += (0 - this.orbitWanted) * back;
+      this.zoomWanted += (1 - this.zoomWanted) * back;
+    }
+    const glide = 1 - Math.exp(-10 * dt);
+    this.orbit += (this.orbitWanted - this.orbit) * glide;
+    this.zoom += (this.zoomWanted - this.zoom) * glide;
+
     this.updateCamera(dt, pose);
     this.sky.position.copy(this.camera.position);
 
@@ -377,16 +395,19 @@ export class Scene3D {
   }
 
   private updateCamera(dt: number, pose: RidePose): void {
-    const rad = (pose.bearing * Math.PI) / 180;
+    const rad = (pose.bearing * Math.PI) / 180 + this.orbit;
     const fx = Math.sin(rad);
     const fz = -Math.cos(rad);
     const s = this.settings;
     const pitchRad = (s.pitch * Math.PI) / 180;
+    // The pinch is a view, not a setting: it scales the chase camera only.
+    const distance = s.distance * this.zoom;
+    const height = s.height * (0.6 + 0.4 * this.zoom);
 
     const anchorY = pose.altitude + 1.35;
-    const wantedX = pose.x - fx * s.distance;
-    const wantedZ = pose.z - fz * s.distance;
-    let wantedY = pose.altitude + s.height + Math.tan(pitchRad) * s.distance * 0.35;
+    const wantedX = pose.x - fx * distance;
+    const wantedZ = pose.z - fz * distance;
+    let wantedY = pose.altitude + height + Math.tan(pitchRad) * distance * 0.35;
 
     // Never clip through the ground behind the rider.
     const groundBehind = this.world?.hf.at(wantedX, wantedZ);
@@ -399,9 +420,13 @@ export class Scene3D {
     const desiredY = desired.y;
     const desiredZ = desired.z;
 
+    // Orbiting, the look target comes back onto the rider himself instead of
+    // staying 7 m up the road: that is what makes him turn under the fingers.
+    const ahead = (6 + s.distance * 0.4) * Math.max(0.05, Math.cos(this.orbit));
+
     if (!this.camInitialised) {
       this.camera.position.set(desiredX, desiredY, desiredZ);
-      this.camLook.set(pose.x + fx * 7, pose.altitude + 1.4, pose.z + fz * 7);
+      this.camLook.set(pose.x + fx * ahead, pose.altitude + 1.4, pose.z + fz * ahead);
       this.camInitialised = true;
     } else {
       const lambda = 7;
@@ -410,9 +435,9 @@ export class Scene3D {
       this.camera.position.y += (desiredY - this.camera.position.y) * k;
       this.camera.position.z += (desiredZ - this.camera.position.z) * k;
 
-      const lookX = pose.x + fx * (6 + s.distance * 0.4);
-      const lookY = pose.altitude + 1.25 - Math.tan(pitchRad) * 6;
-      const lookZ = pose.z + fz * (6 + s.distance * 0.4);
+      const lookX = pose.x + fx * ahead;
+      const lookY = pose.altitude + 1.25 - Math.tan(pitchRad) * 6 * Math.cos(this.orbit);
+      const lookZ = pose.z + fz * ahead;
       const lk = 1 - Math.exp(-9 * dt);
       this.camLook.x += (lookX - this.camLook.x) * lk;
       this.camLook.y += (lookY - this.camLook.y) * lk;
@@ -451,6 +476,19 @@ export class Scene3D {
     bz: number,
   ): { x: number; y: number; z: number } {
     return this.details.clampView(ax, ay, az, bx, by, bz);
+  }
+
+  /** Twist of two fingers: turn the view around the cyclist. */
+  orbitBy(delta: number): void {
+    const limit = Math.PI * 0.95;
+    this.orbitWanted = Math.max(-limit, Math.min(limit, this.orbitWanted + delta));
+    this.gestureIdle = 0;
+  }
+
+  /** Pinch of two fingers: 1 keeps the view, below 1 comes closer. */
+  zoomBy(factor: number): void {
+    this.zoomWanted = Math.max(0.35, Math.min(2.6, this.zoomWanted * factor));
+    this.gestureIdle = 0;
   }
 
   setCameraSettings(settings: Partial<CameraSettings>): void {

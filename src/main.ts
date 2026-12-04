@@ -91,6 +91,13 @@ let icuWeek = mondayOf(new Date());
 /** The rider's own kit, height, weight and wheels: model + physics. */
 let riderProfile = loadRider();
 let riderPreview: RiderPreview | null = null;
+/** Interval between two 3D rebuilds while a slider is being dragged (ms). */
+const RIDER_3D_INTERVAL = 70;
+/** A deferred rebuild of the 3D rider is pending. */
+let rider3dTimer = 0;
+let rider3dAt = 0;
+/** The ride's cyclist still wears the previous height or wheels. */
+let riderGeometryStale = false;
 /** Session tapped in the calendar: it starts with the ride. */
 let pendingWorkout: Workout | null = null;
 let workoutRunner: WorkoutRunner | null = null;
@@ -249,6 +256,7 @@ function boot(): void {
   void keepAwake();
 
   bindSignTaps();
+  bindViewGestures();
   requestAnimationFrame(loop);
 }
 
@@ -363,6 +371,12 @@ async function startRide(
 
     const edge = graph!.edge(nearest.edgeId);
     attachRide(nearest.edgeId, inverted ? edge.length - nearest.s : nearest.s, inverted ? -1 : 1);
+    // The rider chosen on the start screen takes his bike now, not while the
+    // sliders were moving behind the start panel.
+    if (riderGeometryStale) {
+      scene.setRiderProfile(riderProfile);
+      riderGeometryStale = false;
+    }
     setupHudMap(center);
     started = true;
     ui.showStart(false);
@@ -1008,12 +1022,30 @@ function paintWorkout(): void {
 /** The profile drives the 3D model, the physics mass and the wheel size. */
 function applyRider(profile: RiderProfile): void {
   riderProfile = normalizeRider(profile);
-  scene.setRiderProfile(riderProfile);
   physics.mass = riderProfile.weightKg + BIKE_MASS_KG;
   physics.wheelCirc = 2 * Math.PI * wheelRadiusM(riderProfile);
-  riderPreview?.setProfile(riderProfile);
   ui.setRider(riderProfile);
   saveRider(riderProfile);
+  // Colours are repainted in place — free — while the geometry (height, wheel)
+  // is rebuilt at most every 70 ms: a finger dragging a slider then keeps the
+  // preview at its frame rate instead of rebuilding the model on every event.
+  riderPreview?.setColours(riderProfile);
+  scheduleRider3d();
+}
+
+/** Coalesce the slider events into one rebuild every few frames. */
+function scheduleRider3d(): void {
+  if (rider3dTimer !== 0) return;
+  const wait = Math.max(0, RIDER_3D_INTERVAL - (performance.now() - rider3dAt));
+  rider3dTimer = window.setTimeout(() => {
+    rider3dTimer = 0;
+    rider3dAt = performance.now();
+    riderPreview?.setProfile(riderProfile);
+    // The ride's cyclist sits behind the start screen: it is rebuilt when the
+    // ride begins, not while the sliders are moving.
+    if (started) scene.setRiderProfile(riderProfile);
+    else riderGeometryStale = true;
+  }, wait);
 }
 
 /** The preview scene is built the first time the tab is opened. */
@@ -1154,13 +1186,18 @@ function bindSignTaps(): void {
   let downY = 0;
   let downAt = 0;
   let down = false;
+  /** Fingers on the canvas: a tap only counts when one finger was used. */
+  let fingers = 0;
   el.addEventListener('pointerdown', (event) => {
-    down = true;
+    fingers++;
+    down = fingers === 1;
+    if (!down) return;
     downX = event.clientX;
     downY = event.clientY;
     downAt = performance.now();
   });
   el.addEventListener('pointerup', (event) => {
+    fingers = Math.max(0, fingers - 1);
     if (!down) return;
     down = false;
     if (performance.now() - downAt > 1200) return;
@@ -1169,8 +1206,75 @@ function bindSignTaps(): void {
     if (index !== null) chooseSign(index);
   });
   el.addEventListener('pointercancel', () => {
+    fingers = 0;
     down = false;
   });
+}
+
+/**
+ * Two fingers on the 3D view: pinching zooms in on the cyclist, twisting turns
+ * around him. The view glides back to the road ahead on its own after a few
+ * seconds, so steering always ends up with the chase camera.
+ */
+function bindViewGestures(): void {
+  const el = canvas;
+  if (!el) return;
+  const fingers = new Map<number, { x: number; y: number }>();
+  let spread = 0;
+  let angle = 0;
+
+  /** Distance and screen angle between the first two fingers down. */
+  const measure = () => {
+    const [a, b] = [...fingers.values()];
+    return {
+      spread: Math.hypot(a.x - b.x, a.y - b.y),
+      angle: Math.atan2(b.y - a.y, b.x - a.x),
+    };
+  };
+
+  el.addEventListener('pointerdown', (event) => {
+    if (!started) return;
+    // Keep the moves even when a finger slides over a HUD panel. A pointer that
+    // is already gone cannot be captured: that is not an error.
+    try {
+      el.setPointerCapture(event.pointerId);
+    } catch {
+      /* synthetic or stale pointer */
+    }
+    fingers.set(event.pointerId, { x: event.clientX, y: event.clientY });
+    if (fingers.size === 2) {
+      const m = measure();
+      spread = m.spread;
+      angle = m.angle;
+    }
+  });
+
+  el.addEventListener('pointermove', (event) => {
+    const point = fingers.get(event.pointerId);
+    if (!point) return;
+    point.x = event.clientX;
+    point.y = event.clientY;
+    if (fingers.size < 2) return;
+    const m = measure();
+    // Too small a pinch is noise, not a gesture.
+    if (spread > 12 && m.spread > 12) {
+      scene.zoomBy(spread / m.spread);
+      let turn = m.angle - angle;
+      if (turn > Math.PI) turn -= Math.PI * 2;
+      if (turn < -Math.PI) turn += Math.PI * 2;
+      // The cyclist turns with the fingers, not against them.
+      scene.orbitBy(-turn * 1.5);
+    }
+    spread = m.spread;
+    angle = m.angle;
+  });
+
+  const release = (event: PointerEvent) => {
+    fingers.delete(event.pointerId);
+    spread = 0;
+  };
+  el.addEventListener('pointerup', release);
+  el.addEventListener('pointercancel', release);
 }
 
 function announceIntersection(options: DirectionOption[]): void {
