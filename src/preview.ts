@@ -21,6 +21,7 @@ export class RiderPreview {
   private cyclist: Cyclist;
   private helmet: THREE.Object3D | null = null;
   private jersey: THREE.Texture | null = null;
+  private socks: THREE.Texture | null = null;
   private ground: THREE.Mesh;
   private ring: THREE.Mesh;
   private shadow: THREE.Mesh;
@@ -122,6 +123,7 @@ export class RiderPreview {
     this.cyclist = new Cyclist(profile);
     this.cyclist.setCustomHelmet(this.helmet);
     this.cyclist.setJerseyTexture(this.jersey);
+    this.cyclist.setSockTexture(this.socks);
     this.colours = colourKey(profile);
     this.scene.add(this.cyclist.group);
   }
@@ -136,6 +138,12 @@ export class RiderPreview {
   setJersey(texture: THREE.Texture | null): void {
     this.jersey = texture;
     this.cyclist.setJerseyTexture(texture);
+  }
+
+  /** Wear downloaded socks, or the plain colour when given null. */
+  setSocks(texture: THREE.Texture | null): void {
+    this.socks = texture;
+    this.cyclist.setSockTexture(texture);
   }
 
   /** Paint the kit and the bike without rebuilding the model. */

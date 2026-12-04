@@ -178,6 +178,9 @@ export interface UiHandlers {
   onJerseyClear(): void;
   /** Wear a jersey of the dressing (null: the plain jersey colour). */
   onJerseyPick(id: string | null): void;
+  /** A sock picture downloaded from the phone. */
+  onSocksFile(file: File): void;
+  onSocksClear(): void;
   onIcuConnect(key: string): void;
   onIcuForget(): void;
   onIcuWeek(delta: number): void;
@@ -313,8 +316,15 @@ export class Ui {
   private dressShoesArt = must('dress-shoes-art');
   private dressClear = must<HTMLButtonElement>('dress-clear');
   private dressNote = must('dress-note');
+  private rdSocksFile = must<HTMLInputElement>('rd-socks-file');
+  private rdSocksClear = must<HTMLButtonElement>('rd-socks-clear');
+  private rdSocksNote = must('rd-socks-note');
   private wardrobe: WardrobeView[] = [];
   private wardrobeActive: string | null = null;
+  /** The jersey the rail was last scrolled to. */
+  private paintedActive: string | null | undefined = undefined;
+  /** The cut-out of the downloaded socks, when there is one. */
+  private sockThumb: string | null = null;
   /** The wheel size stays in the profile but is no longer chosen by hand. */
   private wheelSize = '700x25';
   private riderSubtabs = must('rider-subtabs');
@@ -941,9 +951,17 @@ export class Ui {
         input.click();
       }
     };
-    this.dressSocks.addEventListener('click', () => openColour(this.rdSocks));
+    // The socks now take a picture: their click opens the file picker, and
+    // their colour stays in the Cycliste tab.
+    this.dressSocks.addEventListener('click', () => this.rdSocksFile.click());
     this.dressShoes.addEventListener('click', () => openColour(this.rdShoes));
     this.dressClear.addEventListener('click', () => this.handlers.onJerseyClear());
+    this.rdSocksFile.addEventListener('change', () => {
+      const file = this.rdSocksFile.files?.[0];
+      this.rdSocksFile.value = '';
+      if (file) this.handlers.onSocksFile(file);
+    });
+    this.rdSocksClear.addEventListener('click', () => this.handlers.onSocksClear());
     must('rd-icu').addEventListener('click', () => this.handlers.onIcuAthlete());
     this.rdHelmetFile.addEventListener('change', () => {
       const file = this.rdHelmetFile.files?.[0];
@@ -1053,9 +1071,14 @@ export class Ui {
   }
 
   /** The dressing: what hangs in it, and which jersey is worn. */
-  setWardrobe(items: WardrobeView[], activeId: string | null): void {
+  setWardrobe(items: WardrobeView[], activeId: string | null, sockThumb: string | null = null): void {
     this.wardrobe = items;
     this.wardrobeActive = activeId;
+    this.sockThumb = sockThumb;
+    this.rdSocksClear.classList.toggle('hidden', sockThumb === null);
+    this.rdSocksNote.textContent = sockThumb
+      ? 'Chaussettes téléchargées : l’image est posée sur les chaussettes du cycliste.'
+      : 'L’image est détourée et posée sur les chaussettes ; sans image, c’est la couleur choisie qui compte.';
     this.paintDressing();
     this.dressClear.classList.toggle('hidden', activeId === null);
     if (items.length === 0) {
@@ -1072,7 +1095,18 @@ export class Ui {
   private paintDressing(): void {
     this.dressRail.replaceChildren(this.plainHanger());
     for (const item of this.wardrobe) this.dressRail.append(this.jerseyHanger(item));
-    this.dressSocksArt.innerHTML = socksSvg(this.rdSocks.value);
+    // A new jersey hangs at the far end of the rail: bring it into view, but
+    // only when the worn one changes, so a colour change never yanks the rail.
+    if (this.wardrobeActive !== this.paintedActive) {
+      this.paintedActive = this.wardrobeActive;
+      const active = this.dressRail.querySelector<HTMLElement>('.hanger.on');
+      if (active) this.dressRail.scrollLeft = Math.max(0, active.offsetLeft - 8);
+    }
+    if (this.sockThumb) {
+      this.dressSocksArt.innerHTML = `<img src="${this.sockThumb}" alt="Chaussettes téléchargées" />`;
+    } else {
+      this.dressSocksArt.innerHTML = socksSvg(this.rdSocks.value);
+    }
     this.dressShoesArt.innerHTML = shoeSvg(this.rdShoes.value);
   }
 

@@ -40,6 +40,8 @@ export interface WardrobeItem extends JerseyRecord {
 export interface WardrobeState {
   items: WardrobeItem[];
   activeId: string | null;
+  /** The sock picture hung in the dressing, if any. */
+  socks: JerseyImage | null;
 }
 
 /** Enough hangers to browse, small enough for a phone's storage. */
@@ -49,6 +51,14 @@ const STORE = 'jersey';
 /** The single jersey kept by the first version, read once and moved to the rail. */
 const KEY = 'kit';
 const WARDROBE_KEY = 'wardrobe';
+/**
+ * Pictures are shrunk before they are kept. The torso panel is 512 px, and the
+ * framing sliders top out at 180 %, so 1024 px on the long side is all the
+ * texture can use: a phone photo of 4000 px only costs storage.
+ */
+const MAX_SIDE = 1024;
+/** Under this, a picture is kept as it came, whatever its pixel size. */
+const KEEP_BYTES = 320 * 1024;
 /** How far a pixel may differ from a border colour, in percent. */
 const TOLERANCE = 16;
 
@@ -136,12 +146,12 @@ function normalizeWardrobe(raw: unknown): WardrobeState | null {
   const items = source.items
     .map(normalizeWardrobeItem)
     .filter((item): item is WardrobeItem => item !== null);
-  if (items.length === 0) return { items: [], activeId: null };
+  const socks = normalizeImage(source.socks);
   const activeId =
     typeof source.activeId === 'string' && items.some((item) => item.id === source.activeId)
       ? source.activeId
       : null;
-  return { items, activeId };
+  return { items, activeId, socks };
 }
 
 /** The wardrobe kept on the phone, with the jersey of the first version moved over. */
@@ -156,18 +166,18 @@ export async function loadWardrobe(): Promise<WardrobeState> {
     const state = normalizeWardrobe(stored);
     if (state) return state;
   } catch {
-    return { items: [], activeId: null };
+    return { items: [], activeId: null, socks: null };
   }
 
   const legacy = await loadJerseyModel();
-  if (!legacy) return { items: [], activeId: null };
+  if (!legacy) return { items: [], activeId: null, socks: null };
   const item: WardrobeItem = {
     ...legacy,
     id: 'j-legacy',
     name: legacy.front?.name ?? legacy.back?.name ?? 'Maillot',
     added: Date.now(),
   };
-  const state: WardrobeState = { items: [item], activeId: item.id };
+  const state: WardrobeState = { items: [item], activeId: item.id, socks: null };
   void saveWardrobe(state);
   return state;
 }
@@ -197,6 +207,120 @@ export async function jerseyThumb(record: JerseyRecord, size = 256): Promise<str
   const ctx = canvas.getContext('2d');
   if (!ctx) throw new Error('canvas 2D indisponible');
   await paintPanel(ctx, image, 0, record, size);
+  return canvas.toDataURL('image/png');
+}
+
+/**
+ * Read a downloaded picture and keep it small. Eight kits on a phone make a
+ * heavy database if each one keeps its original camera file: the picture is
+ * scaled to what the texture can show and re-encoded, which turns a 4 MB photo
+ * into a couple of hundred kilobytes. A picture already small enough, or one
+ * the browser will not decode here, is kept untouched.
+ */
+export async function compactImage(file: File): Promise<JerseyImage> {
+  const data = await file.arrayBuffer();
+  if (data.byteLength === 0) throw new Error('fichier vide');
+  const mime = file.type || 'image/png';
+  const original: JerseyImage = { name: file.name, data, mime };
+  try {
+    const bitmap = await createImageBitmap(new Blob([data], { type: mime }));
+    const longest = Math.max(bitmap.width, bitmap.height);
+    if (longest <= MAX_SIDE && data.byteLength <= KEEP_BYTES) {
+      bitmap.close();
+      return original;
+    }
+    const scale = Math.min(1, MAX_SIDE / longest);
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.max(1, Math.round(bitmap.width * scale));
+    canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+    const ctx = canvas.getContext('2d');
+    if (!ctx) {
+      bitmap.close();
+      return original;
+    }
+    ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+    bitmap.close();
+    // WebP keeps transparency and is far smaller than PNG for a photo.
+    const blob = await new Promise<Blob | null>((resolve) =>
+      canvas.toBlob(resolve, 'image/webp', 0.9),
+    );
+    if (!blob || blob.size >= data.byteLength) return original;
+    return { name: file.name, data: await blob.arrayBuffer(), mime: blob.type };
+  } catch {
+    return original;
+  }
+}
+
+// --- The sock picture ------------------------------------------------------
+
+/** The unwrapped sock: its circumference is about 2,3 times its height. */
+const SOCK_W = 512;
+const SOCK_H = 224;
+
+/**
+ * The sock picture, wrapped around the sock. The cut-out fills the whole wrap
+ * and is cropped in the middle, so the fabric keeps the picture's proportions
+ * on the surface and no seam shows where the two edges meet.
+ */
+export async function sockTexture(
+  image: JerseyImage,
+  baseColour: string,
+): Promise<THREE.CanvasTexture> {
+  const canvas = document.createElement('canvas');
+  canvas.width = SOCK_W;
+  canvas.height = SOCK_H;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) throw new Error('canvas 2D indisponible');
+  ctx.fillStyle = baseColour;
+  ctx.fillRect(0, 0, SOCK_W, SOCK_H);
+
+  const bitmap = await decodeJersey(image);
+  const panel = document.createElement('canvas');
+  panel.width = SOCK_W;
+  panel.height = SOCK_W;
+  const paint = panel.getContext('2d');
+  if (paint) {
+    const scale = Math.min(SOCK_W / bitmap.width, SOCK_W / bitmap.height);
+    const width = bitmap.width * scale;
+    const height = bitmap.height * scale;
+    paint.drawImage(bitmap, (SOCK_W - width) / 2, (SOCK_W - height) / 2, width, height);
+    cutBorderColours(paint, SOCK_W, TOLERANCE);
+    const box = alphaBox(paint, SOCK_W);
+    // Cover, then keep the middle: the visible band keeps the picture's own
+    // proportions on the fabric (the wrap is already stretched to the sock).
+    const fit = Math.max(SOCK_W / box.w, SOCK_H / box.h);
+    const sw = SOCK_W / fit;
+    const sh = SOCK_H / fit;
+    ctx.drawImage(
+      panel,
+      box.x + (box.w - sw) / 2,
+      box.y + (box.h - sh) / 2,
+      sw,
+      sh,
+      0,
+      0,
+      SOCK_W,
+      SOCK_H,
+    );
+  }
+
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.wrapS = THREE.ClampToEdgeWrapping;
+  texture.wrapT = THREE.ClampToEdgeWrapping;
+  texture.anisotropy = 4;
+  texture.needsUpdate = true;
+  return texture;
+}
+
+/** The sock picture as a cut-out, to hang in the dressing. */
+export async function sockThumb(image: JerseyImage, size = 256): Promise<string> {
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) throw new Error('canvas 2D indisponible');
+  await paintPanel(ctx, image, 0, { front: image, back: null, cutBackground: true, zoom: 1, shift: 0 }, size);
   return canvas.toDataURL('image/png');
 }
 

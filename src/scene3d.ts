@@ -60,6 +60,7 @@ export class Scene3D {
   private cyclist = new Cyclist();
   private riderHelmet: THREE.Object3D | null = null;
   private riderJersey: THREE.Texture | null = null;
+  private riderSocks: THREE.Texture | null = null;
   private sky: THREE.Mesh;
   private sun: THREE.DirectionalLight;
   private hemi: THREE.HemisphereLight;
@@ -359,6 +360,7 @@ export class Scene3D {
     this.cyclist = new Cyclist(profile);
     this.cyclist.setCustomHelmet(this.riderHelmet);
     this.cyclist.setJerseyTexture(this.riderJersey);
+    this.cyclist.setSockTexture(this.riderSocks);
     this.scene.add(this.cyclist.group);
   }
 
@@ -372,6 +374,12 @@ export class Scene3D {
   setRiderJersey(texture: THREE.Texture | null): void {
     this.riderJersey = texture;
     this.cyclist.setJerseyTexture(texture);
+  }
+
+  /** Downloaded socks, kept so a rebuilt cyclist keeps wearing them. */
+  setRiderSocks(texture: THREE.Texture | null): void {
+    this.riderSocks = texture;
+    this.cyclist.setSockTexture(texture);
   }
 
   update(dt: number, pose: RidePose, running: boolean): void {

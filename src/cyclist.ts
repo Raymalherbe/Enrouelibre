@@ -611,6 +611,8 @@ export class Cyclist {
   private readonly hip = new THREE.Vector3();
   /** A downloaded jersey painted on the torso, kept across repaints. */
   private jerseyTexture: THREE.Texture | null = null;
+  /** A downloaded sock picture wrapped around the socks, kept across repaints. */
+  private sockTexture: THREE.Texture | null = null;
   /** The drawn chest band and rear pockets, hidden under a downloaded jersey. */
   private chestBand: THREE.Mesh | null = null;
   private pockets: THREE.Mesh | null = null;
@@ -1192,7 +1194,8 @@ export class Cyclist {
     if (!this.jerseyTexture) m.jerseyBody.color.set(profile.jersey);
     m.jerseyDark.color.copy(shade(profile.jersey, 0.5));
     m.shorts.color.set(profile.shorts);
-    m.socks.color.set(profile.socks);
+    // Same for the socks: a downloaded picture keeps its own colours.
+    if (!this.sockTexture) m.socks.color.set(profile.socks);
     m.sockBand.color.copy(shade(profile.socks, 0.4));
     m.shoe.color.set(profile.shoes);
   }
@@ -1248,6 +1251,19 @@ export class Cyclist {
     // downloaded design they would cut across the picture.
     if (this.chestBand) this.chestBand.visible = texture === null;
     if (this.pockets) this.pockets.visible = texture === null;
+  }
+
+  /**
+   * A downloaded sock picture, wrapped around the sock. The material takes the
+   * picture as it is (a white tint), so the chosen colour only comes back when
+   * the picture is taken off.
+   */
+  setSockTexture(texture: THREE.Texture | null): void {
+    this.sockTexture = texture;
+    const sock = this.materials.socks;
+    sock.map = texture;
+    sock.color.set(texture ? '#ffffff' : this.profile.socks);
+    sock.needsUpdate = true;
   }
 
   /** True when only the colours changed: the model can be repainted in place. */

@@ -40,12 +40,15 @@ import {
 } from './helmet';
 import {
   activeJersey,
+  compactImage,
   JerseyImage,
   jerseyTexture,
   jerseyThumb,
   loadWardrobe,
   MAX_JERSEYS,
   saveWardrobe,
+  sockTexture,
+  sockThumb,
   WardrobeItem,
   WardrobeState,
 } from './jersey';
@@ -117,9 +120,14 @@ let helmetModel: Object3D | null = null;
 /** The jersey worn, taken from the dressing: front and back pictures, on the phone. */
 let jerseyRecord: WardrobeItem | null = null;
 /** Everything hanging in the dressing, and the kit in use. */
-let wardrobe: WardrobeState = { items: [], activeId: null };
+let wardrobe: WardrobeState = { items: [], activeId: null, socks: null };
 /** The cut-outs shown on the hangers, built once per jersey. */
 const jerseyThumbs = new Map<string, string>();
+/** The sock picture worn, and the drawing of it in the dressing. */
+let sockMap: Texture | null = null;
+let sockColour = '';
+let sockThumbUrl: string | null = null;
+let sockTimer = 0;
 let jerseyMap: Texture | null = null;
 /** The jersey colour the texture was built with, to repaint it on a colour change. */
 let jerseyColour = '';
@@ -233,6 +241,8 @@ function boot(): void {
     onJerseyOptions: (cutBackground) => setJerseyOptions(cutBackground),
     onJerseyClear: () => void removeJersey(),
     onJerseyPick: (id) => void pickJersey(id),
+    onSocksFile: (file) => void importSocks(file),
+    onSocksClear: () => void removeSocks(),
     onIcuAthlete: () => void pullIcuAthlete(),
     onIcuConnect: (key) => {
       icuKey = key.trim();
@@ -1124,6 +1134,8 @@ function applyRider(profile: RiderProfile): void {
   // A downloaded jersey is painted with the jersey colour around the pictures:
   // changing that colour rebuilds the texture, once the finger has settled.
   if (jerseyRecord && jerseyColour !== riderProfile.jersey) scheduleJerseyPaint();
+  // Same for downloaded socks: the picture is painted over the sock colour.
+  if (wardrobe.socks && sockColour !== riderProfile.socks) scheduleSockPaint();
   scheduleRider3d();
 }
 
@@ -1153,6 +1165,7 @@ function showRiderPreview(): void {
   riderPreview = new RiderPreview(canvas, riderProfile);
   riderPreview.setHelmet(helmetModel);
   riderPreview.setJersey(jerseyMap);
+  riderPreview.setSocks(sockMap);
 }
 
 /** The downloaded helmet, on the preview and on the cyclist of the ride. */
@@ -1253,6 +1266,17 @@ async function refreshWardrobe(): Promise<void> {
       }
     }),
   );
+  if (wardrobe.socks) {
+    if (!sockThumbUrl) {
+      try {
+        sockThumbUrl = await sockThumb(wardrobe.socks);
+      } catch {
+        // No cut-out: the socks show their colour instead.
+      }
+    }
+  } else {
+    sockThumbUrl = null;
+  }
   ui.setWardrobe(
     wardrobe.items.map((item) => ({
       id: item.id,
@@ -1260,11 +1284,76 @@ async function refreshWardrobe(): Promise<void> {
       thumb: jerseyThumbs.get(item.id) ?? null,
     })),
     wardrobe.activeId,
+    sockThumbUrl,
   );
 }
 
 function newJerseyId(): string {
   return `j${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+}
+
+/** Put downloaded socks on the preview and on the ride's cyclist. */
+function wearSocks(texture: Texture | null): void {
+  const previous = sockMap;
+  sockMap = texture;
+  riderPreview?.setSocks(texture);
+  scene.setRiderSocks(texture);
+  if (previous && previous !== texture) previous.dispose();
+}
+
+/** Build the sock texture and wear it; null puts the sock colour back. */
+async function paintSocks(image: JerseyImage | null): Promise<void> {
+  if (!image) {
+    sockColour = '';
+    wearSocks(null);
+    return;
+  }
+  const texture = await sockTexture(image, riderProfile.socks);
+  sockColour = riderProfile.socks;
+  wearSocks(texture);
+}
+
+/** The sock picture is painted over the sock colour: follow it, once settled. */
+function scheduleSockPaint(): void {
+  if (sockTimer !== 0) return;
+  sockTimer = window.setTimeout(() => {
+    sockTimer = 0;
+    const image = wardrobe.socks;
+    if (!image || sockColour === riderProfile.socks) return;
+    void paintSocks(image).catch((error: unknown) => {
+      const message = error instanceof Error ? error.message : String(error);
+      ui.toast(`Chaussettes illisibles : ${message}.`);
+    });
+  }, 150);
+}
+
+/** Import the sock picture shown in the dressing. */
+async function importSocks(file: File): Promise<void> {
+  try {
+    const image = await compactImage(file);
+    wardrobe = { ...wardrobe, socks: image };
+    sockThumbUrl = null;
+    await paintSocks(image);
+    await saveWardrobe(wardrobe);
+    await refreshWardrobe();
+    ui.toast('Chaussettes détourées et enfilées.');
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    ui.toast(`Image refusée : ${message}. Essaie un PNG ou un JPEG.`);
+  }
+}
+
+async function removeSocks(): Promise<void> {
+  if (!wardrobe.socks) {
+    ui.toast('Aucune image de chaussettes.');
+    return;
+  }
+  wardrobe = { ...wardrobe, socks: null };
+  sockThumbUrl = null;
+  await paintSocks(null);
+  await saveWardrobe(wardrobe);
+  await refreshWardrobe();
+  ui.toast('Image des chaussettes retirée : leur couleur revient.');
 }
 
 /** Bind the two pictures together, at most every 120 ms while they change. */
@@ -1297,15 +1386,21 @@ async function restoreJersey(): Promise<void> {
       ui.toast(`Le maillot enregistré n’a pas pu être lu (${message}).`);
     }
   }
+  if (wardrobe.socks) {
+    try {
+      await paintSocks(wardrobe.socks);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      ui.toast(`Les chaussettes enregistrées n’ont pas pu être lues (${message}).`);
+    }
+  }
   await refreshWardrobe();
 }
 
 /** Import one side of a downloaded jersey: a new front starts a new hanger. */
 async function importJersey(side: 'front' | 'back', file: File): Promise<void> {
   try {
-    const data = await file.arrayBuffer();
-    if (data.byteLength === 0) throw new Error('fichier vide');
-    const image: JerseyImage = { name: file.name, data, mime: file.type || 'image/png' };
+    const image = await compactImage(file);
     const worn = activeJersey(wardrobe);
     let item: WardrobeItem;
     if (!worn || (side === 'front' && worn.front !== null)) {
@@ -1320,10 +1415,11 @@ async function importJersey(side: 'front' | 'back', file: File): Promise<void> {
         added: Date.now(),
         [side]: image,
       };
-      wardrobe = { items: [...wardrobe.items, item], activeId: item.id };
+      wardrobe = { ...wardrobe, items: [...wardrobe.items, item], activeId: item.id };
     } else {
       item = { ...worn, [side]: image };
       wardrobe = {
+        ...wardrobe,
         items: wardrobe.items.map((entry) => (entry.id === item.id ? item : entry)),
         activeId: item.id,
       };
@@ -1332,7 +1428,7 @@ async function importJersey(side: 'front' | 'back', file: File): Promise<void> {
     while (wardrobe.items.length > MAX_JERSEYS) {
       const dropped = wardrobe.items[0];
       jerseyThumbs.delete(dropped.id);
-      wardrobe = { items: wardrobe.items.slice(1), activeId: wardrobe.activeId };
+      wardrobe = { ...wardrobe, items: wardrobe.items.slice(1) };
     }
     jerseyThumbs.delete(item.id);
 
@@ -1373,6 +1469,7 @@ function updateWorn(patch: { zoom?: number; shift?: number; cutBackground?: bool
   const item: WardrobeItem = { ...jerseyRecord, ...patch };
   jerseyRecord = item;
   wardrobe = {
+    ...wardrobe,
     items: wardrobe.items.map((entry) => (entry.id === item.id ? item : entry)),
     activeId: item.id,
   };
@@ -1397,6 +1494,7 @@ async function removeJersey(): Promise<void> {
   }
   jerseyThumbs.delete(worn.id);
   wardrobe = {
+    ...wardrobe,
     items: wardrobe.items.filter((entry) => entry.id !== worn.id),
     activeId: null,
   };

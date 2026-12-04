@@ -67,10 +67,11 @@ tourner deux doigts). Trois onglets :
     les **cinq zones de FC** qui en découlent ; un bouton reprend FTP, FC max et
     poids depuis intervals.icu quand la clé est déjà enregistrée.
   - **Dressing** — le placard : chaque maillot téléchargé pend à un **cintre**,
-    les **chaussettes** et les **chaussures** sont posées sur l'étagère du bas
-    dans leurs couleurs. Un clic sur un cintre **enfile** ce maillot (le cintre
-    porte alors la mention « porté »), un clic sur les chaussettes ou les
-    chaussures ouvre leur couleur.
+    une **image de chaussettes** peut y être téléchargée, et les **chaussures**
+    sont posées sur l'étagère du bas dans leur couleur. Un clic sur un cintre
+    **enfile** ce maillot (le cintre porte alors la mention « porté »), un clic
+    sur les chaussettes ouvre leur image, un clic sur les chaussures ouvre leur
+    couleur.
 
   Le profil est gardé sur l'appareil et s'applique au cycliste de la balade : la
   taille étire le corps et fait monter la selle et la tige de selle avec les
@@ -92,6 +93,12 @@ Chaque **nouvelle image de devant** accroche un **nouveau maillot** au dressing
 Le cintre montre une **vignette détourée** du maillot, et un clic l'enfile ;
 « Retirer ce maillot du dressing » le décroche et revient à la couleur du
 maillot.
+
+Rien n'est gardé à sa taille d'origine : chaque image est **réduite à 1024 px**
+sur son grand côté et ré-encodée en WebP avant d'entrer dans le stockage du
+téléphone (le panneau du torse ne fait que 512 px, et les curseurs s'arrêtent à
+180 %). Mesuré sur huit maillots, devant et dos, avec des photos de 2,6 Mo :
+**4,5 Mo** dans le navigateur au lieu de 42 Mo.
 
 Les réglages restent fluides au doigt : une **couleur est repeinte sur place**
 sans reconstruire le modèle, et la géométrie (taille, roue) n'est reconstruite
@@ -267,11 +274,12 @@ en dessous : plus de route qui plonge dans l'eau.
   le rayon dessiné, le développement de la cadence et la vitesse de rotation) et
   la géométrie du cadre reste fixe. L'aperçu 3D de l'accueil dessine une scène à
   part, qui ne sert qu'à voir le résultat avant de rouler.
-- **Dressing : des images, pas des vêtements** : les maillots sont ceux
-téléchargés, les chaussettes et les chaussures n'existent qu'en **couleur** (pas
-d'image à téléverser pour elles) ; le placard les montre donc dans la couleur
-choisie, et un clic ouvre le sélecteur de couleur. Un maillot mis de côté reste
-sur son cintre mais n'est plus porté.
+- **Dressing : des images, pas des vêtements** : les maillots et les
+chaussettes sont les images téléchargées ; les **chaussures** n'existent qu'en
+**couleur**, et un clic ouvre leur sélecteur. L'image des chaussettes est
+enroulée autour du mollet, donc une photo de chaussette se voit sur les deux
+faces du tibia et peut être un peu étirée en largeur. Un maillot mis de côté
+reste sur son cintre mais n'est plus porté.
 - **Maillot téléchargé : deux images, peintes sur le torse** : le devant et le
 dos sont étirés sur leur moitié du corps, donc une photo très large se déforme
 sur les flancs ; les manches, le col et le contour gardent la couleur du
