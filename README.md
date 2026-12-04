@@ -54,6 +54,8 @@ Les onglets **Paramètres** et **Personnalisation** complètent l'accueil.
 graphique, caméra recul / hauteur / angle / champ de vision, ombres, bocage photo
 IGN, connexion home trainer), sans le téléchargement GPX. Les deux panneaux
 partagent les mêmes valeurs : bouger un curseur ici le bouge aussi en balade.
+L'onglet de l'accueil porte aussi la case **Consignes vocales** : c'est là qu'on
+active le son avant de partir, sans chercher le 🔈 en roulant.
 - **Personnalisation** : le cycliste est montré en 3D sur une petite scène que
 l'on fait tourner dans tous les sens au doigt (glisser, pincer pour approcher,
 tourner deux doigts). Trois onglets :
@@ -63,8 +65,9 @@ tourner deux doigts). Trois onglets :
     la jante profonde aéro), un **casque téléchargé** (`.glb`, ou `.gltf` avec
     textures incluses) qui remplace le casque dessiné et se cale sur la tête, et
     un **maillot téléchargé** en deux images — **devant** et **dos**.
-  - **Utilisateur** — le **poids**, la **taille**, le **FTP**, la **FC max** et
-    les **cinq zones de FC** qui en découlent ; un bouton reprend FTP, FC max et
+  - **Utilisateur** — le **poids**, la **taille**, le **FTP** et la **FC max**,
+    **saisis au clavier** (la valeur s'applique en quittant le champ), et les
+    **cinq zones de FC** qui en découlent ; un bouton reprend FTP, FC max et
     poids depuis intervals.icu quand la clé est déjà enregistrée.
   - **Dressing** — le placard : chaque maillot téléchargé pend à un **cintre**,
     une **image de chaussettes** peut y être téléchargée, et les **chaussures**
@@ -162,7 +165,7 @@ En arrivant à 60 % du rayon, la zone suivante est automatiquement rechargée
 | Carte | panneau MapLibre synchronisé, repliable |
 | Glisser un doigt | fait le tour du cycliste (à gauche / à droite) ; vers le bas la caméra monte au-dessus de lui, vers le haut elle redescend et la vue se redresse vers le ciel. Un tap reste un tap : les panneaux de direction se touchent toujours. |
 | Pincement | deux doigts sur la vue 3D : les écarter rapproche la caméra du cycliste (les serrer l'éloigne), les tourner fait aussi le tour du cycliste. |
-| ⚙ | qualité graphique, caméra (recul / hauteur / angle / FOV), ombres, bocage photo IGN, téléchargement GPX, home trainer |
+| ⚙ | qualité graphique, caméra (recul / hauteur / angle / FOV), ombres, bocage photo IGN, consignes vocales, téléchargement GPX, home trainer |
 | Séance chargée | panneau sous les stats : nom, bloc en cours, puissance cible, temps restant, bloc suivant ; ✕ retire l'entraînement |
 | Profil cycliste | le poids entre dans la masse du modèle physique (cycliste + vélo + équipement) et dans l'épaisseur du corps, la taille dans ses proportions et dans la hauteur de selle, la hauteur de jante et les couleurs dans le modèle 3D ; le casque et le maillot téléchargés remplacent ceux qui sont dessinés |
 | 🔈 | consignes vocales (annonce l'intersection, la direction par défaut, la direction du panneau touché, les blocs d'entraînement et, au départ d'un parcours GPX, sa distance totale) |
@@ -282,9 +285,10 @@ en dessous : plus de route qui plonge dans l'eau.
   part, qui ne sert qu'à voir le résultat avant de rouler.
 - **Dressing : des images, pas des vêtements** : les maillots et les
 chaussettes sont les images téléchargées ; les **chaussures** n'existent qu'en
-**couleur**, et un clic ouvre leur sélecteur. L'image des chaussettes est
-enroulée autour du mollet, donc une photo de chaussette se voit sur les deux
-faces du tibia et peut être un peu étirée en largeur. Un maillot mis de côté
+**couleur**, et un clic ouvre leur sélecteur. Les chaussettes montent jusqu'à
+**mi-mollet**, et l'image téléchargée est enroulée autour du mollet : une photo
+de chaussette se voit sur les deux faces du tibia et peut être un peu étirée en
+largeur. Un maillot mis de côté
 reste sur son cintre mais n'est plus porté.
 - **Maillot téléchargé : deux images, peintes sur le torse** : le devant et le
 dos sont étirés sur leur moitié du corps, donc une photo très large se déforme

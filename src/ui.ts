@@ -15,7 +15,7 @@ import {
   plainDescription,
 } from './intervals';
 import { JerseyRecord } from './jersey';
-import { hrZones, RiderProfile } from './rider';
+import { DEFAULT_RIDER, hrZones, RiderProfile } from './rider';
 import { buildWorkout, formatStepDuration, formatStepPower } from './workout';
 
 export type ChoiceSide = 'left' | 'straight' | 'right' | 'uturn';
@@ -72,6 +72,7 @@ interface SettingsPanel {
   fov: HTMLInputElement;
   shadows: HTMLInputElement;
   bocage: HTMLInputElement;
+  voice: HTMLInputElement;
   values: {
     camdist: HTMLElement;
     camheight: HTMLElement;
@@ -116,6 +117,11 @@ const SETTINGS_TEMPLATE = `
     Désactivé. OSM reste prioritaire : rien n'est ajouté là où une haie, un mur ou une
     clôture est déjà cartographié. © IGN BD ORTHO®.
   </p>
+  <label class="chk"><input data-set="voice" type="checkbox" /> Consignes vocales</label>
+  <p class="hint">
+    Lit à voix haute les directions, le parcours et les blocs d'entraînement, sur
+    cet appareil.
+  </p>
   <button data-set="trainer" class="wide">Connecter un home trainer Bluetooth (FTMS)</button>
   <p class="hint" data-val="trainer">
     Simulation sans matériel active. La connexion Bluetooth FTMS est préparée dans le code
@@ -159,7 +165,7 @@ export interface UiHandlers {
   onClearRoute(): void;
   onFullscreen(): void;
   onTrainer(): void;
-  onVoice(): void;
+  onVoice(on: boolean): void;
   onQuit(): void;
   onMapToggle(collapsed: boolean): void;
   onTab(tab: 'ride' | 'link' | 'settings' | 'rider'): void;
@@ -275,9 +281,7 @@ export class Ui {
   private settingsPanels: SettingsPanel[] = [];
 
   private rdWeight = must<HTMLInputElement>('rd-weight');
-  private rdWeightVal = must('rd-weight-val');
   private rdHeight = must<HTMLInputElement>('rd-height');
-  private rdHeightVal = must('rd-height-val');
   private rdJersey = must<HTMLInputElement>('rd-jersey');
   private rdShorts = must<HTMLInputElement>('rd-shorts');
   private rdSocks = must<HTMLInputElement>('rd-socks');
@@ -295,9 +299,14 @@ export class Ui {
   private rdGlasses = must<HTMLInputElement>('rd-glasses');
   private rdGlassesColour = must<HTMLInputElement>('rd-glasses-colour');
   private rdFtp = must<HTMLInputElement>('rd-ftp');
-  private rdFtpVal = must('rd-ftp-val');
   private rdFcMax = must<HTMLInputElement>('rd-fcmax');
-  private rdFcMaxVal = must('rd-fcmax-val');
+  /** The last values applied, used when a number field is left empty. */
+  private riderNumbers = {
+    weightKg: DEFAULT_RIDER.weightKg,
+    heightCm: DEFAULT_RIDER.heightCm,
+    ftpW: DEFAULT_RIDER.ftpW,
+    fcMax: DEFAULT_RIDER.fcMax,
+  };
   private rdZones = must('rd-zones');
   private rdIcuNote = must('rd-icu-note');
   private rdHelmetFile = must<HTMLInputElement>('rd-helmet-file');
@@ -350,6 +359,8 @@ export class Ui {
   private voiceButton = must<HTMLButtonElement>('btn-voice');
   private mapPanel = must('map-panel');
   private btnVoice = this.voiceButton;
+  /** The toggle the settings checkbox and the 🗣 button share. */
+  private voiceOn = false;
 
   constructor(private handlers: UiHandlers) {
     this.bindStartScreen();
@@ -817,6 +828,7 @@ export class Ui {
       fov: field<HTMLInputElement>('fov'),
       shadows: field<HTMLInputElement>('shadows'),
       bocage: field<HTMLInputElement>('bocage'),
+      voice: field<HTMLInputElement>('voice'),
       values: {
         camdist: label('camdist'),
         camheight: label('camheight'),
@@ -851,6 +863,7 @@ export class Ui {
 
     panel.shadows.addEventListener('change', () => this.handlers.onShadows(panel.shadows.checked));
     panel.bocage.addEventListener('change', () => this.handlers.onBocage(panel.bocage.checked));
+    panel.voice.addEventListener('change', () => this.handlers.onVoice(panel.voice.checked));
     field<HTMLButtonElement>('trainer').addEventListener('click', () => this.handlers.onTrainer());
     return panel;
   }
@@ -914,23 +927,11 @@ export class Ui {
 
   private bindRiderForm(): void {
     const update = () => this.handlers.onRider(this.readRider());
-    this.rdWeight.addEventListener('input', () => {
-      this.rdWeightVal.textContent = this.rdWeight.value;
-      update();
-    });
-    this.rdHeight.addEventListener('input', () => {
-      this.rdHeightVal.textContent = this.rdHeight.value;
-      update();
-    });
-    this.rdFtp.addEventListener('input', () => {
-      this.rdFtpVal.textContent = this.rdFtp.value;
-      update();
-    });
-    this.rdFcMax.addEventListener('input', () => {
-      this.rdFcMaxVal.textContent = this.rdFcMax.value;
-      this.paintZones(Number(this.rdFcMax.value));
-      update();
-    });
+    // The numbers are typed by hand and applied when the field is left (or
+    // Enter pressed), never while a value is half entered.
+    for (const input of [this.rdWeight, this.rdHeight, this.rdFtp, this.rdFcMax]) {
+      input.addEventListener('change', update);
+    }
     this.rdRimDepth.addEventListener('input', () => {
       this.rdRimDepthVal.textContent = this.rdRimDepth.value;
       update();
@@ -1022,11 +1023,17 @@ export class Ui {
   }
 
   readRider(): RiderProfile {
+    /** A typed number, or the last one applied when the field is empty. */
+    const typed = (input: HTMLInputElement, fallback: number): number => {
+      const raw = input.value.trim().replace(',', '.');
+      const value = raw === '' ? Number.NaN : Number(raw);
+      return Number.isFinite(value) ? value : fallback;
+    };
     return {
-      weightKg: Number(this.rdWeight.value),
-      heightCm: Number(this.rdHeight.value),
-      ftpW: Number(this.rdFtp.value),
-      fcMax: Number(this.rdFcMax.value),
+      weightKg: typed(this.rdWeight, this.riderNumbers.weightKg),
+      heightCm: typed(this.rdHeight, this.riderNumbers.heightCm),
+      ftpW: typed(this.rdFtp, this.riderNumbers.ftpW),
+      fcMax: typed(this.rdFcMax, this.riderNumbers.fcMax),
       jersey: this.rdJersey.value,
       shorts: this.rdShorts.value,
       socks: this.rdSocks.value,
@@ -1046,14 +1053,16 @@ export class Ui {
 
   /** Fill the form from a (normalised, saved) profile. */
   setRider(profile: RiderProfile): void {
+    this.riderNumbers = {
+      weightKg: profile.weightKg,
+      heightCm: profile.heightCm,
+      ftpW: profile.ftpW,
+      fcMax: profile.fcMax,
+    };
     this.rdWeight.value = String(profile.weightKg);
-    this.rdWeightVal.textContent = String(profile.weightKg);
     this.rdHeight.value = String(profile.heightCm);
-    this.rdHeightVal.textContent = String(profile.heightCm);
     this.rdFtp.value = String(profile.ftpW);
-    this.rdFtpVal.textContent = String(profile.ftpW);
     this.rdFcMax.value = String(profile.fcMax);
-    this.rdFcMaxVal.textContent = String(profile.fcMax);
     this.wheelSize = profile.wheelSize;
     this.rdJersey.value = profile.jersey;
     this.rdShorts.value = profile.shorts;
@@ -1193,13 +1202,15 @@ export class Ui {
   }
 
   setVoiceEnabled(on: boolean): void {
+    this.voiceOn = on;
     this.btnVoice.style.opacity = on ? '1' : '0.45';
     this.btnVoice.title = on ? 'Consignes vocales activées' : 'Consignes vocales désactivées';
+    for (const panel of this.settingsPanels) panel.voice.checked = on;
   }
 
   private bindChrome(): void {
     must('btn-fullscreen').addEventListener('click', () => this.handlers.onFullscreen());
-    this.btnVoice.addEventListener('click', () => this.handlers.onVoice());
+    this.btnVoice.addEventListener('click', () => this.handlers.onVoice(!this.voiceOn));
     must('map-collapse').addEventListener('click', () => {
       const collapsed = this.mapPanel.classList.toggle('collapsed');
       must('map-collapse').textContent = collapsed ? '🗺' : '▸';

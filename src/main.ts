@@ -223,7 +223,7 @@ function boot(): void {
     onClearRoute: () => clearRoute(),
     onFullscreen: () => toggleFullscreen(),
     onTrainer: () => void connectTrainer(),
-    onVoice: () => toggleVoice(),
+    onVoice: (on) => setVoice(on),
     onQuit: () => quitRide(),
     onMapToggle: () => {
       window.setTimeout(() => hudMap?.resize(), 240);
@@ -1592,12 +1592,15 @@ async function connectTrainer(): Promise<void> {
   }
 }
 
-function toggleVoice(): void {
-  voiceEnabled = !voiceEnabled;
-  ui.setVoiceEnabled(voiceEnabled);
-  if (voiceEnabled) {
+function setVoice(on: boolean): void {
+  voiceEnabled = on;
+  ui.setVoiceEnabled(on);
+  if (on) {
     speak('Consignes vocales activées');
     ui.toast('Consignes vocales activées');
+  } else {
+    if ('speechSynthesis' in window) window.speechSynthesis.cancel();
+    ui.toast('Consignes vocales désactivées');
   }
 }
 

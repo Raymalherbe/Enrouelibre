@@ -1478,9 +1478,9 @@ export class Cyclist {
       setLimb(this.shins[i], knee, foot, this.thickness);
       this.knees[i].position.copy(knee);
 
-      // Sock from the ankle up, with its band at the top.
-      const sockTop = foot.clone().lerp(knee, 0.26);
-      const bandTop = foot.clone().lerp(knee, 0.31);
+      // Sock from the ankle up to mid-calf, with its band at the top.
+      const sockTop = foot.clone().lerp(knee, 0.35);
+      const bandTop = foot.clone().lerp(knee, 0.41);
       setLimb(this.socks[i], foot, sockTop, this.thickness);
       setLimb(this.sockBands[i], sockTop, bandTop, this.thickness);
 

@@ -1045,6 +1045,47 @@ code {
   margin-top: 8px;
 }
 
+/* Les chiffres du profil se tapent au clavier, pas au curseur. */
+.rider-fields {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.rider-fields label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  white-space: nowrap;
+  font-size: 11px;
+  color: var(--dim);
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid var(--panel-b);
+  border-radius: 10px;
+  padding: 6px 8px;
+}
+
+.rider-fields label span {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--dim);
+}
+
+.rider-fields input[type='number'] {
+  width: 62px;
+  padding: 4px 6px;
+  border: 1px solid var(--panel-b);
+  border-radius: 7px;
+  background: rgba(0, 0, 0, 0.28);
+  color: var(--fg);
+  font: inherit;
+  font-size: 12px;
+  text-align: right;
+}
+
 .rider-colours label {
   display: flex;
   align-items: center;
