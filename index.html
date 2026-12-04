@@ -13,8 +13,8 @@
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <link rel="manifest" href="/Enrouelibre/manifest.webmanifest" />
     <link rel="icon" href="/Enrouelibre/icon.svg" type="image/svg+xml" />
-    <script type="module" crossorigin src="/Enrouelibre/assets/index-vSSubGPB.js"></script>
-    <link rel="stylesheet" crossorigin href="/Enrouelibre/assets/index-CTL7ii6n.css">
+    <script type="module" crossorigin src="/Enrouelibre/assets/index-DYi6Lj3Z.js"></script>
+    <link rel="stylesheet" crossorigin href="/Enrouelibre/assets/index-BK0xGP-f.css">
   </head>
   <body>
     <div id="app">
@@ -258,6 +258,23 @@
                   value="30"
                 />
               </label>
+
+              <div class="rider-helmet">
+                <label for="rd-helmet-file">Casque téléchargé <small>(.glb / .gltf)</small></label>
+                <input
+                  id="rd-helmet-file"
+                  type="file"
+                  accept=".glb,.gltf,model/gltf-binary,model/gltf+json"
+                />
+                <div class="row">
+                  <button id="rd-helmet-flip" class="hidden">Pivoter de 180°</button>
+                  <button id="rd-helmet-clear" class="hidden">Retirer</button>
+                </div>
+                <p class="hint" id="rd-helmet-note">
+                  Le casque fourni est utilisé. Un modèle téléchargé se cale tout seul sur la
+                  tête de l'avatar.
+                </p>
+              </div>
             </div>
 
             <div id="rider-user" class="rider-form hidden">
