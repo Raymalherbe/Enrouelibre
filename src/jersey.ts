@@ -1,53 +1,43 @@
 // A jersey downloaded by the rider: a front picture and a back picture, kept
 // on the phone (IndexedDB, like the helmet) and painted on the 3D torso.
 //
-// Downloads rarely come as a clean panel: the picture is cropped around a
-// garment lying on a table, with a background — often the grey checkerboard
-// used to fake transparency. The crop rectangle is chosen by the rider, and
-// the background is read on the border of the kept part, then keyed out: what
-// is left shows the jersey colour, so no hole opens in the model.
+// Downloads rarely come as a clean panel: the picture is a garment lying on a
+// table with a background — often the grey checkerboard used to fake
+// transparency. No cropping by hand: the background is read on the border of
+// the picture and keyed out, and the jersey is framed automatically on what is
+// left. Two sliders (zoom, height) are the only adjustment, and most pictures
+// need none at all.
 
 import * as THREE from 'three';
 import { openModelDb } from './helmet';
 
-/** The kept part of a picture, in fractions of its width and height. */
-export interface JerseyCrop {
-  x: number;
-  y: number;
-  w: number;
-  h: number;
-}
-
 export interface JerseyImage {
   name: string;
-  /** The original file, so the crop can be changed later without re-picking. */
+  /** The original file, so the framing can be changed later. */
   data: ArrayBuffer;
   mime: string;
-  crop: JerseyCrop;
-  /** Read the background colours on the border of the crop and make them clear. */
-  cutBackground: boolean;
-  /** How far a pixel may differ from a background colour, in percent. */
-  tolerance: number;
 }
 
 export interface JerseyRecord {
   front: JerseyImage | null;
   back: JerseyImage | null;
+  /** Read the background colours on the border of the picture and clear them. */
+  cutBackground: boolean;
+  /** 1 fits the cut-out jersey in its panel, more zooms in. */
+  zoom: number;
+  /** Vertical offset of the picture, as a fraction of the panel height. */
+  shift: number;
 }
 
 const STORE = 'jersey';
 const KEY = 'kit';
-const FULL: JerseyCrop = { x: 0, y: 0, w: 1, h: 1 };
+/** How far a pixel may differ from a border colour, in percent. */
+const TOLERANCE = 16;
 
-function normalizeCrop(raw: Partial<JerseyCrop> | null | undefined): JerseyCrop {
-  const crop = { ...FULL, ...(raw ?? {}) };
-  const number = (value: number, fallback: number) =>
-    typeof value === 'number' && Number.isFinite(value) ? Math.min(1, Math.max(0, value)) : fallback;
-  const x = number(crop.x, 0);
-  const y = number(crop.y, 0);
-  const w = Math.min(1 - x, Math.max(0.04, number(crop.w, 1)));
-  const h = Math.min(1 - y, Math.max(0.04, number(crop.h, 1)));
-  return { x, y, w, h };
+function bounded(value: unknown, fallback: number, min: number, max: number): number {
+  return typeof value === 'number' && Number.isFinite(value)
+    ? Math.min(max, Math.max(min, value))
+    : fallback;
 }
 
 function normalizeImage(raw: Partial<JerseyImage> | null | undefined): JerseyImage | null {
@@ -56,20 +46,26 @@ function normalizeImage(raw: Partial<JerseyImage> | null | undefined): JerseyIma
     name: typeof raw.name === 'string' && raw.name ? raw.name : 'maillot',
     data: raw.data,
     mime: typeof raw.mime === 'string' && raw.mime ? raw.mime : 'image/png',
-    crop: normalizeCrop(raw.crop),
-    cutBackground: raw.cutBackground !== false,
-    tolerance:
-      typeof raw.tolerance === 'number' && Number.isFinite(raw.tolerance)
-        ? Math.min(40, Math.max(2, Math.round(raw.tolerance)))
-        : 12,
   };
 }
 
 export function normalizeJersey(raw: Partial<JerseyRecord> | null | undefined): JerseyRecord | null {
   if (!raw) return null;
+  // Records written by the first version kept the cropping per picture: they
+  // open with the automatic framing instead of losing the jersey.
+  const legacy = (raw.front ?? raw.back) as
+    | { cutBackground?: boolean; zoom?: number; shift?: number }
+    | null
+    | undefined;
   const record: JerseyRecord = {
     front: normalizeImage(raw.front),
     back: normalizeImage(raw.back),
+    cutBackground:
+      typeof raw.cutBackground === 'boolean'
+        ? raw.cutBackground
+        : legacy?.cutBackground !== false,
+    zoom: bounded(raw.zoom ?? legacy?.zoom, 1, 0.6, 1.8),
+    shift: bounded(raw.shift ?? legacy?.shift, 0, -0.2, 0.2),
   };
   return record.front || record.back ? record : null;
 }
@@ -112,7 +108,7 @@ export async function clearJerseyModel(): Promise<void> {
 }
 
 /** Decode the stored bytes. A refused picture throws: the rider is told. */
-export async function decodeJersey(image: JerseyImage): Promise<ImageBitmap> {
+async function decodeJersey(image: JerseyImage): Promise<ImageBitmap> {
   return await createImageBitmap(new Blob([image.data], { type: image.mime }));
 }
 
@@ -138,8 +134,8 @@ export async function jerseyTexture(
   if (!ctx) throw new Error('canvas 2D indisponible');
   ctx.fillStyle = baseColour;
   ctx.fillRect(0, 0, canvas.width, canvas.height);
-  await paintPanel(ctx, record.front, 0);
-  await paintPanel(ctx, record.back, PANEL);
+  await paintPanel(ctx, record.front, 0, record);
+  await paintPanel(ctx, record.back, PANEL, record);
 
   const texture = new THREE.CanvasTexture(canvas);
   texture.colorSpace = THREE.SRGBColorSpace;
@@ -154,57 +150,83 @@ async function paintPanel(
   ctx: CanvasRenderingContext2D,
   image: JerseyImage | null,
   left: number,
+  record: JerseyRecord,
 ): Promise<void> {
   if (!image) return;
   const bitmap = await decodeJersey(image);
-  const crop = pixelCrop(image.crop, bitmap.width, bitmap.height);
   const panel = document.createElement('canvas');
   panel.width = PANEL;
   panel.height = PANEL;
   const paint = panel.getContext('2d');
   if (!paint) return;
-  // The kept part fills the panel without being distorted: a jersey picture
-  // keeps its own proportions, the panel shows the jersey colour where the
-  // picture does not reach.
-  const scale = Math.min(PANEL / crop.sw, PANEL / crop.sh);
-  const width = crop.sw * scale;
-  const height = crop.sh * scale;
-  paint.drawImage(
-    bitmap,
-    crop.sx,
-    crop.sy,
-    crop.sw,
-    crop.sh,
-    (PANEL - width) / 2,
-    (PANEL - height) / 2,
-    width,
-    height,
-  );
-  if (image.cutBackground) cutBorderColours(paint, PANEL, image.tolerance);
-  ctx.drawImage(panel, left, 0);
+  // The picture is laid out whole, then the background is keyed out: what
+  // remains is the garment, whose bounding box gives the framing — no crop to
+  // drag by hand.
+  const scale = Math.min(PANEL / bitmap.width, PANEL / bitmap.height);
+  const width = bitmap.width * scale;
+  const height = bitmap.height * scale;
+  paint.drawImage(bitmap, (PANEL - width) / 2, (PANEL - height) / 2, width, height);
+  if (record.cutBackground) cutBorderColours(paint, PANEL, TOLERANCE);
+
+  const box = alphaBox(paint, PANEL);
+  const fit = Math.min(PANEL / box.w, PANEL / box.h) * record.zoom;
+  const drawnWidth = box.w * fit;
+  const drawnHeight = box.h * fit;
+  const x = left + (PANEL - drawnWidth) / 2;
+  const y = (PANEL - drawnHeight) / 2 + record.shift * PANEL;
+
+  // The panel is clipped: a zoomed picture must never spill into the other
+  // half of the atlas (the back would wear the front).
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(left, 0, PANEL, PANEL);
+  ctx.clip();
+  ctx.drawImage(panel, box.x, box.y, box.w, box.h, x, y, drawnWidth, drawnHeight);
+  ctx.restore();
 }
 
-function pixelCrop(crop: JerseyCrop, width: number, height: number) {
-  const w = Math.min(width, Math.max(4, Math.round(crop.w * width)));
-  const h = Math.min(height, Math.max(4, Math.round(crop.h * height)));
-  const x = Math.min(width - w, Math.max(0, Math.round(crop.x * width)));
-  const y = Math.min(height - h, Math.max(0, Math.round(crop.y * height)));
-  return { sx: x, sy: y, sw: w, sh: h };
+/** The part of the panel the jersey still covers, with a hair of margin. */
+function alphaBox(
+  ctx: CanvasRenderingContext2D,
+  size: number,
+): { x: number; y: number; w: number; h: number } {
+  const pixels = ctx.getImageData(0, 0, size, size).data;
+  let minX = size;
+  let minY = size;
+  let maxX = -1;
+  let maxY = -1;
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      if (pixels[(y * size + x) * 4 + 3] < 12) continue;
+      if (x < minX) minX = x;
+      if (x > maxX) maxX = x;
+      if (y < minY) minY = y;
+      if (y > maxY) maxY = y;
+    }
+  }
+  if (maxX < 0) return { x: 0, y: 0, w: size, h: size };
+  const pad = Math.round(size * 0.02);
+  const x = Math.max(0, minX - pad);
+  const y = Math.max(0, minY - pad);
+  return {
+    x,
+    y,
+    w: Math.min(size - x, maxX - minX + 1 + pad * 2),
+    h: Math.min(size - y, maxY - minY + 1 + pad * 2),
+  };
 }
 
 /**
- * Key out the colours read along the border of the kept part. A uniform
- * backdrop gives one colour; the grey checkerboard used to fake transparency
- * gives two, and both are removed. Only colours that really run along the
- * border are taken, so a picture cropped tight on the jersey keeps its fabric.
+ * Key out the colours read along the border of the picture. A uniform backdrop
+ * gives one colour; the grey checkerboard used to fake transparency gives two,
+ * and both are removed. The colour that fills the middle is never keyed, so a
+ * jersey cropped tight on the edge keeps its fabric.
  */
 function cutBorderColours(ctx: CanvasRenderingContext2D, size: number, tolerance: number): void {
   const data = ctx.getImageData(0, 0, size, size);
   const pixels = data.data;
   const keys = borderColours(pixels, size);
   if (keys.length === 0) return;
-  // 0 → 40 % of the RGB diagonal: enough for a shaded or photographed backdrop,
-  // little enough to leave the jersey's own colours alone.
   const limit = Math.max(6, (tolerance / 100) * 441.67);
   const squared = limit * limit;
 
@@ -334,10 +356,9 @@ function borderColours(
   }
   if (total === 0) return [];
 
-  // A backdrop covers the border; a jersey cropped tight does not. The quarter
+  // A backdrop covers the border; a jersey laid on it does not. The quarter
   // threshold keeps a sleeve or a collar edge from being painted clear, and the
-  // colour in the middle of the picture is never keyed: a crop that ends on the
-  // garment puts it right on the border, where it must stay.
+  // colour in the middle of the picture is never keyed.
   const centre = centreColour(pixels, size);
   const near = (value: number, target: number) => Math.abs(value - target) < 36;
   return [...buckets.values()]
@@ -355,123 +376,4 @@ function borderColours(
       ([r, g, b]) =>
         !centre || !(near(r, centre[0]) && near(g, centre[1]) && near(b, centre[2])),
     );
-}
-
-// --- Crop editor -----------------------------------------------------------
-
-/**
- * The small canvas of the Cycliste tab: the picture is shown whole, the kept
- * part stays lit and the rest is dimmed. Dragging draws a new kept part, which
- * is handed back to the caller as soon as the finger lifts.
- */
-export class JerseyCropEditor {
-  private image: JerseyImage | null = null;
-  private bitmap: ImageBitmap | null = null;
-  private crop: JerseyCrop = { ...FULL };
-  private origin: { x: number; y: number } | null = null;
-  private dragging = false;
-
-  constructor(
-    private canvas: HTMLCanvasElement,
-    private onChange: (crop: JerseyCrop) => void,
-  ) {
-    canvas.addEventListener('pointerdown', (event) => this.down(event));
-    canvas.addEventListener('pointermove', (event) => this.move(event));
-    canvas.addEventListener('pointerup', () => this.up());
-    canvas.addEventListener('pointercancel', () => this.up());
-  }
-
-  /** Show a side, ready to be cropped. */
-  async show(image: JerseyImage): Promise<void> {
-    this.image = image;
-    this.crop = { ...image.crop };
-    this.bitmap = await decodeJersey(image);
-    this.paint();
-  }
-
-  private down(event: PointerEvent): void {
-    if (!this.bitmap) return;
-    const point = this.point(event);
-    if (!point) return;
-    try {
-      this.canvas.setPointerCapture(event.pointerId);
-    } catch {
-      /* a pointer already gone cannot be captured */
-    }
-    this.origin = point;
-    this.dragging = true;
-    this.paint();
-  }
-
-  private move(event: PointerEvent): void {
-    if (!this.dragging || !this.origin) return;
-    const point = this.point(event);
-    if (!point) return;
-    const x = Math.min(this.origin.x, point.x);
-    const y = Math.min(this.origin.y, point.y);
-    const w = Math.max(0.05, Math.abs(point.x - this.origin.x));
-    const h = Math.max(0.05, Math.abs(point.y - this.origin.y));
-    this.crop = {
-      x: Math.min(x, 1 - w),
-      y: Math.min(y, 1 - h),
-      w: Math.min(w, 1),
-      h: Math.min(h, 1),
-    };
-    this.paint();
-  }
-
-  private up(): void {
-    if (!this.dragging) return;
-    this.dragging = false;
-    this.origin = null;
-    if (this.image) this.onChange({ ...this.crop });
-  }
-
-  /** Pointer position as a fraction of the picture, or null off the picture. */
-  private point(event: PointerEvent): { x: number; y: number } | null {
-    if (!this.bitmap) return null;
-    const rect = this.canvas.getBoundingClientRect();
-    const fit = this.fit();
-    const x = (event.clientX - rect.left) * (this.canvas.width / Math.max(1, rect.width));
-    const y = (event.clientY - rect.top) * (this.canvas.height / Math.max(1, rect.height));
-    return {
-      x: Math.min(1, Math.max(0, (x - fit.x) / Math.max(1, fit.w))),
-      y: Math.min(1, Math.max(0, (y - fit.y) / Math.max(1, fit.h))),
-    };
-  }
-
-  private fit(): { x: number; y: number; w: number; h: number } {
-    const bitmap = this.bitmap;
-    if (!bitmap) return { x: 0, y: 0, w: this.canvas.width, h: this.canvas.height };
-    const scale = Math.min(this.canvas.width / bitmap.width, this.canvas.height / bitmap.height);
-    const w = bitmap.width * scale;
-    const h = bitmap.height * scale;
-    return { x: (this.canvas.width - w) / 2, y: (this.canvas.height - h) / 2, w, h };
-  }
-
-  private paint(): void {
-    const ctx = this.canvas.getContext('2d');
-    if (!ctx) return;
-    const width = this.canvas.width;
-    const height = this.canvas.height;
-    ctx.clearRect(0, 0, width, height);
-    ctx.fillStyle = '#0b1017';
-    ctx.fillRect(0, 0, width, height);
-    if (!this.bitmap) return;
-    const fit = this.fit();
-    ctx.drawImage(this.bitmap, fit.x, fit.y, fit.w, fit.h);
-
-    const x = fit.x + this.crop.x * fit.w;
-    const y = fit.y + this.crop.y * fit.h;
-    const w = this.crop.w * fit.w;
-    const h = this.crop.h * fit.h;
-    ctx.fillStyle = 'rgba(5, 9, 13, 0.66)';
-    ctx.fillRect(fit.x, fit.y, fit.w, y - fit.y);
-    ctx.fillRect(fit.x, y + h, fit.w, fit.y + fit.h - (y + h));
-    ctx.fillRect(fit.x, y, x - fit.x, h);
-    ctx.fillRect(x + w, y, fit.x + fit.w - (x + w), h);
-    ctx.strokeStyle = '#b6f24a';
-    ctx.lineWidth = 2;
-    ctx.strokeRect(x + 1, y + 1, Math.max(1, w - 2), Math.max(1, h - 2));
-  }
 }

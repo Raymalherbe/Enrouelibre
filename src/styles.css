@@ -1110,22 +1110,6 @@ code {
   color: var(--dim);
 }
 
-.rider-jersey .row {
-  margin-top: 6px;
-}
-
-.rider-jersey canvas {
-  display: block;
-  width: 100%;
-  height: auto;
-  margin-top: 8px;
-  border-radius: 10px;
-  background: #0b1017;
-  border: 1px solid var(--panel-b);
-  touch-action: none;
-  cursor: crosshair;
-}
-
 .rider-jersey .hint {
   margin: 6px 0 0;
 }

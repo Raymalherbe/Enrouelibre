@@ -40,7 +40,6 @@ import {
 } from './helmet';
 import {
   clearJerseyModel,
-  JerseyCrop,
   JerseyImage,
   JerseyRecord,
   jerseyTexture,
@@ -223,8 +222,8 @@ function boot(): void {
     onHelmetFlip: () => void flipHelmet(),
     onHelmetClear: () => void removeHelmet(),
     onJerseyFile: (side, file) => void importJersey(side, file),
-    onJerseyCrop: (side, crop) => setJerseyCrop(side, crop),
-    onJerseyOptions: (cutBackground, tolerance) => setJerseyOptions(cutBackground, tolerance),
+    onJerseyAdjust: (zoom, shift) => setJerseyAdjust(zoom, shift),
+    onJerseyOptions: (cutBackground) => setJerseyOptions(cutBackground),
     onJerseyClear: () => void removeJersey(),
     onIcuAthlete: () => void pullIcuAthlete(),
     onIcuConnect: (key) => {
@@ -1267,40 +1266,32 @@ async function importJersey(side: 'front' | 'back', file: File): Promise<void> {
   try {
     const data = await file.arrayBuffer();
     if (data.byteLength === 0) throw new Error('fichier vide');
-    const image: JerseyImage = {
-      name: file.name,
-      data,
-      mime: file.type || 'image/png',
-      crop: { x: 0, y: 0, w: 1, h: 1 },
-      cutBackground: true,
-      tolerance: 12,
+    const image: JerseyImage = { name: file.name, data, mime: file.type || 'image/png' };
+    const record: JerseyRecord = {
+      ...(jerseyRecord ?? { front: null, back: null, cutBackground: true, zoom: 1, shift: 0 }),
+      [side]: image,
     };
-    const record: JerseyRecord = { ...(jerseyRecord ?? { front: null, back: null }), [side]: image };
     await paintJersey(record);
     jerseyRecord = record;
     await saveJerseyModel(record);
     ui.setJersey(record);
-    await ui.editJersey(side);
+    ui.toast('Maillot détouré et mis en place.');
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     ui.toast(`Image refusée : ${message}. Essaie un PNG ou un JPEG.`);
   }
 }
 
-function setJerseyCrop(side: 'front' | 'back', crop: JerseyCrop): void {
-  const image = jerseyRecord?.[side];
-  if (!jerseyRecord || !image) return;
-  jerseyRecord = { ...jerseyRecord, [side]: { ...image, crop } };
+function setJerseyAdjust(zoom: number, shift: number): void {
+  if (!jerseyRecord) return;
+  jerseyRecord = { ...jerseyRecord, zoom, shift };
   scheduleJerseyPaint();
   void saveJerseyModel(jerseyRecord);
 }
 
-function setJerseyOptions(cutBackground: boolean, tolerance: number): void {
+function setJerseyOptions(cutBackground: boolean): void {
   if (!jerseyRecord) return;
-  jerseyRecord = {
-    front: jerseyRecord.front && { ...jerseyRecord.front, cutBackground, tolerance },
-    back: jerseyRecord.back && { ...jerseyRecord.back, cutBackground, tolerance },
-  };
+  jerseyRecord = { ...jerseyRecord, cutBackground };
   scheduleJerseyPaint();
   void saveJerseyModel(jerseyRecord);
 }

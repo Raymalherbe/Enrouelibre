@@ -75,12 +75,12 @@ tourner deux doigts). Deux onglets :
 Le **maillot téléchargé** se choisit en deux fichiers (PNG, JPEG ou WebP) :
 **devant** et **dos**. Chaque image est peinte sur sa moitié du torse, la
 couture retombant sur les flancs ; les manches et le reste du maillot gardent la
-couleur choisie. Un **cadre de recadrage** (glisser sur l'image) garde seulement
-la partie utile, et « **Retirer la trame de fond** » enlève le fond uni ou le
-quadrillage gris/blanc des images téléchargées : les couleurs lues sur le bord
-sont rendues transparentes, sauf celles du milieu de l'image, donc le maillot
-lui-même n'est jamais effacé. La tolérance règle la largeur du retrait. Les
-images restent sur l'appareil (IndexedDB) et suivent le cycliste de la balade.
+couleur choisie. **Rien à recadrer** : l'app détoure le fond toute seule (fond
+uni ou quadrillage gris/blanc, lu sur le bord de l'image, jamais la couleur du
+milieu), puis cadre le maillot sur ce qui reste. Deux curseurs — **zoom** et
+**hauteur** — suffisent si le cadrage automatique ne tombe pas juste, et une
+case rend le fond quand on préfère l'image telle quelle. Les images restent sur
+l'appareil (IndexedDB) et suivent le cycliste de la balade.
 
 Les réglages restent fluides au doigt : une **couleur est repeinte sur place**
 sans reconstruire le modèle, et la géométrie (taille, roue) n'est reconstruite
@@ -257,12 +257,14 @@ en dessous : plus de route qui plonge dans l'eau.
   la géométrie du cadre reste fixe. L'aperçu 3D de l'accueil dessine une scène à
   part, qui ne sert qu'à voir le résultat avant de rouler.
 - **Maillot téléchargé : deux images, peintes sur le torse** : le devant et le
-  dos sont étirés sur leur moitié du corps, donc une photo très large se déforme
-  sur les flancs ; les manches, le col et le contour gardent la couleur du
-  maillot. Le retrait du fond enlève toutes les couleurs présentes sur le bord de
-  l'image : une photo dont le maillot touche le bord peut donc perdre un peu de
-  son tissu, et il suffit de décocher la case ou d'élargir le cadre pour le
-garder. Les images ne quittent pas l'appareil.
+dos sont étirés sur leur moitié du corps, donc une photo très large se déforme
+sur les flancs ; les manches, le col et le contour gardent la couleur du
+maillot. Le détourage est **automatique** : il enlève les couleurs présentes sur
+le bord de l'image, sauf celle du milieu. Une photo dont le maillot touche le
+bord, ou dont le maillot est de la même couleur que le fond, peut donc perdre
+un peu de tissu : il suffit alors de décocher « Détacher le fond » et de servir
+du zoom et de la hauteur pour recadrer à la main. Les images ne quittent pas
+l'appareil.
 - **Casque téléchargé : glTF seulement, et calé sur la tête par sa boîte
   englobante** : les `.glb` sont les plus sûrs (un `.gltf` doit embarquer ses
   textures et son binaire), le modèle est mis à l'échelle de 23,5 cm et centré
