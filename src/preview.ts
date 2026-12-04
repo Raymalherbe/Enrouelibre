@@ -197,7 +197,7 @@ export class RiderPreview {
       if (this.fingers.size >= 2) {
         const m = measure();
         if (this.spread > 10 && m.spread > 10) {
-          this.distance = Math.max(1.4, Math.min(6.5, this.distance * (this.spread / m.spread)));
+          this.distance = Math.max(2.1, Math.min(6.5, this.distance * (this.spread / m.spread)));
           let delta = m.angle - this.angle;
           if (delta > Math.PI) delta -= Math.PI * 2;
           if (delta < -Math.PI) delta += Math.PI * 2;
@@ -230,7 +230,7 @@ export class RiderPreview {
     };
     const wheel = (event: WheelEvent) => {
       event.preventDefault();
-      this.distance = Math.max(1.4, Math.min(6.5, this.distance + event.deltaY * 0.002));
+      this.distance = Math.max(2.1, Math.min(6.5, this.distance + event.deltaY * 0.002));
       this.placeCamera();
     };
     const context = (event: Event) => event.preventDefault();
