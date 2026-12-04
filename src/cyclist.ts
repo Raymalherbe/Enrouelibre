@@ -45,13 +45,13 @@ const SHIN = 0.45;
  */
 const TORSO_PROFILE: Array<[number, number]> = [
   [0.058, 0.0],
-  [0.108, 0.05],
-  [0.109, 0.2],
-  [0.122, 0.4],
-  [0.138, 0.62],
-  [0.14, 0.78],
-  [0.128, 0.9],
-  [0.092, 0.99],
+  [0.106, 0.05],
+  [0.1, 0.2],
+  [0.118, 0.4],
+  [0.136, 0.62],
+  [0.143, 0.8],
+  [0.138, 0.88],
+  [0.1, 0.99],
 ];
 /** The shorts share the same profile up to the jersey hem, lower down. */
 const SHORTS_PROFILE: Array<[number, number]> = [
@@ -181,6 +181,34 @@ function ball(radius: number, material: THREE.Material, segments = 14): THREE.Me
   return new THREE.Mesh(new THREE.SphereGeometry(radius, segments, Math.max(8, segments - 4)), material);
 }
 
+function smoothstep(a: number, b: number, x: number): number {
+  const t = clamp((x - a) / (b - a), 0, 1);
+  return t * t * (3 - 2 * t);
+}
+
+/**
+ * Bends the shell along the spine: the ring centres move back at the lumbar
+ * and forward at the chest, so the body has a back and a chest instead of
+ * being a straight sausage. Faded out at the collar to keep the neck on axis.
+ */
+function spineOffset(y: number): number {
+  const chest = -0.022 * smoothstep(0.28, 0.72, y) * (1 - smoothstep(0.82, 0.98, y));
+  const lumbar = 0.012 * smoothstep(0.02, 0.26, y) * (1 - smoothstep(0.26, 0.58, y));
+  return chest + lumbar;
+}
+
+/** The shell is bent, so the bands and the pockets must follow the same curve. */
+const SHELL_DEPTH = 0.84;
+
+function bendSpine(geometry: THREE.BufferGeometry): void {
+  const position = geometry.getAttribute('position') as THREE.BufferAttribute;
+  for (let i = 0; i < position.count; i++) {
+    position.setZ(i, position.getZ(i) + spineOffset(position.getY(i)));
+  }
+  position.needsUpdate = true;
+  geometry.computeVertexNormals();
+}
+
 /** One smooth body of revolution from a (radius, height) profile. */
 function shell(
   profile: Array<[number, number]>,
@@ -189,9 +217,11 @@ function shell(
   grow = 0,
 ): THREE.Mesh {
   const points = profile.map(([radius, y]) => new THREE.Vector2(radius + grow, y));
-  const mesh = new THREE.Mesh(new THREE.LatheGeometry(points, 24), material);
+  const geometry = new THREE.LatheGeometry(points, 24);
+  bendSpine(geometry);
+  const mesh = new THREE.Mesh(geometry, material);
   // Wider than deep, like a torso; the length comes from the hip→shoulder span.
-  mesh.scale.set(1.04, length, 0.84);
+  mesh.scale.set(1.04, length, SHELL_DEPTH);
   return mesh;
 }
 
@@ -389,9 +419,9 @@ export class Cyclist {
     );
 
     // --- Saddle ----------------------------------------------------------
-    const saddle = ball(0.075, materials.shorts, 16);
-    saddle.scale.set(0.82, 0.32, 2);
-    saddle.position.copy(SADDLE).add(new THREE.Vector3(0, 0.038, -0.02));
+    const saddle = ball(0.078, materials.shorts, 16);
+    saddle.scale.set(0.9, 0.34, 1.85);
+    saddle.position.copy(SADDLE).add(new THREE.Vector3(0, 0.03, -0.02));
     this.leanGroup.add(saddle);
 
     // --- Cockpit ---------------------------------------------------------
@@ -468,7 +498,7 @@ export class Cyclist {
     const torsoTop = body(0, 1.45, -0.19);
     const torsoLength = HIP.distanceTo(torsoTop);
     const torsoDir = new THREE.Vector3().subVectors(torsoTop, HIP).normalize();
-    const shoulderJoint = body(0, 1.34, -0.06);
+    const shoulderJoint = body(0, 1.335, -0.1);
 
     // One continuous shell for the shorts, one for the jersey: same profile at
     // the hem, so the body has no seam and no tube-and-ball look.
@@ -482,17 +512,24 @@ export class Cyclist {
     torso.quaternion.setFromUnitVectors(UP, torsoDir);
     this.leanGroup.add(torso);
 
-    // Jersey hem and chest band, both following the oval of the torso.
-    const hem = new THREE.Mesh(new THREE.TorusGeometry(0.112, 0.012, 6, 24), materials.jerseyDark);
-    hem.position.copy(HIP).addScaledVector(torsoDir, torsoLength * HEM);
+    // Jersey hem and chest band, both following the oval and the curve of the
+    // torso: sitting on the hip axis, they would float off the chest.
+    const backAxis = new THREE.Vector3(0, -torsoDir.z, torsoDir.y).normalize();
+    const onSpine = (fraction: number) =>
+      HIP.clone()
+        .addScaledVector(torsoDir, torsoLength * fraction)
+        .addScaledVector(backAxis, spineOffset(fraction) * SHELL_DEPTH);
+
+    const hem = new THREE.Mesh(new THREE.TorusGeometry(0.106, 0.012, 6, 24), materials.jerseyDark);
+    hem.position.copy(onSpine(HEM));
     hem.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), torsoDir);
-    hem.scale.set(1.04, 0.84, 1);
+    hem.scale.set(1.04, SHELL_DEPTH, 1);
     this.leanGroup.add(hem);
 
-    const band = new THREE.Mesh(new THREE.TorusGeometry(0.136, 0.01, 6, 26), materials.jerseyDark);
-    band.position.copy(HIP).addScaledVector(torsoDir, torsoLength * 0.62);
+    const band = new THREE.Mesh(new THREE.TorusGeometry(0.138, 0.01, 6, 26), materials.jerseyDark);
+    band.position.copy(onSpine(0.62));
     band.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), torsoDir);
-    band.scale.set(1.04, 0.84, 1);
+    band.scale.set(1.04, SHELL_DEPTH, 1);
     this.leanGroup.add(band);
 
     // Rear pocket panel: a shallow curved shell on the back of the jersey, the
@@ -501,7 +538,7 @@ export class Cyclist {
       new THREE.CylinderGeometry(0.121, 0.121, 0.1, 18, 1, true, -0.6, 1.2),
       materials.jerseyDark,
     );
-    pockets.position.copy(HIP).addScaledVector(torsoDir, torsoLength * 0.26);
+    pockets.position.copy(onSpine(0.26));
     pockets.quaternion.setFromUnitVectors(UP, torsoDir);
     this.leanGroup.add(pockets);
 
@@ -511,7 +548,7 @@ export class Cyclist {
     this.leanGroup.add(tube(neckBase, neckTop, 0.062, 0.052, materials.skin, 12));
     const head = ball(0.101, materials.skin, 18);
     head.scale.set(0.94, 1.06, 1);
-    head.position.copy(body(0, 1.5, -0.235));
+    head.position.copy(body(0, 1.49, -0.225));
     this.leanGroup.add(head);
     // The helmet sits over the skull, its brim just above the eyes.
     const helmet = new THREE.Mesh(
@@ -519,10 +556,10 @@ export class Cyclist {
       materials.helmet,
     );
     helmet.scale.set(1, 0.96, 1.16);
-    helmet.position.copy(body(0, 1.512, -0.244));
+    helmet.position.copy(body(0, 1.502, -0.234));
     this.leanGroup.add(helmet);
     const glasses = new THREE.Mesh(new THREE.BoxGeometry(0.126, 0.028, 0.018), materials.glasses);
-    glasses.position.copy(body(0, 1.498, -0.318));
+    glasses.position.copy(body(0, 1.488, -0.308));
     this.leanGroup.add(glasses);
 
     // Arms: shoulder -> elbow -> hand resting on the hoods.
@@ -535,9 +572,14 @@ export class Cyclist {
         .clone()
         .lerp(hand, 0.52)
         .add(new THREE.Vector3(side * 0.05, -0.055, 0.015));
-      this.leanGroup.add(tube(shoulderSide, elbow, 0.048, 0.037, materials.jersey, 12));
-      this.leanGroup.add(tube(elbow, hand, 0.034, 0.028, materials.skin, 12));
-      const joint = ball(0.043, materials.jersey);
+      // The deltoid blends the arm into the shoulder, the arm itself stays slim.
+      const deltoid = ball(0.062, materials.jersey, 14);
+      deltoid.scale.set(1, 0.9, 1);
+      deltoid.position.copy(shoulderSide);
+      this.leanGroup.add(deltoid);
+      this.leanGroup.add(tube(shoulderSide, elbow, 0.046, 0.04, materials.jersey, 12));
+      this.leanGroup.add(tube(elbow, hand, 0.038, 0.031, materials.skin, 12));
+      const joint = ball(0.042, materials.jersey);
       joint.position.copy(elbow);
       this.leanGroup.add(joint);
       const glove = ball(0.038, materials.shorts);
@@ -566,13 +608,13 @@ export class Cyclist {
       // above it, ankle at the top of the upper. Nothing sinks any more.
       const shoe = new THREE.Group();
       const upper = ball(1, materials.shoe, 16);
-      upper.scale.set(0.042, 0.036, 0.1);
-      upper.position.set(0, 0.041, -0.055);
-      const sole = new THREE.Mesh(new THREE.BoxGeometry(0.081, 0.014, 0.21), materials.sole);
-      sole.position.set(0, 0.0135, -0.06);
+      upper.scale.set(0.037, 0.03, 0.088);
+      upper.position.set(0, 0.038, -0.052);
+      const sole = new THREE.Mesh(new THREE.BoxGeometry(0.072, 0.012, 0.19), materials.sole);
+      sole.position.set(0, 0.012, -0.055);
       const heel = ball(1, materials.shoe, 12);
-      heel.scale.set(0.04, 0.038, 0.045);
-      heel.position.set(0, 0.045, -0.005);
+      heel.scale.set(0.035, 0.034, 0.04);
+      heel.position.set(0, 0.042, -0.008);
       shoe.add(upper, sole, heel);
       this.leanGroup.add(shoe);
       this.shoes.push(shoe);

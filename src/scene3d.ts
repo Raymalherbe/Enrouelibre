@@ -419,8 +419,14 @@ export class Scene3D {
     const groundHere = this.world?.hf.at(pose.x, pose.z) ?? pose.altitude;
     wantedY = Math.max(wantedY, Math.max(groundBehind ?? groundHere, groundHere) + 0.7);
 
-    // …and never through a house: pull the camera in front of the first wall.
-    const desired = this.clampCamera(pose.x, anchorY, pose.z, wantedX, wantedY, wantedZ);
+    // Inspecting the rider (dragged, twisted or zoomed in) lets the camera fly
+    // through the scenery: a wall must not hide the model. The chase view, at
+    // rest, still never crosses one.
+    const inspecting =
+      Math.abs(this.orbit) > 0.2 || Math.abs(this.tilt) > 0.15 || this.zoom < 0.9;
+    const desired = inspecting
+      ? { x: wantedX, y: wantedY, z: wantedZ }
+      : this.clampCamera(pose.x, anchorY, pose.z, wantedX, wantedY, wantedZ);
     const desiredX = desired.x;
     const desiredY = desired.y;
     const desiredZ = desired.z;
@@ -451,15 +457,17 @@ export class Scene3D {
 
     // The smoothing above lags behind a fast turn: hard-clamp the final
     // position too, so a wall is never crossed even for a few frames.
-    const safe = this.clampCamera(
-      pose.x,
-      anchorY,
-      pose.z,
-      this.camera.position.x,
-      this.camera.position.y,
-      this.camera.position.z,
-    );
-    this.camera.position.set(safe.x, safe.y, safe.z);
+    if (!inspecting) {
+      const safe = this.clampCamera(
+        pose.x,
+        anchorY,
+        pose.z,
+        this.camera.position.x,
+        this.camera.position.y,
+        this.camera.position.z,
+      );
+      this.camera.position.set(safe.x, safe.y, safe.z);
+    }
 
     this.camera.lookAt(this.camLook);
     if (Math.abs(this.camera.fov - s.fov) > 0.05) {
