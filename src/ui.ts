@@ -126,6 +126,10 @@ export interface UiHandlers {
   onRider(profile: RiderProfile): void;
   /** Fill FTP, max HR and weight from intervals.icu. */
   onIcuAthlete(): void;
+  /** A helmet model downloaded from the phone. */
+  onHelmetFile(file: File): void;
+  onHelmetFlip(): void;
+  onHelmetClear(): void;
   onIcuConnect(key: string): void;
   onIcuForget(): void;
   onIcuWeek(delta: number): void;
@@ -237,6 +241,10 @@ export class Ui {
   private rdFcMaxVal = must('rd-fcmax-val');
   private rdZones = must('rd-zones');
   private rdIcuNote = must('rd-icu-note');
+  private rdHelmetFile = must<HTMLInputElement>('rd-helmet-file');
+  private rdHelmetNote = must('rd-helmet-note');
+  private rdHelmetFlip = must<HTMLButtonElement>('rd-helmet-flip');
+  private rdHelmetClear = must<HTMLButtonElement>('rd-helmet-clear');
   /** The wheel size stays in the profile but is no longer chosen by hand. */
   private wheelSize = '700x25';
   private riderSubtabs = must('rider-subtabs');
@@ -849,6 +857,14 @@ export class Ui {
       input.addEventListener('input', update);
     }
     must('rd-icu').addEventListener('click', () => this.handlers.onIcuAthlete());
+    this.rdHelmetFile.addEventListener('change', () => {
+      const file = this.rdHelmetFile.files?.[0];
+      // Allow picking the same file again after a failed import.
+      this.rdHelmetFile.value = '';
+      if (file) this.handlers.onHelmetFile(file);
+    });
+    this.rdHelmetFlip.addEventListener('click', () => this.handlers.onHelmetFlip());
+    this.rdHelmetClear.addEventListener('click', () => this.handlers.onHelmetClear());
     this.paintZones(Number(this.rdFcMax.value));
   }
 
@@ -903,6 +919,13 @@ export class Ui {
 
   setAthleteStatus(text: string): void {
     this.rdIcuNote.textContent = text;
+  }
+
+  /** Helmet import: a status line, and the two buttons once a model is worn. */
+  setHelmet(text: string, imported: boolean): void {
+    this.rdHelmetNote.textContent = text;
+    this.rdHelmetFlip.classList.toggle('hidden', !imported);
+    this.rdHelmetClear.classList.toggle('hidden', !imported);
   }
 
   /** Summary of the imported GPX track, or the default hint when none is loaded. */

@@ -1027,6 +1027,42 @@ code {
   padding: 6px 8px;
 }
 
+.rider-helmet {
+  margin-top: 10px;
+  padding: 8px 10px;
+  border: 1px solid var(--panel-b);
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.04);
+}
+
+.rider-helmet > label {
+  display: block;
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--dim);
+  margin-bottom: 6px;
+}
+
+.rider-helmet > label small {
+  text-transform: none;
+  letter-spacing: 0;
+}
+
+.rider-helmet input[type='file'] {
+  width: 100%;
+  font-size: 12px;
+  color: var(--dim);
+}
+
+.rider-helmet .row {
+  margin-top: 6px;
+}
+
+.rider-helmet .hint {
+  margin: 6px 0 0;
+}
+
 .rider-colours input[type='color'] {
   width: 36px;
   height: 28px;

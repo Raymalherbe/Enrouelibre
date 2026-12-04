@@ -257,6 +257,23 @@
                   value="30"
                 />
               </label>
+
+              <div class="rider-helmet">
+                <label for="rd-helmet-file">Casque téléchargé <small>(.glb / .gltf)</small></label>
+                <input
+                  id="rd-helmet-file"
+                  type="file"
+                  accept=".glb,.gltf,model/gltf-binary,model/gltf+json"
+                />
+                <div class="row">
+                  <button id="rd-helmet-flip" class="hidden">Pivoter de 180°</button>
+                  <button id="rd-helmet-clear" class="hidden">Retirer</button>
+                </div>
+                <p class="hint" id="rd-helmet-note">
+                  Le casque fourni est utilisé. Un modèle téléchargé se cale tout seul sur la
+                  tête de l'avatar.
+                </p>
+              </div>
             </div>
 
             <div id="rider-user" class="rider-form hidden">

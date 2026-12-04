@@ -124,8 +124,12 @@ export function runRiderChecks(): void {
   if (pieces !== meshes) {
     throw new Error(`cycliste : le repeint a changé le modèle (${meshes} → ${pieces} pièces)`);
   }
-  if (!cyclist.matchesGeometry({ ...profile, jersey: '#ff8800', weightKg: 60 })) {
-    throw new Error('cycliste : couleur ou poids déclenche une reconstruction');
+  if (!cyclist.matchesGeometry({ ...profile, jersey: '#ff8800' })) {
+    throw new Error('cycliste : une couleur déclenche une reconstruction');
+  }
+  // Weight now thickens the body, so it has to go through a rebuild.
+  if (cyclist.matchesGeometry({ ...profile, weightKg: 60 })) {
+    throw new Error('cycliste : un changement de poids ne reconstruit pas le modèle');
   }
   if (cyclist.matchesGeometry({ ...profile, wheelSize: '700x32' })) {
     throw new Error('cycliste : un changement de roue ne reconstruit pas le modèle');
@@ -144,6 +148,6 @@ export function runRiderChecks(): void {
   cyclist.dispose();
 
   console.log(
-    'cycliste : OK (profil borné, roue, échelle, poids, cadence, couleurs, hauteur du modèle)',
+    'cycliste : OK (profil borné, roue, échelle, poids, cadence, couleurs, morphologie, hauteur du modèle)',
   );
 }

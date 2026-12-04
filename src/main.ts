@@ -4,6 +4,8 @@
 
 import 'maplibre-gl/dist/maplibre-gl.css';
 
+import type { Object3D } from 'three';
+
 import {
   BOCAGE_ATTRIBUTION,
   BOCAGE_RADIUS,
@@ -29,6 +31,13 @@ import {
   mondayOf,
   weekDays,
 } from './intervals';
+import {
+  clearHelmetModel,
+  HelmetRecord,
+  loadHelmetModel,
+  parseHelmet,
+  saveHelmetModel,
+} from './helmet';
 import { MapView } from './map2d';
 import { RiderPreview } from './preview';
 import {
@@ -91,6 +100,9 @@ let icuKey = '';
 let icuWeek = mondayOf(new Date());
 /** The rider's own kit, height, weight and wheels: model + physics. */
 let riderProfile = loadRider();
+/** A helmet downloaded by the rider, kept on the phone (IndexedDB). */
+let helmetRecord: HelmetRecord | null = null;
+let helmetModel: Object3D | null = null;
 let riderPreview: RiderPreview | null = null;
 /** Interval between two 3D rebuilds while a slider is being dragged (ms). */
 const RIDER_3D_INTERVAL = 70;
@@ -192,6 +204,9 @@ function boot(): void {
       if (tab === 'rider') showRiderPreview();
     },
     onRider: (profile) => applyRider(profile),
+    onHelmetFile: (file) => void importHelmet(file),
+    onHelmetFlip: () => void flipHelmet(),
+    onHelmetClear: () => void removeHelmet(),
     onIcuAthlete: () => void pullIcuAthlete(),
     onIcuConnect: (key) => {
       icuKey = key.trim();
@@ -224,6 +239,7 @@ function boot(): void {
   icuKey = readIcuKey();
   ui.setIcuKey(icuKey);
   applyRider(riderProfile);
+  void restoreHelmet();
 
   pickerMap = new MapView(document.getElementById('pick-map')!, {
     lon: DEFAULT_START.lon,
@@ -1105,6 +1121,71 @@ function showRiderPreview(): void {
   const canvas = document.getElementById('rider-preview') as HTMLCanvasElement | null;
   if (!canvas) return;
   riderPreview = new RiderPreview(canvas, riderProfile);
+  riderPreview.setHelmet(helmetModel);
+}
+
+/** The downloaded helmet, on the preview and on the cyclist of the ride. */
+function wearHelmet(model: Object3D | null): void {
+  helmetModel = model;
+  riderPreview?.setHelmet(model);
+  scene.setRiderHelmet(model);
+}
+
+/** Read the helmet kept on the phone, at boot. */
+async function restoreHelmet(): Promise<void> {
+  const record = await loadHelmetModel();
+  if (!record) return;
+  try {
+    helmetRecord = record;
+    wearHelmet(await parseHelmet(record));
+    ui.setHelmet(`Casque importé : ${record.name}.`, true);
+  } catch {
+    helmetRecord = null;
+    ui.setHelmet('Le casque enregistré n’a pas pu être lu : le casque fourni est utilisé.', false);
+  }
+}
+
+/** Import a helmet model downloaded from the phone: .glb, or .gltf as JSON. */
+async function importHelmet(file: File): Promise<void> {
+  ui.setHelmet('Lecture du casque…', helmetRecord !== null);
+  try {
+    const data = /\.gltf$/i.test(file.name) ? await file.text() : await file.arrayBuffer();
+    const record: HelmetRecord = { name: file.name, data, yaw: helmetRecord?.yaw ?? 0 };
+    const model = await parseHelmet(record);
+    helmetRecord = record;
+    wearHelmet(model);
+    await saveHelmetModel(record);
+    ui.setHelmet(`Casque importé : ${file.name}.`, true);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    ui.setHelmet(
+      `Import impossible : ${message}. Un fichier .glb est le plus sûr.`,
+      helmetRecord !== null,
+    );
+  }
+}
+
+/** Turn the imported helmet by half a turn: glTF models face either way. */
+async function flipHelmet(): Promise<void> {
+  if (!helmetRecord) return;
+  const record: HelmetRecord = { ...helmetRecord, yaw: helmetRecord.yaw ? 0 : Math.PI };
+  try {
+    const model = await parseHelmet(record);
+    helmetRecord = record;
+    wearHelmet(model);
+    await saveHelmetModel(record);
+    ui.setHelmet(`Casque importé : ${record.name}, pivoté de 180°.`, true);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    ui.setHelmet(`Rotation impossible : ${message}.`, true);
+  }
+}
+
+async function removeHelmet(): Promise<void> {
+  helmetRecord = null;
+  wearHelmet(null);
+  await clearHelmetModel();
+  ui.setHelmet('Le casque fourni est utilisé.', false);
 }
 
 function clearRoute(): void {

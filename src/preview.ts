@@ -19,6 +19,7 @@ export class RiderPreview {
   private scene = new THREE.Scene();
   private camera: THREE.PerspectiveCamera;
   private cyclist: Cyclist;
+  private helmet: THREE.Object3D | null = null;
   private ground: THREE.Mesh;
   private ring: THREE.Mesh;
   private shadow: THREE.Mesh;
@@ -114,8 +115,15 @@ export class RiderPreview {
     this.scene.remove(this.cyclist.group);
     this.cyclist.dispose();
     this.cyclist = new Cyclist(profile);
+    this.cyclist.setCustomHelmet(this.helmet);
     this.colours = colourKey(profile);
     this.scene.add(this.cyclist.group);
+  }
+
+  /** Wear a downloaded helmet, or the modelled one when given null. */
+  setHelmet(model: THREE.Object3D | null): void {
+    this.helmet = model;
+    this.cyclist.setCustomHelmet(model);
   }
 
   /** Paint the kit and the bike without rebuilding the model. */

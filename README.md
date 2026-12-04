@@ -56,12 +56,21 @@ IGN, connexion home trainer), sans le téléchargement GPX. Les deux panneaux
 partagent les mêmes valeurs : bouger un curseur ici le bouge aussi en balade.
 - **Personnalisation** : le cycliste est montré en 3D sur une petite scène que
 l'on fait tourner dans tous les sens au doigt (glisser, pincer pour approcher,
-tourner deux doigts). On règle le **poids**, la **taille**, la **taille de roue**,
-la **hauteur de jante** (15 à 65 mm : de la jante plate de grimpeur à la jante
-profonde aéro) et les couleurs du **maillot**, du **cuissard**, des
-**chaussettes**, des **chaussures**, du **cadre** et de la **roue** (jante et
-rayons). Le profil est gardé sur l'appareil et s'applique au cycliste de la
-balade.
+tourner deux doigts). Deux onglets :
+  - **Cycliste** — les couleurs du **maillot**, du **cuissard**, des
+    **chaussettes**, des **chaussures**, du **cadre** et de la **roue** (jante et
+    rayons), la **hauteur de jante** (15 à 65 mm : de la jante plate de grimpeur à
+    la jante profonde aéro) et un **casque téléchargé** (`.glb`, ou `.gltf` avec
+    textures incluses) qui remplace le casque dessiné et se cale sur la tête ;
+    l'image du casque reste sur l'appareil (IndexedDB) et suit le cycliste de la
+    balade.
+  - **Utilisateur** — le **poids**, la **taille**, le **FTP**, la **FC max** et
+    les **cinq zones de FC** qui en découlent ; un bouton reprend FTP, FC max et
+    poids depuis intervals.icu quand la clé est déjà enregistrée.
+
+  Le profil est gardé sur l'appareil et s'applique au cycliste de la balade : la
+  taille étire le corps, le poids l'épaissit (section du torse, des bras et des
+  jambes), sans toucher au vélo.
 
 Les réglages restent fluides au doigt : une **couleur est repeinte sur place**
 sans reconstruire le modèle, et la géométrie (taille, roue) n'est reconstruite
@@ -112,11 +121,11 @@ En arrivant à 60 % du rayon, la zone suivante est automatiquement rechargée
 | Panneau de direction | toucher le panneau flottant posé sur la route voulue choisit cette direction (compteur « tout droit dans 2 s » au-dessus des flèches) |
 | ↰ ↑ ↱ | verrouille une direction pour tous les carrefours |
 | Carte | panneau MapLibre synchronisé, repliable |
-| Glisser un doigt | fait le tour du cycliste (à gauche / à droite) et incline la vue (vers le haut / le bas). Un tap reste un tap : les panneaux de direction se touchent toujours. |
+| Glisser un doigt | fait le tour du cycliste (à gauche / à droite) ; vers le bas la caméra monte au-dessus de lui, vers le haut elle redescend et la vue se redresse vers le ciel. Un tap reste un tap : les panneaux de direction se touchent toujours. |
 | Pincement | deux doigts sur la vue 3D : les écarter rapproche la caméra du cycliste (les serrer l'éloigne), les tourner fait aussi le tour du cycliste. |
 | ⚙ | qualité graphique, caméra (recul / hauteur / angle / FOV), ombres, bocage photo IGN, téléchargement GPX, home trainer |
 | Séance chargée | panneau sous les stats : nom, bloc en cours, puissance cible, temps restant, bloc suivant ; ✕ retire l'entraînement |
-| Profil cycliste | le poids entre dans la masse du modèle physique (cycliste + vélo + équipement), la taille de roue dans le développement utilisé pour la cadence, la hauteur de jante et les couleurs dans le modèle 3D |
+| Profil cycliste | le poids entre dans la masse du modèle physique (cycliste + vélo + équipement) et dans l'épaisseur du corps, la taille dans ses proportions, la hauteur de jante et les couleurs dans le modèle 3D ; le casque téléchargé remplace le casque dessiné |
 | 🔈 | consignes vocales (annonce l'intersection, la direction par défaut, la direction du panneau touché, les blocs d'entraînement et, au départ d'un parcours GPX, sa distance totale) |
 
 Le panneau d'entraînement montre le bloc en cours (`Bloc 2/8`), sa **puissance
@@ -226,12 +235,18 @@ en dessous : plus de route qui plonge dans l'eau.
   à 20 000 points.
 - **Personnalisation : les données du cycliste sont approximatives** : la taille
   étire le corps depuis la selle (les mains restent sur le guidon et les pieds
-  sur les pédales), la taille de roue change le rayon dessiné, le développement
-  de la cadence et la vitesse de rotation, mais pas la géométrie du cadre (fixe :
-  cotes du cadre de route de référence, seuls les moyeux montent avec la roue) ; le
-  poids ne change que la masse du modèle physique (pas la position ni l'aérodynamique).
+  sur les pédales), le poids épaissit le torse, les bras et les jambes sans
+  changer la position ni l'aérodynamique ; la taille de roue n'est plus réglée
+  à la main (700 × 25 par défaut, elle donne le rayon dessiné, le développement
+  de la cadence et la vitesse de rotation) et la géométrie du cadre reste fixe.
   L'aperçu 3D de l'accueil dessine une scène à part, qui ne sert qu'à voir le
   résultat avant de rouler.
+- **Casque téléchargé : glTF seulement, et calé sur la tête par sa boîte
+  englobante** : les `.glb` sont les plus sûrs (un `.gltf` doit embarquer ses
+  textures et son binaire), le modèle est mis à l'échelle de 23,5 cm et centré
+  sur la tête, sans connaissance de son axe avant — d'où le bouton « Pivoter de
+  180° » quand il regarde à l'envers. Les fichiers de plusieurs mégaoctets
+  restent sur l'appareil (IndexedDB) et ne sont jamais envoyés.
 - **Entraînement : les blocs viennent de `workout_doc` d'intervals.icu** : les
   pourcentages sont convertis avec le FTP renvoyé par l'API (`resolve=true`), les
   watts déjà résolus (`_power`) sont préférés, les répétitions (`reps`) et les rampes
@@ -301,7 +316,8 @@ src/gpx.ts            trace de la sortie : échantillonnage par distance, export
 src/guide.ts          suivi d'un parcours GPX importé : choix de branche, sortie/retour (pur)
 src/intervals.ts      calendrier intervals.icu : dates, semaine, séances, appel API (pur)
 src/workout.ts        séance structurée : blocs, rampes, reps, cibles watts, lecteur + annonces (pur)
-src/rider.ts          profil cycliste : poids, taille, couleurs, taille de roue, stockage (pur)
+src/rider.ts          profil cycliste : poids, taille, FTP, FC max, zones, couleurs, stockage (pur)
+src/helmet.ts         casque téléchargé : IndexedDB, lecture glTF (pur côté rendu)
 src/preview.ts        scène 3D de l'onglet Personnalisation (cycliste tournable)
 src/elevation.ts      MNT Terrarium : tuiles, cache LRU, échantillonnage bilinéaire
 src/height.ts         façade de hauteur partagée (terrain, routes, cycliste)
