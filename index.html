@@ -13,8 +13,8 @@
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <link rel="manifest" href="/Enrouelibre/manifest.webmanifest" />
     <link rel="icon" href="/Enrouelibre/icon.svg" type="image/svg+xml" />
-    <script type="module" crossorigin src="/Enrouelibre/assets/index-CaPDZ9qF.js"></script>
-    <link rel="stylesheet" crossorigin href="/Enrouelibre/assets/index-g9s-X9Ig.css">
+    <script type="module" crossorigin src="/Enrouelibre/assets/index-ClYqGLIo.js"></script>
+    <link rel="stylesheet" crossorigin href="/Enrouelibre/assets/index-DuEcHiHW.css">
   </head>
   <body>
     <div id="app">
@@ -281,24 +281,21 @@
                 <input id="rd-jersey-front" type="file" accept="image/png,image/jpeg,image/webp" />
                 <label for="rd-jersey-back">Maillot téléchargé — dos <small>(image)</small></label>
                 <input id="rd-jersey-back" type="file" accept="image/png,image/jpeg,image/webp" />
-                <div class="row">
-                  <button id="rd-jersey-edit-front" class="hidden">Recadrer l'avant</button>
-                  <button id="rd-jersey-edit-back" class="hidden">Recadrer le dos</button>
-                </div>
-                <div id="rd-jersey-editor" class="hidden">
-                  <canvas id="rd-jersey-canvas" width="600" height="400"></canvas>
-                  <p class="hint">
-                    Glisse sur l'image pour garder seulement la zone encadrée : la partie
-                    entourée est celle qui habille le cycliste.
-                  </p>
-                </div>
+                <p class="hint">
+                  L'image est détourée et cadrée toute seule sur le cycliste : choisis le
+                  fichier, c'est fait. Le fond (trame à carreaux ou fond uni) est retiré.
+                </p>
                 <label class="chk">
                   <input id="rd-jersey-cut" type="checkbox" checked />
-                  Retirer la trame de fond (quadrillage, fond uni)
+                  Détacher le fond
                 </label>
                 <label class="slider-row">
-                  <span>Tolérance du fond <b id="rd-jersey-tol-val">12</b> %</span>
-                  <input id="rd-jersey-tol" type="range" min="2" max="40" step="1" value="12" />
+                  <span>Zoom du maillot <b id="rd-jersey-zoom-val">100</b> %</span>
+                  <input id="rd-jersey-zoom" type="range" min="60" max="180" step="5" value="100" />
+                </label>
+                <label class="slider-row">
+                  <span>Hauteur du maillot <b id="rd-jersey-shift-val">0</b> %</span>
+                  <input id="rd-jersey-shift" type="range" min="-20" max="20" step="1" value="0" />
                 </label>
                 <button id="rd-jersey-clear" class="wide hidden">Retirer les maillots</button>
                 <p class="hint" id="rd-jersey-note">
