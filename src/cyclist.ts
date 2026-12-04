@@ -53,18 +53,23 @@ const TORSO_PROFILE: Array<[number, number]> = [
   [0.1, 0.2],
   [0.118, 0.4],
   [0.136, 0.62],
-  [0.143, 0.8],
-  [0.138, 0.88],
-  [0.1, 0.99],
+  [0.145, 0.78],
+  [0.13, 0.86],
+  [0.06, 0.9],
 ];
-/** The shorts share the same profile up to the jersey hem, lower down. */
+/**
+ * The shorts: a pear that goes on below the hip and closes under the seat, so
+ * the seat and the thighs are one surface instead of a shell with a hole under
+ * it. It flares out to the hips, which are wider than the waist.
+ */
 const SHORTS_PROFILE: Array<[number, number]> = [
-  [0.045, 0.0],
-  [0.112, 0.05],
-  [0.116, 0.13],
-  [0.118, 0.22],
+  [0.03, -0.07],
+  [0.105, -0.055],
+  [0.135, -0.02],
+  [0.15, 0.04],
+  [0.16, 0.12],
+  [0.155, 0.22],
 ];
-const HEM = 0.22;
 
 export interface CyclistMaterials {
   frame: THREE.MeshStandardMaterial;
@@ -493,7 +498,7 @@ export class Cyclist {
           materials.frame,
         ),
         tube(
-          new THREE.Vector3(side * 0.032, SEAT_TOP.y - 0.02, SEAT_TOP.z),
+          new THREE.Vector3(side * 0.03, 0.773, 0.305),
           new THREE.Vector3(side * 0.05, rearHub.y, rearHub.z),
           0.012,
           0.009,
@@ -532,9 +537,11 @@ export class Cyclist {
     }
 
     // --- Saddle ----------------------------------------------------------
+    // Short and set under the seat: a long saddle came out through the top of
+    // the buttocks, where only its nose should show.
     const saddle = ball(0.078, materials.black, 16);
-    saddle.scale.set(0.9, 0.34, 1.85);
-    saddle.position.copy(SADDLE).add(new THREE.Vector3(0, 0.03, -0.02));
+    saddle.scale.set(0.9, 0.34, 1.35);
+    saddle.position.copy(SADDLE).add(new THREE.Vector3(0, 0.005, -0.06));
     this.leanGroup.add(saddle);
 
     // --- Cockpit ---------------------------------------------------------
@@ -579,26 +586,20 @@ export class Cyclist {
     );
 
     // Two black bottles in their cages, on the down tube and the seat tube.
-    const bottles: Array<{ at: THREE.Vector3; tilt: number; lean: number }> = [
-      {
-        at: BOTTOM_BRACKET.clone()
-          .lerp(HEAD_TUBE_BOTTOM, 0.45)
-          .add(new THREE.Vector3(0.05, 0.06, -0.02)),
-        tilt: -0.42,
-        lean: 0.18,
-      },
-      {
-        at: BOTTOM_BRACKET.clone()
-          .lerp(SEAT_TOP, 0.52)
-          .add(new THREE.Vector3(-0.052, 0.02, 0.005)),
-        tilt: 0.3,
-        lean: -0.16,
-      },
+    // Each one is laid along its tube and offset sideways by the two radii: a
+    // bottle turned by hand-picked angles floated off the frame.
+    const bottles: Array<{ a: THREE.Vector3; b: THREE.Vector3; t: number; side: number }> = [
+      { a: BOTTOM_BRACKET, b: HEAD_TUBE_BOTTOM, t: 0.5, side: 1 },
+      { a: BOTTOM_BRACKET, b: SEAT_TOP, t: 0.46, side: -1 },
     ];
-    for (const { at, tilt, lean } of bottles) {
+    for (const { a, b, t, side } of bottles) {
+      const dir = new THREE.Vector3().subVectors(b, a).normalize();
       const holder = new THREE.Group();
-      holder.position.copy(at);
-      holder.rotation.set(tilt, 0, lean);
+      holder.position
+        .copy(a)
+        .lerp(b, t)
+        .add(new THREE.Vector3(side * 0.062, 0, 0));
+      holder.quaternion.setFromUnitVectors(UP, dir);
       const bottle = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.032, 0.17, 14), materials.sole);
       const cap = new THREE.Mesh(new THREE.CylinderGeometry(0.024, 0.028, 0.03, 12), materials.tape);
       cap.position.y = 0.098;
@@ -668,9 +669,10 @@ export class Cyclist {
 
     // No hem ring: the shorts are a touch wider than the jersey, so the change
     // of colour already marks the waist, and a ring there stuck out as a flap.
-    void HEM;
 
-    const band = new THREE.Mesh(new THREE.TorusGeometry(0.138, 0.01, 6, 26), materials.jerseyDark);
+    // Sunk into the fabric: at the shell's radius the band stood a centimetre
+    // proud and floated off the back like a loose strap.
+    const band = new THREE.Mesh(new THREE.TorusGeometry(0.128, 0.012, 6, 26), materials.jerseyDark);
     band.position.copy(onSpine(0.62));
     band.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), torsoDir);
     band.scale.set(1.04, SHELL_DEPTH, 1);
@@ -689,12 +691,17 @@ export class Cyclist {
     // Neck, head, helmet, glasses. The face is a few volumes (skull, jaw, chin,
     // cheekbones, nose, ears) rather than one ball, so it holds up in the
     // preview where the camera can come within two metres of the head.
-    const neckBase = HIP.clone().addScaledVector(torsoDir, torsoLength * 0.9);
-    const neckTop = body(0, 1.47, -0.21);
-    upperInner.add(tube(neckBase, neckTop, 0.062, 0.05, materials.skin, 12));
+    // The jersey closes at the base of the neck and the head sits higher: a
+    // collar level with the jaw swallowed the neck whole, so a hand's width of
+    // it now shows between the collar and the chin.
+    const neckBase = HIP.clone().addScaledVector(torsoDir, torsoLength * 0.84);
+    const neckTop = body(0, 1.545, -0.2);
+    // Thick enough to fill the collar: a thinner neck left a dark ring of
+    // jersey interior showing between the skin and the fabric.
+    upperInner.add(tube(neckBase, neckTop, 0.066, 0.056, materials.skin, 14));
 
     const head = new THREE.Group();
-    head.position.copy(body(0, 1.49, -0.225));
+    head.position.copy(body(0, 1.565, -0.213));
     upperInner.add(head);
 
     const skull = ball(0.1, materials.skin, 20);
@@ -868,8 +875,10 @@ export class Cyclist {
       const thighLow = limb(0.068, 0.05, materials.skin);
       const shin = limb(0.05, 0.035, materials.skin);
       const knee = ball(0.051, materials.skin);
-      const sock = limb(0.039, 0.037, materials.socks);
-      const band2 = limb(0.041, 0.04, materials.sockBand);
+      // The sock is a shade wider than the shin: at the same radius the skin
+      // came through its top in white zigzags.
+      const sock = limb(0.039, 0.044, materials.socks);
+      const band2 = limb(0.046, 0.047, materials.sockBand);
       this.leanGroup.add(thigh, thighLow, shin, knee, sock, band2);
       this.thighs.push(thigh);
       this.thighLows.push(thighLow);
@@ -880,16 +889,24 @@ export class Cyclist {
 
       // The shoe is built on the pedal platform: sole on the plate, upper
       // above it, ankle at the top of the upper. Nothing sinks any more.
+      // The shoe is built around the ankle, not around the pedal axle: the
+      // heel has to reach behind the ankle, where the sock goes in, otherwise a
+      // hole opens at the back of the foot.
       const shoe = new THREE.Group();
       const upper = ball(1, materials.shoe, 16);
-      upper.scale.set(0.037, 0.03, 0.088);
-      upper.position.set(0, 0.038, -0.052);
-      const sole = new THREE.Mesh(new THREE.BoxGeometry(0.072, 0.012, 0.19), materials.sole);
-      sole.position.set(0, 0.012, -0.055);
+      upper.scale.set(0.038, 0.032, 0.095);
+      upper.position.set(0, 0.04, -0.05);
+      const sole = new THREE.Mesh(new THREE.BoxGeometry(0.074, 0.012, 0.235), materials.sole);
+      sole.position.set(0, 0.012, -0.03);
       const heel = ball(1, materials.shoe, 12);
-      heel.scale.set(0.035, 0.034, 0.04);
-      heel.position.set(0, 0.042, -0.008);
-      shoe.add(upper, sole, heel);
+      heel.scale.set(0.036, 0.042, 0.038);
+      heel.position.set(0, 0.048, 0.052);
+      // Collar around the ankle: the sock enters here, so no skin shows
+      // between the shoe and the leg.
+      const collar = ball(1, materials.shoe, 12);
+      collar.scale.set(0.04, 0.035, 0.045);
+      collar.position.set(0, 0.07, 0.03);
+      shoe.add(upper, sole, heel, collar);
       this.leanGroup.add(shoe);
       this.shoes.push(shoe);
     }
@@ -1005,7 +1022,7 @@ export class Cyclist {
 
       // Ankle above the pedal axle, the ball of the foot over it.
       const foot = new THREE.Vector3(pedalX, pedalY + 0.077, pedalZ + 0.035);
-      const hip = bodyPoint(new THREE.Vector3(side * 0.092, HIP.y - 0.035, HIP.z - 0.02));
+      const hip = bodyPoint(new THREE.Vector3(side * 0.092, HIP.y - 0.02, HIP.z - 0.02));
       const knee = solveKnee(hip, foot, this.thighLength, this.shinLength);
 
       // Bib shorts end at mid-thigh, the rest of the leg is bare skin.

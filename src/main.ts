@@ -1282,7 +1282,7 @@ function bindViewGestures(): void {
       if (turn > Math.PI) turn -= Math.PI * 2;
       if (turn < -Math.PI) turn += Math.PI * 2;
       // The cyclist turns with the fingers, not against them.
-      scene.orbitBy(-turn * 1.5);
+      scene.orbitBy(turn * 1.5);
     }
     spread = m.spread;
     angle = m.angle;

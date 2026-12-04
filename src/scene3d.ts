@@ -506,8 +506,15 @@ export class Scene3D {
 
   /** Twist of two fingers: turn the view around the cyclist. */
   orbitBy(delta: number): void {
-    const limit = Math.PI * 0.95;
-    this.orbitWanted = Math.max(-limit, Math.min(limit, this.orbitWanted + delta));
+    this.orbitWanted += delta;
+    // A turn is never blocked: past half a turn the two angles are rebased by
+    // a whole turn together, so the camera keeps its place and the finger can
+    // keep going round the rider instead of stopping in front of him.
+    if (Math.abs(this.orbitWanted) > Math.PI) {
+      const turns = Math.round(this.orbitWanted / (Math.PI * 2));
+      this.orbitWanted -= turns * Math.PI * 2;
+      this.orbit -= turns * Math.PI * 2;
+    }
     this.gestureIdle = 0;
   }
 
@@ -516,8 +523,8 @@ export class Scene3D {
    * up and down raises or lowers the camera. The object follows the finger.
    */
   dragView(dx: number, dy: number): void {
-    this.orbitBy(-dx * 0.006);
-    this.tiltWanted = Math.max(-0.7, Math.min(0.7, this.tiltWanted + dy * 0.004));
+    this.orbitBy(dx * 0.006);
+    this.tiltWanted = Math.max(-0.7, Math.min(0.7, this.tiltWanted - dy * 0.004));
     this.gestureIdle = 0;
   }
 
