@@ -913,6 +913,13 @@ code {
   grid-template-columns: 1fr 1fr;
   gap: 6px;
   margin: 8px 0 4px;
+  /* Reste sous l'avatar collé en haut : on peut passer de Cycliste à
+     Utilisateur sans remonter. */
+  position: sticky;
+  top: var(--stage-h, 240px);
+  z-index: 3;
+  padding: 4px 0;
+  background: rgba(9, 14, 20, 0.96);
 }
 
 .rider-subtabs button {
@@ -957,24 +964,33 @@ code {
 
 /* ---------------------- personnalisation (accueil) ---------------------- */
 
+/* Hauteur de l'aperçu, partagée avec les onglets collés dessous. */
+#tab-rider {
+  --stage-h: 240px;
+}
+
 /* Le cycliste tourne sous le doigt : aucune gestuelle du navigateur ne doit
    intercepter le glissement. */
 .rider-stage {
-  position: relative;
+  /* Sticky: while the form scrolls under it, the avatar stays in view. */
+  position: sticky;
+  top: 0;
+  z-index: 2;
   width: 100%;
-  height: 240px;
+  height: var(--stage-h, 240px);
   border-radius: 14px;
   overflow: hidden;
   background: #0b1017;
   border: 1px solid var(--panel-b);
   touch-action: none;
+  box-shadow: 0 10px 22px rgba(0, 0, 0, 0.5);
 }
 
 /* Écran bas : l'aperçu 3D laisse plus de place au formulaire, qui reste ainsi
    atteignable sans faire défiler longtemps. */
 @media (max-height: 760px) {
-  .rider-stage {
-    height: 180px;
+  #tab-rider {
+    --stage-h: 180px;
   }
 }
 

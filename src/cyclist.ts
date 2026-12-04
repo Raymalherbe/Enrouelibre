@@ -953,23 +953,26 @@ export class Cyclist {
     // the meridians. Two long ones either side of the crown run from the brow
     // over the top to the back, with a central intake and the big side openings
     // above the ears — the black shapes of the photo on a gloss white shell.
+    // Every vent is set apart from its neighbour by a white ridge of at least
+    // six degrees, so the black openings never close into a continuous band
+    // round the shell: thin at the front, broad at the temples and the sides.
     const vents: Array<[number, number, number, number]> = [
-      // Narrow channels over the brow, like the thin slots of the photo.
-      [-Math.PI / 2 - 0.3, 0.16, 0.2, 0.34],
-      [-Math.PI / 2 + 0.3, 0.16, 0.2, 0.34],
-      [-Math.PI / 2, 0.11, 0.24, 0.3],
-      // The rear exhausts, a little wider than the brow.
-      [Math.PI / 2 - 0.3, 0.24, 0.2, 0.34],
-      [Math.PI / 2 + 0.3, 0.24, 0.2, 0.34],
-      [Math.PI / 2, 0.18, 0.2, 0.26],
-      // Broad openings above the temples and on the sides: the black of the
-      // photo is wide there, and only a thin slot at the front.
-      [-Math.PI / 2 - 0.6, 0.44, 0.36, 0.2],
-      [-Math.PI / 2 + 0.6, 0.44, 0.36, 0.2],
-      [Math.PI / 2 - 0.62, 0.4, 0.36, 0.18],
-      [Math.PI / 2 + 0.62, 0.4, 0.36, 0.18],
-      [0, 0.32, 0.34, 0.22],
-      [Math.PI, 0.32, 0.34, 0.22],
+      // The brow: narrow slots.
+      [-Math.PI / 2 - 0.26, 0.14, 0.2, 0.34],
+      [-Math.PI / 2 + 0.26, 0.14, 0.2, 0.34],
+      [-Math.PI / 2, 0.1, 0.24, 0.3],
+      // The temples: broad, but kept clear of the brow.
+      [-Math.PI / 2 - 0.56, 0.24, 0.36, 0.2],
+      [-Math.PI / 2 + 0.56, 0.24, 0.36, 0.2],
+      // Above the ears: the widest openings of the shell.
+      [0, 0.3, 0.34, 0.22],
+      [Math.PI, 0.3, 0.34, 0.22],
+      // The rear: broad at the sides, thin towards the centre.
+      [Math.PI / 2 - 0.6, 0.28, 0.36, 0.18],
+      [Math.PI / 2 + 0.6, 0.28, 0.36, 0.18],
+      [Math.PI / 2 - 0.28, 0.14, 0.2, 0.34],
+      [Math.PI / 2 + 0.28, 0.14, 0.2, 0.34],
+      [Math.PI / 2, 0.1, 0.2, 0.26],
     ];
     for (const [phi, width, thetaStart, thetaLength] of vents) {
       const vent = new THREE.Mesh(
