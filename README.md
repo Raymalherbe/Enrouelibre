@@ -55,7 +55,9 @@ graphique, caméra recul / hauteur / angle / champ de vision, ombres, bocage pho
 IGN, connexion home trainer), sans le téléchargement GPX. Les deux panneaux
 partagent les mêmes valeurs : bouger un curseur ici le bouge aussi en balade.
 L'onglet de l'accueil porte aussi la case **Consignes vocales** : c'est là qu'on
-active le son avant de partir, sans chercher le 🔈 en roulant.
+active le son avant de partir, sans chercher le 🔈 en roulant, et le choix est
+**gardé sur l'appareil** comme le profil — inutile de le réactiver à chaque
+ouverture.
 - **Personnalisation** : le cycliste est montré en 3D sur une petite scène que
 l'on fait tourner dans tous les sens au doigt (glisser, pincer pour approcher,
 tourner deux doigts). Trois onglets :
@@ -175,7 +177,9 @@ cible** (une rampe affiche `238–250 W` et fait monter la résistance pendant l
 bloc), le temps restant et le bloc suivant. La voix annonce chaque bloc au
 démarrage (« Bloc 2 sur 8 : 8 minutes, de 238 à 250 watts, moyenne 244 watts »),
 le bloc suivant **10 secondes avant la fin**, puis un décompte **3, 2, 1** avant
-le changement. Le programme est mis en pause avec les pédales. Pendant une
+le changement. Pendant un entraînement, **la séance a la voix** : les annonces
+de carrefour, de parcours GPX et le rappel de vitesse se taisent tant que le
+programme est chargé, pour ne pas couper une consigne d'entraînement. Le programme est mis en pause avec les pédales. Pendant une
 séance, le mode « vitesse imposée » est désactivé : c'est la puissance du bloc
 qui commande la résistance (et, sur un home trainer FTMS, la cible ERG).
 

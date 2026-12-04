@@ -96,6 +96,8 @@ let ride: RideController | null = null;
 let started = false;
 let loading = false;
 let voiceEnabled = false;
+/** Where the voice switch is kept, like the rider's profile. */
+const VOICE_STORAGE = 'enrouelibre.voice';
 let trainer: TrainerLink = new SimulatedTrainer();
 let region = { lon: DEFAULT_START.lon, lat: DEFAULT_START.lat, radius: 1200 };
 const rideTrack = new RideTrack();
@@ -275,6 +277,8 @@ function boot(): void {
   icuKey = readIcuKey();
   ui.setIcuKey(icuKey);
   applyRider(riderProfile);
+  voiceEnabled = readVoice();
+  ui.setVoiceEnabled(voiceEnabled);
   void restoreHelmet();
   void restoreJersey();
 
@@ -444,7 +448,7 @@ async function startRide(
     // The session picked in the calendar starts with the ride.
     if (pendingWorkout) startWorkout(pendingWorkout);
     // Voice: the imported track and its length are announced right at the start.
-    if (route && voiceEnabled) {
+    if (route && guideSpeechAllowed()) {
       speak(
         `Parcours ${route.name} : ${formatKm(routeLength(route.points))} kilomètres à suivre.`,
       );
@@ -507,7 +511,7 @@ function attachRide(edgeId: number, s: number, dir: 1 | -1): void {
           const words = side === 'uturn' ? 'demi-tour' : SIDE_TEXT[side];
           ride.take(index);
           ui.toast(`Parcours GPX : ${words} sur ${option.name}`, 2400);
-          if (voiceEnabled) speak(`Parcours : ${words} sur ${option.name}`);
+          if (guideSpeechAllowed()) speak(`Parcours : ${words} sur ${option.name}`);
           return;
         }
         if (performance.now() - lastGuideWarning > 15_000) {
@@ -647,7 +651,7 @@ function loop(): void {
         ui.toast('Tu as quitté le parcours GPX : les carrefours te sont proposés.', 4000);
       } else if (change === 'rejoined') {
         ui.toast('Parcours GPX retrouvé : la trace reprend la main.', 4200);
-        if (voiceEnabled) speak('Parcours GPX retrouvé. Tu reprends la trace importée.');
+        if (guideSpeechAllowed()) speak('Parcours GPX retrouvé. Tu reprends la trace importée.');
       }
     }
     if (!guideEnded && guide.finishedAt(pose.x, pose.z)) {
@@ -706,7 +710,7 @@ function loop(): void {
   }
 
   // Occasional reminder of the current effort, spoken only if enabled.
-  if (voiceEnabled && physics.running && now - lastSpeedAnnounce > 60_000) {
+  if (guideSpeechAllowed() && physics.running && now - lastSpeedAnnounce > 60_000) {
     lastSpeedAnnounce = now;
     speak(`${Math.round(telemetry.speed * 3.6)} kilomètres heure, pente ${Math.round(telemetry.grade)} pour cent`);
   }
@@ -1594,6 +1598,7 @@ async function connectTrainer(): Promise<void> {
 
 function setVoice(on: boolean): void {
   voiceEnabled = on;
+  saveVoice(on);
   ui.setVoiceEnabled(on);
   if (on) {
     speak('Consignes vocales activées');
@@ -1601,6 +1606,31 @@ function setVoice(on: boolean): void {
   } else {
     if ('speechSynthesis' in window) window.speechSynthesis.cancel();
     ui.toast('Consignes vocales désactivées');
+  }
+}
+
+/**
+ * Guidance stays quiet while a workout is loaded: the session speaks first, and
+ * a junction announcement cutting in would break its instruction in half.
+ */
+function guideSpeechAllowed(): boolean {
+  return voiceEnabled && workoutRunner === null;
+}
+
+/** The voice switch, kept on the phone like the rider's profile. */
+function readVoice(): boolean {
+  try {
+    return localStorage.getItem(VOICE_STORAGE) === 'on';
+  } catch {
+    return false;
+  }
+}
+
+function saveVoice(on: boolean): void {
+  try {
+    localStorage.setItem(VOICE_STORAGE, on ? 'on' : 'off');
+  } catch {
+    /* navigation privée : le choix ne vit que le temps de la session */
   }
 }
 
@@ -1622,7 +1652,7 @@ function chooseSign(index: number): void {
   const words = side === 'uturn' ? 'demi-tour' : SIDE_TEXT[side];
   ui.toast(`Direction choisie : ${words} sur ${option.name}`, 2000);
   // The tapped panel is a spoken instruction too, not only a line on screen.
-  if (voiceEnabled) speak(`Direction : ${words}, sur ${option.name}`);
+  if (guideSpeechAllowed()) speak(`Direction : ${words}, sur ${option.name}`);
 }
 
 /**
@@ -1744,7 +1774,7 @@ function bindViewGestures(): void {
 }
 
 function announceIntersection(options: DirectionOption[]): void {
-  if (!voiceEnabled || options.length === 0) return;
+  if (!guideSpeechAllowed() || options.length === 0) return;
   const first = options[0];
   const side = sideOf(first);
   const label =
