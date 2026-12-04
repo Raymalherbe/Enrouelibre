@@ -371,19 +371,33 @@ function unwrapJersey(geometry: THREE.BufferGeometry): void {
 }
 
 /**
- * The sleeve samples the jersey picture as well: the front panel is wrapped
- * round the arm, so a printed jersey has printed sleeves instead of plain
- * ones. The picture is taken from the shoulder band of the panel, where the
- * fabric continues from the torso.
+ * The pattern of the jersey picture, as a jersey laid out for its photo: the
+ * body in the middle and one sleeve at each outer edge. The torso takes the
+ * middle, the 3D sleeves take the outer bands — turned a quarter turn, so the
+ * cuff of the picture lands at the end of the arm, and folded back round the
+ * arm because the photo only shows the top side of the sleeve.
  */
-function unwrapSleeve(geometry: THREE.BufferGeometry): void {
+const SLEEVE_BAND = 0.3;
+/** The band of the picture a sleeve occupies, top to bottom of the panel. */
+const SLEEVE_TOP = 0.9;
+const SLEEVE_BOTTOM = 0.55;
+
+function unwrapSleeve(geometry: THREE.BufferGeometry, side: number): void {
   const uv = geometry.getAttribute('uv') as THREE.BufferAttribute;
+  // Image left is the rider's right, as on the torso: the front picture's left
+  // edge is sewn to the rider's right side.
+  const shoulderEdge = side > 0 ? 1 - SLEEVE_BAND : SLEEVE_BAND;
+  const cuffEdge = side > 0 ? 0.98 : 0.02;
   for (let i = 0; i < uv.count; i++) {
-    const u = uv.getX(i);
-    const v = uv.getY(i);
-    // The chest of the front picture, at about the fabric's own scale: solid
-    // cloth on any cut-out, where the shoulders' corners are not.
-    uv.setXY(i, 0.08 + u * 0.34, 0.45 + v * 0.35);
+    const wrap = uv.getX(i);
+    const along = uv.getY(i);
+    // Triangular fold: the band is wrapped once round the arm and mirrored, so
+    // both sides of the sleeve show the same printed face.
+    const across = wrap < 0.5 ? wrap * 2 : (1 - wrap) * 2;
+    const panelU = shoulderEdge + (cuffEdge - shoulderEdge) * along;
+    const panelV = SLEEVE_BOTTOM + across * (SLEEVE_TOP - SLEEVE_BOTTOM);
+    // The atlas holds the front picture on its left half.
+    uv.setXY(i, panelU * 0.5, panelV);
   }
   uv.needsUpdate = true;
 }
@@ -1188,7 +1202,7 @@ export class Cyclist {
       // Narrow shoulders and arms: a 5 cm sleeve over a 4 cm arm reads as a
       // cyclist, where the old 5,5 cm tube rounded the shoulder into a ball.
       const sleeve = limb(0.05 * thickness, 0.05 * thickness, materials.jerseySleeve, 12);
-      unwrapSleeve(sleeve.geometry);
+      unwrapSleeve(sleeve.geometry, side);
       const upperArm = limb(0.042 * thickness, 0.036 * thickness, materials.skin, 12);
       const foreArm = limb(0.036 * thickness, 0.03 * thickness, materials.skin, 12);
       setLimb(sleeve, shoulderSide.clone().lerp(elbow, -0.18), sleeveEnd);

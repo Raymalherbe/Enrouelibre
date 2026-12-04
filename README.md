@@ -92,9 +92,12 @@ tourner deux doigts). Trois onglets :
 
 Le **maillot téléchargé** se choisit en deux fichiers (PNG, JPEG ou WebP) :
 **devant** et **dos**. Chaque image est peinte sur sa moitié du torse, la
-couture retombant sur les flancs, et **les manches reprennent la même image** :
-elles sont peintes avec le haut du devant, comme si le tissu continuait du
-torse au bras. **Rien à recadrer** : l'app détoure le fond toute seule (fond
+couture retombant sur les flancs, et **les manches suivent un patron** : l'image
+est lue comme un maillot posé à plat — le corps au milieu, une manche à chaque
+bord. Le torse prend le milieu, chaque manche 3D prend la bande de son côté,
+tournée d'un quart de tour (le bord de la manche du dessin tombe au bout du
+bras) et repliée sur elle-même pour faire le tour du bras, puisque la photo ne
+montre que le dessus de la manche. **Rien à recadrer** : l'app détoure le fond toute seule (fond
 uni ou quadrillage gris/blanc, lu sur le bord de l'image, jamais la couleur du
 milieu), puis cadre le maillot sur ce qui reste. Deux curseurs — **zoom**
 (jusqu'à 400 %) et **hauteur** — suffisent si le cadrage automatique ne tombe
@@ -298,8 +301,11 @@ largeur. Un maillot mis de côté
 reste sur son cintre mais n'est plus porté.
 - **Maillot téléchargé : deux images, peintes sur le torse** : le devant et le
 dos sont étirés sur leur moitié du corps, donc une photo très large se déforme
-sur les flancs ; les manches prennent le haut du devant, elles suivent donc le
-maillot mais pas le zoom ni la hauteur, et le col garde la couleur du maillot.
+sur les flancs ; les manches prennent les bords du dessin, elles suivent donc le
+maillot mais ni le zoom ni la hauteur (ce sont des pièces du patron, pas la
+même vue), et le col garde la couleur du maillot. Une photo de maillot **à
+plat** tombe juste ; sur un mannequin, les bords sont les flancs du corps et les
+manches reprennent donc ce tissu-là.
 Le détourage est **automatique** : il enlève les couleurs présentes sur
 le bord de l'image, sauf celle du milieu. Une photo dont le maillot touche le
 bord, ou dont le maillot est de la même couleur que le fond, peut donc perdre
