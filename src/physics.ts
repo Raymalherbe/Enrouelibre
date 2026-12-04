@@ -56,6 +56,10 @@ export class RidePhysics {
   avgCadence = 0;
   avgGrade = 0;
   avgAltitude = 0;
+  // Peaks of the ride, for the summary.
+  maxSpeed = 0;
+  maxPower = 0;
+  maxCadence = 0;
   private sampled = 0;
   private gear = 3;
   private cadenceSmooth = 0;
@@ -86,6 +90,9 @@ export class RidePhysics {
     this.avgCadence = 0;
     this.avgGrade = 0;
     this.avgAltitude = 0;
+    this.maxSpeed = 0;
+    this.maxPower = 0;
+    this.maxCadence = 0;
     this.sampled = 0;
   }
 
@@ -172,6 +179,9 @@ export class RidePhysics {
     this.avgCadence += (this.cadence - this.avgCadence) * weight;
     this.avgGrade += (effectiveGrade - this.avgGrade) * weight;
     this.avgAltitude += (altitude - this.avgAltitude) * weight;
+    this.maxSpeed = Math.max(this.maxSpeed, this.speed);
+    this.maxPower = Math.max(this.maxPower, this.powerSmooth);
+    this.maxCadence = Math.max(this.maxCadence, this.cadence);
 
     return this.telemetry();
   }

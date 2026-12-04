@@ -10,6 +10,9 @@ export interface TrackPoint {
   ele: number;
   /** Timestamp, milliseconds since the epoch. */
   time: number;
+  /** Watts and cadence ridden at that point (TCX export; absent in GPX reads). */
+  power?: number;
+  cadence?: number;
 }
 
 export interface TrackMeta {
@@ -30,10 +33,21 @@ export class RideTrack {
    * Store the rider's position when it is at least `TRACK_SPACING` from the
    * previous point. Returns true when a point was added.
    */
-  add(lon: number, lat: number, ele: number, time: number): boolean {
+  add(
+    lon: number,
+    lat: number,
+    ele: number,
+    time: number,
+    /** Watts and cadence at that point, for the TCX a Garmin can read. */
+    effort?: { power: number; cadence: number },
+  ): boolean {
     const last = this.points[this.points.length - 1];
     if (last && haversine(last, { lon, lat }) < TRACK_SPACING) return false;
-    this.points.push({ lon, lat, ele, time });
+    this.points.push(
+      effort
+        ? { lon, lat, ele, time, power: effort.power, cadence: effort.cadence }
+        : { lon, lat, ele, time },
+    );
     if (this.points.length > TRACK_MAX_POINTS) {
       // Halving the points doubles the spacing: the start of the ride is kept,
       // unlike dropping the oldest point at every tick.

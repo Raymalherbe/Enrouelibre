@@ -198,8 +198,19 @@ pente réelle prise en compte, cadence calculée par braquet.
 
 Chaque chiffre du HUD porte **sa moyenne** en dessous (`moy.`), pondérée par le
 temps passé : une longue montée compte comme une longue montée, pas comme une
-seconde. Une ligne sous les stats donne la **moyenne de la sortie** — vitesse,
-puissance, cadence et pente — remise à zéro au départ de chaque balade.
+seconde. Tout repart à zéro au départ de chaque balade.
+
+Le bouton **■ en haut à droite** met la balade en pause et ouvre une feuille :
+**Reprendre**, ou **Quitter la balade**. Quitter n'enlève rien : l'écran de
+**résumé de la sortie** s'affiche, avec le **parcours sur une carte**, toutes
+les statistiques (durée, distance, D+, vitesses, puissances et cadences
+moyennes et maximales, pente et altitude moyennes) et, si une séance était
+chargée, le **détail bloc par bloc** : ce qui était demandé, le temps réellement
+roulé et la puissance moyenne de chaque bloc, coché quand il est allé au bout.
+Le bouton **« Télécharger pour Garmin (.tcx) »** écrit une **sortie virtuelle
+« En roue libre »** : un fichier TCX (Training Center Database v2) avec la
+trace, l'altitude, la cadence et les watts point par point, que Garmin Connect
+importe comme une activité (Activités → Importer une activité).
 
 **À puissance 0 (ou cadence 0 sur un home trainer), le cycliste ne pédale
 plus** : les manivelles s'arrêtent, les roues continuent. Le vélo roule alors sur

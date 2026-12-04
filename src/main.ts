@@ -62,6 +62,7 @@ import {
   WardrobeState,
 } from './jersey';
 import { MapView } from './map2d';
+import { tcxFileName, toTcx } from './tcx';
 import { RiderPreview } from './preview';
 import {
   BIKE_MASS_KG,
@@ -76,7 +77,7 @@ import { RidePhysics } from './physics';
 import { RideController, RideListener } from './ride';
 import { Scene3D } from './scene3d';
 import { FtmsTrainer, SimulatedTrainer, TrainerLink } from './trainer';
-import { Ui, sideOf } from './ui';
+import { SummaryData, SummaryStat, SummaryWorkout, Ui, sideOf } from './ui';
 import {
   buildWorkout,
   formatStepDuration,
@@ -165,6 +166,26 @@ let workoutRunner: WorkoutRunner | null = null;
 /** Watts last pushed to the simulation bar, so it is not repainted every frame. */
 let lastWorkoutPower = -1;
 
+/** One block of the session as it was actually ridden, for the summary. */
+interface BlockLog {
+  duration: number;
+  power: number | null;
+  powerEnd: number | null;
+  /** Seconds ridden inside the block. */
+  done: number;
+  /** Watt-seconds inside the block, for its average. */
+  watts: number;
+}
+
+/** The session of this ride, block by block (empty when there was none). */
+let workoutLog: BlockLog[] = [];
+let workoutLogName: string | null = null;
+let workoutLogDuration = 0;
+/** Blocks the session planned, even those never reached. */
+let workoutLogBlocks = 0;
+/** The map drawn on the summary of the last ride. */
+let summaryMap: MapView | null = null;
+
 // Bocage read from the IGN orthophoto: opt-in, off by default.
 let bocageEnabled = false;
 let bocageBusy = false;
@@ -208,6 +229,14 @@ function boot(): void {
       physics.speed = 0;
       ui.setRunning(false);
     },
+    onRideStop: () => pauseRide(),
+    onRideResume: () => resumeRide(),
+    onRideQuit: () => quitToSummary(),
+    onSummaryClose: () => {
+      ui.showSummary(null);
+      quitRide();
+    },
+    onSummaryDownload: () => downloadTcx(),
     onPowerDelta: (delta) => {
       physics.adjustPower(delta);
       ui.setPower(physics.power);
@@ -662,6 +691,7 @@ function loop(): void {
 
   // The structured session drives the resistance and the voice, block by block.
   workoutRunner?.update(dt, physics.running);
+  logWorkout(dt);
   if (workoutRunner?.finished) {
     workoutRunner = null;
     lastWorkoutPower = -1;
@@ -696,7 +726,12 @@ function loop(): void {
   if (trackTimer > 1.2) {
     trackTimer = 0;
     const geo = proj.toGeo(pose.x, pose.z);
-    if (rideTrack.add(geo.lon, geo.lat, pose.altitude, Date.now())) {
+    if (
+      rideTrack.add(geo.lon, geo.lat, pose.altitude, Date.now(), {
+        power: telemetry.power,
+        cadence: telemetry.cadence,
+      })
+    ) {
       hudMap?.setTrack(rideTrack.pairs());
     }
   }
@@ -1098,6 +1133,11 @@ function loadIcuWorkout(event: IcuEvent): void {
 
 function startWorkout(workout: Workout): void {
   workoutRunner?.stop();
+  // A new session starts its own block log: the summary reports this one.
+  workoutLog = [];
+  workoutLogName = workout.name;
+  workoutLogDuration = workout.duration;
+  workoutLogBlocks = workout.steps.length;
   workoutRunner = new WorkoutRunner(workout, physics, {
     announce: (text) => {
       if (voiceEnabled) speak(text);
@@ -1708,8 +1748,170 @@ function exportGpx(): void {
   );
 }
 
+/** `4:12`, or `1:05:22` past the hour: the clock of the ride and its blocks. */
+function clock(seconds: number): string {
+  const total = Math.max(0, Math.round(seconds));
+  const hours = Math.floor(total / 3600);
+  const minutes = Math.floor((total % 3600) / 60);
+  const rest = total % 60;
+  return hours > 0
+    ? `${hours}:${String(minutes).padStart(2, '0')}:${String(rest).padStart(2, '0')}`
+    : `${minutes}:${String(rest).padStart(2, '0')}`;
+}
+
+/** Follow the block of the session being ridden, for the summary. */
+function logWorkout(dt: number): void {
+  const runner = workoutRunner;
+  if (!runner || runner.finished || runner.index < 0) return;
+  const step = runner.step;
+  if (!step) return;
+  let entry = workoutLog[runner.index];
+  if (!entry) {
+    entry = {
+      duration: step.duration,
+      power: step.power,
+      powerEnd: step.powerEnd,
+      done: 0,
+      watts: 0,
+    };
+    workoutLog[runner.index] = entry;
+  }
+  // Paused pedals do not count: the block is measured on time actually ridden.
+  if (!physics.running) return;
+  entry.done += dt;
+  entry.watts += physics.power * dt;
+}
+
+/** The session as it was ridden, block by block, next to what it asked for. */
+function workoutSummary(): SummaryWorkout | null {
+  if (workoutLog.length === 0) return null;
+  const blocks = workoutLog.map((entry, index) => {
+    const target =
+      entry.power === null
+        ? 'libre'
+        : entry.powerEnd !== null && entry.powerEnd !== entry.power
+          ? `${entry.power}–${entry.powerEnd} W`
+          : `${entry.power} W`;
+    return {
+      index: index + 1,
+      planned: clock(entry.duration),
+      target,
+      done: clock(Math.min(entry.duration, entry.done)),
+      average: `${entry.done > 0 ? Math.round(entry.watts / entry.done) : 0} W`,
+      complete: entry.done >= entry.duration - 1,
+    };
+  });
+  const finished = blocks.filter((block) => block.complete).length;
+  return {
+    name: workoutLogName ?? 'Entraînement',
+    head:
+      `${finished} bloc${finished > 1 ? 's' : ''} terminé${finished > 1 ? 's' : ''} ` +
+      `sur ${workoutLogBlocks} · ${clock(workoutLogDuration)} prévues`,
+    blocks,
+  };
+}
+
+/** The stop button of the HUD: the ride pauses, and the sheet asks what next. */
+function pauseRide(): void {
+  if (!started) return;
+  physics.running = false;
+  ui.setRunning(false);
+  freewheel.silence();
+  const km = (physics.distance / 1000).toFixed(2).replace('.', ',');
+  ui.showPause(
+    true,
+    `${clock(physics.time)} · ${km} km · ${Math.round(physics.avgPower)} W de moyenne`,
+  );
+}
+
+function resumeRide(): void {
+  ui.showPause(false);
+  if (!started) return;
+  physics.running = true;
+  ui.setRunning(true);
+}
+
+/** The track of the ride, drawn on the map of the summary. */
+function showSummaryMap(): void {
+  const container = document.getElementById('summary-map');
+  if (!container) return;
+  summaryMap?.destroy();
+  summaryMap = null;
+  const first = rideTrack.points[0];
+  // The sheet is open by now: the map needs its size to frame the track.
+  window.setTimeout(() => {
+    summaryMap = new MapView(container, {
+      lon: first?.lon ?? DEFAULT_START.lon,
+      lat: first?.lat ?? DEFAULT_START.lat,
+      zoom: 15,
+    });
+    summaryMap.showRoute(rideTrack.pairs(), true);
+    summaryMap.resize();
+  }, 90);
+}
+
+/** Leaving the ride: the summary of what was done, then the home screen. */
+function quitToSummary(): void {
+  if (!started) return;
+  ui.showPause(false);
+  freewheel.silence();
+  physics.running = false;
+  ui.setRunning(false);
+  const t = physics.telemetry();
+  const kmh = (mps: number) => `${(mps * 3.6).toFixed(1).replace('.', ',')} km/h`;
+  const stats: SummaryStat[] = [
+    { label: 'Durée', value: clock(t.time) },
+    { label: 'Distance', value: `${(t.distance / 1000).toFixed(2).replace('.', ',')} km` },
+    { label: 'D+', value: `${Math.round(t.elevationGain)} m` },
+    { label: 'Vitesse moy.', value: kmh(t.avgSpeed) },
+    { label: 'Vitesse max', value: kmh(physics.maxSpeed) },
+    { label: 'Puissance moy.', value: `${Math.round(t.avgPower)} W` },
+    { label: 'Puissance max', value: `${Math.round(physics.maxPower)} W` },
+    { label: 'Cadence moy.', value: `${Math.round(t.avgCadence)} rpm` },
+    { label: 'Cadence max', value: `${Math.round(physics.maxCadence)} rpm` },
+    { label: 'Pente moy.', value: `${t.avgGrade.toFixed(1).replace('.', ',')} %` },
+    { label: 'Altitude moy.', value: `${Math.round(t.avgAltitude)} m` },
+  ];
+  const data: SummaryData = { stats, workout: workoutSummary() };
+  ui.showSummary(data);
+  ui.showHud(false);
+  showSummaryMap();
+}
+
+/** The ride as a Garmin activity: a virtual ride signed « En roue libre ». */
+function downloadTcx(): void {
+  const t = physics.telemetry();
+  const start = rideTrack.points[0]?.time ?? Date.now();
+  const tcx = toTcx({
+    name: 'En roue libre',
+    points: rideTrack.points,
+    start,
+    duration: t.time,
+    distance: t.distance,
+    elevationGain: t.elevationGain,
+    avgPower: t.avgPower,
+    maxSpeed: physics.maxSpeed,
+  });
+  const blob = new Blob([tcx], { type: 'application/vnd.garmin.tcx+xml' });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = tcxFileName(start);
+  link.click();
+  window.setTimeout(() => URL.revokeObjectURL(url), 4000);
+  ui.toast('Sortie « En roue libre » téléchargée (.tcx).', 4000);
+}
+
 function quitRide(): void {
   freewheel.silence();
+  ui.showPause(false);
+  ui.showSummary(null);
+  summaryMap?.destroy();
+  summaryMap = null;
+  workoutLog = [];
+  workoutLogName = null;
+  workoutLogDuration = 0;
+  workoutLogBlocks = 0;
   started = false;
   physics.running = false;
   ride = null;

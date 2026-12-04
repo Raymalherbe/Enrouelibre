@@ -20,6 +20,37 @@ import { buildWorkout, formatStepDuration, formatStepPower } from './workout';
 
 export type ChoiceSide = 'left' | 'straight' | 'right' | 'uturn';
 
+/** One figure of the ride summary: a label and its value already written. */
+export interface SummaryStat {
+  label: string;
+  value: string;
+}
+
+/** One block of the workout, planned next to what was actually ridden. */
+export interface SummaryBlock {
+  index: number;
+  /** Planned duration, as written (`5:00`). */
+  planned: string;
+  /** Target of the block (`220 W`, `200–240 W`, `libre`). */
+  target: string;
+  /** Time actually ridden in the block. */
+  done: string;
+  average: string;
+  complete: boolean;
+}
+
+export interface SummaryWorkout {
+  name: string;
+  /** `4 blocs terminés sur 6 · 45:00 prévues`. */
+  head: string;
+  blocks: SummaryBlock[];
+}
+
+export interface SummaryData {
+  stats: SummaryStat[];
+  workout: SummaryWorkout | null;
+}
+
 /** One jersey of the dressing, as the rail draws it. */
 export interface WardrobeView {
   id: string;
@@ -149,6 +180,14 @@ export interface UiHandlers {
   onDefaultPlace(): void;
   onPlayToggle(): void;
   onStop(): void;
+  /** Bouton d'arrêt du haut : pause de la balade, avec reprise ou sortie. */
+  onRideStop(): void;
+  onRideResume(): void;
+  onRideQuit(): void;
+  /** Fermer le résumé de la sortie (la balade est alors quittée). */
+  onSummaryClose(): void;
+  /** Télécharger la sortie en fichier Garmin (.tcx). */
+  onSummaryDownload(): void;
   onPowerDelta(delta: number): void;
   onPower(value: number): void;
   onTargetSpeed(value: number): void;
@@ -241,7 +280,14 @@ export class Ui {
   private stCadenceAvg = must('st-cadence-avg');
   private stGradeAvg = must('st-grade-avg');
   private stAltAvg = must('st-alt-avg');
-  private avgRideText = must('avg-ride-text');
+  private pauseSheet = must('pause');
+  private pauseStats = must('pause-stats');
+  private summarySheet = must('summary');
+  private summaryStats = must('summary-stats');
+  private summaryWorkout = must('summary-workout');
+  private summaryWorkoutName = must('summary-workout-name');
+  private summaryWorkoutHead = must('summary-workout-head');
+  private summaryWorkoutRows = must('summary-workout-rows');
   private stDist = must('st-dist');
   private stTime = must('st-time');
   private stGain = must('st-gain');
@@ -382,6 +428,7 @@ export class Ui {
   constructor(private handlers: UiHandlers) {
     this.bindStartScreen();
     this.bindSimBar();
+    this.bindSheets();
     this.bindSettings();
     this.bindConnections();
     this.bindRiderTabs();
@@ -501,6 +548,59 @@ export class Ui {
   }
 
   // --------------------------------------------------------------------- sim
+
+  /** Les deux feuilles du roulage : la pause, et le résumé de la sortie. */
+  private bindSheets(): void {
+    must('btn-stop').addEventListener('click', () => this.handlers.onRideStop());
+    must('btn-ride-resume').addEventListener('click', () => this.handlers.onRideResume());
+    must('btn-ride-quit').addEventListener('click', () => this.handlers.onRideQuit());
+    must('summary-close').addEventListener('click', () => this.handlers.onSummaryClose());
+    must('summary-download').addEventListener('click', () => this.handlers.onSummaryDownload());
+  }
+
+  /** Pause : la feuille dit où en est la balade, et propose reprendre ou sortir. */
+  showPause(visible: boolean, text = ''): void {
+    this.pauseStats.textContent = text;
+    this.pauseSheet.classList.toggle('hidden', !visible);
+  }
+
+  /** Résumé de la sortie : les stats, et l'entraînement s'il y en avait un. */
+  showSummary(data: SummaryData | null): void {
+    if (data) {
+      this.summaryStats.replaceChildren(
+        ...data.stats.map((stat) => {
+          const cell = document.createElement('div');
+          const value = document.createElement('b');
+          value.textContent = stat.value;
+          const label = document.createElement('span');
+          label.textContent = stat.label;
+          cell.append(value, label);
+          return cell;
+        }),
+      );
+      const workout = data.workout;
+      this.summaryWorkout.classList.toggle('hidden', !workout);
+      this.summaryWorkoutRows.replaceChildren();
+      if (workout) {
+        this.summaryWorkoutName.textContent = workout.name;
+        this.summaryWorkoutHead.textContent = workout.head;
+        for (const block of workout.blocks) {
+          const row = document.createElement('div');
+          row.className = 'summary-block';
+          const left = document.createElement('span');
+          left.textContent = `Bloc ${block.index} · ${block.planned} à ${block.target}`;
+          const right = document.createElement('b');
+          right.className = block.complete ? 'done' : 'short';
+          right.textContent = block.complete ? `${block.done} ✓` : `${block.done} sur ${block.planned}`;
+          const detail = document.createElement('i');
+          detail.textContent = `fait : moy. ${block.average}`;
+          row.append(left, right, detail);
+          this.summaryWorkoutRows.append(row);
+        }
+      }
+    }
+    this.summarySheet.classList.toggle('hidden', !data);
+  }
 
   private bindSimBar(): void {
     this.simPlay.addEventListener('click', () => this.handlers.onPlayToggle());
@@ -821,10 +921,7 @@ export class Ui {
     this.stCadenceAvg.textContent = `moy. ${cadenceAvg}`;
     this.stGradeAvg.textContent = `moy. ${gradeAvg}`;
     this.stAltAvg.textContent = `moy. ${Math.round(t.avgAltitude)}`;
-    this.avgRideText.textContent =
-      t.time > 0
-        ? `${speedAvg} km/h · ${powerAvg} W · ${cadenceAvg} rpm · ${gradeAvg} % de pente`
-        : '—';
+
   }
 
   // ---------------------------------------------------------------- réglages
