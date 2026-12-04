@@ -14,6 +14,12 @@ export interface Telemetry {
   grade: number; // %
   elevationGain: number; // m
   gradeOverride: number; // %
+  // Time-weighted averages since the ride started.
+  avgSpeed: number; // m/s
+  avgPower: number; // W
+  avgCadence: number; // rpm
+  avgGrade: number; // %
+  avgAltitude: number; // m
 }
 
 const GRAVITY = 9.81;
@@ -41,9 +47,29 @@ export class RidePhysics {
   cadence = 0;
   altitude = 0;
   grade = 0;
+  /** Cadence reported by a connected trainer, in rpm; null when none is linked. */
+  trainerCadence: number | null = null;
+
+  // Time-weighted averages of the ride, for the HUD.
+  avgSpeed = 0;
+  avgPower = 0;
+  avgCadence = 0;
+  avgGrade = 0;
+  avgAltitude = 0;
+  private sampled = 0;
   private gear = 3;
   private cadenceSmooth = 0;
   private powerSmooth = 160;
+
+  /**
+   * The rider is not turning the pedals: the bike freewheels, with no drive
+   * force — only gravity, the rider's weight and the air do the rest. Zero
+   * power, or a trainer reporting zero cadence, both let it roll.
+   */
+  get coasting(): boolean {
+    if (this.trainerCadence !== null && this.trainerCadence < 1) return true;
+    return this.power <= 0;
+  }
 
   reset(): void {
     this.speed = 0;
@@ -55,6 +81,12 @@ export class RidePhysics {
     this.grade = 0;
     this.cadenceSmooth = 0;
     this.powerSmooth = this.power;
+    this.avgSpeed = 0;
+    this.avgPower = 0;
+    this.avgCadence = 0;
+    this.avgGrade = 0;
+    this.avgAltitude = 0;
+    this.sampled = 0;
   }
 
   adjustPower(delta: number): void {
@@ -87,6 +119,8 @@ export class RidePhysics {
 
     let acceleration: number;
     let powerUsed = this.power;
+    // In target-speed mode the rider holds the speed, so the cranks turn.
+    const pedalling = this.targetMode || !this.coasting;
 
     if (this.targetMode) {
       const target = this.targetSpeedKmh / 3.6;
@@ -94,6 +128,11 @@ export class RidePhysics {
       acceleration = clamp(diff * 1.6, -2.6, 2.2);
       // Watts actually needed at that speed (what a smart trainer would report).
       powerUsed = ((dragForce + rollForce + gravityForce) * Math.max(this.speed, 0)) / DRIVE_EFFICIENCY;
+    } else if (!pedalling) {
+      // Freewheel: no watts, the slope and the rider's weight do the rest — it
+      // runs away downhill, dies out uphill, and coasts to a stop on the flat.
+      acceleration = clamp(-(dragForce + rollForce + gravityForce) / this.mass, -3.2, 0.9);
+      powerUsed = 0;
     } else {
       if (this.speed < 0.4) {
         acceleration =
@@ -108,16 +147,31 @@ export class RidePhysics {
     this.speed = clamp(this.speed + acceleration * dt, 0, 22);
     this.distance += this.speed * dt;
 
-    // Gear choice keeps cadence in a plausible range.
-    const cadenceFor = (ratio: number) => (this.speed * 60) / (this.wheelCirc * ratio);
-    let gear = this.gear;
-    if (cadenceFor(GEARS[gear]) > 104 && gear < GEARS.length - 1) gear++;
-    else if (cadenceFor(GEARS[gear]) < 68 && gear > 0) gear--;
-    this.gear = gear;
-    const rawCadence = this.speed < 0.5 ? 0 : cadenceFor(GEARS[gear]);
-    this.cadenceSmooth = this.cadenceSmooth + (rawCadence - this.cadenceSmooth) * Math.min(1, dt * 6);
+    if (pedalling) {
+      // Gear choice keeps cadence in a plausible range.
+      const cadenceFor = (ratio: number) => (this.speed * 60) / (this.wheelCirc * ratio);
+      let gear = this.gear;
+      if (cadenceFor(GEARS[gear]) > 104 && gear < GEARS.length - 1) gear++;
+      else if (cadenceFor(GEARS[gear]) < 68 && gear > 0) gear--;
+      this.gear = gear;
+      const rawCadence = this.speed < 0.5 ? 0 : cadenceFor(GEARS[gear]);
+      this.cadenceSmooth = this.cadenceSmooth + (rawCadence - this.cadenceSmooth) * Math.min(1, dt * 6);
+    } else {
+      // The legs stop turning: the freewheel lets the cranks stand still while
+      // the wheels keep rolling.
+      this.cadenceSmooth += (0 - this.cadenceSmooth) * Math.min(1, dt * 7);
+    }
     this.cadence = this.cadenceSmooth;
     this.powerSmooth += (powerUsed - this.powerSmooth) * Math.min(1, dt * 4);
+
+    // Averages are weighted by time, so a long climb counts like a long climb.
+    this.sampled += dt;
+    const weight = dt / this.sampled;
+    this.avgSpeed += (this.speed - this.avgSpeed) * weight;
+    this.avgPower += (this.powerSmooth - this.avgPower) * weight;
+    this.avgCadence += (this.cadence - this.avgCadence) * weight;
+    this.avgGrade += (effectiveGrade - this.avgGrade) * weight;
+    this.avgAltitude += (altitude - this.avgAltitude) * weight;
 
     return this.telemetry();
   }
@@ -138,6 +192,11 @@ export class RidePhysics {
       grade: this.grade,
       elevationGain: this.elevationGain,
       gradeOverride: this.gradeOverride,
+      avgSpeed: this.avgSpeed,
+      avgPower: this.avgPower,
+      avgCadence: this.avgCadence,
+      avgGrade: this.avgGrade,
+      avgAltitude: this.avgAltitude,
     };
   }
 }

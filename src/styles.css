@@ -187,6 +187,26 @@ input[type='password'] {
   letter-spacing: 0.07em;
   color: var(--dim);
 }
+.stat em {
+  font-size: 9.5px;
+  font-style: normal;
+  font-variant-numeric: tabular-nums;
+  color: var(--dim);
+  opacity: 0.9;
+}
+.avg-ride {
+  flex-basis: 100%;
+  margin-top: 1px;
+  padding-top: 4px;
+  border-top: 1px solid var(--panel-b);
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+  color: var(--dim);
+}
+.avg-ride span {
+  color: var(--fg, #e8eef6);
+  font-weight: 600;
+}
 
 .stat-main span {
   font-size: 30px;
@@ -213,7 +233,8 @@ button.icon {
 
 #road-badge {
   position: absolute;
-  top: calc(70px + var(--safe-t));
+  /* Under the stats panel, which grew a line of averages and the ride average. */
+  top: calc(104px + var(--safe-t));
   left: 50%;
   transform: translateX(-50%);
   padding: 6px 16px;

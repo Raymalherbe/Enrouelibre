@@ -20,6 +20,7 @@ import { LocalProjection } from './geo';
 import { GpxRoute, RideTrack, gpxFileName, parseGpx, routeLength, toGpx } from './gpx';
 import { DirectionOption, RoadGraph } from './graph';
 import { RouteGuide, routeToWorld } from './guide';
+import { FreewheelSound } from './freewheel';
 import { HeightField } from './height';
 import {
   addDays,
@@ -132,6 +133,9 @@ let glassesRecord: HelmetRecord | null = null;
 let glassesModel: Object3D | null = null;
 /** The picture of a downloaded pair, to free when another is worn. */
 let glassesPictureMap: Texture | null = null;
+
+/** The freewheel, heard on the ride while the rider coasts. */
+const freewheel = new FreewheelSound();
 /** The jersey worn, taken from the dressing: front and back pictures, on the phone. */
 let jerseyRecord: WardrobeItem | null = null;
 /** Everything hanging in the dressing, and the kit in use. */
@@ -329,7 +333,12 @@ function boot(): void {
 
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible') void keepAwake();
+    // A hidden page stops the ride loop: cut the freewheel instead of leaving
+    // its whirr playing behind another app.
+    else freewheel.silence();
   });
+  // Browsers only allow sound after a gesture: the first tap starts the audio.
+  window.addEventListener('pointerdown', () => freewheel.unlock(), { once: true });
   void keepAwake();
 
   bindSignTaps();
@@ -621,6 +630,7 @@ function loop(): void {
         grade: 0,
         lean: 0,
         power: 0,
+        coasting: false,
       },
       false,
     );
@@ -632,6 +642,8 @@ function loop(): void {
   const telemetry = physics.update(dt, pose.grade, pose.altitude);
   telemetry.altitude = pose.altitude;
   telemetry.grade = pose.grade;
+  // Cranks stopped: the bike rolls, and the freehub is heard doing it.
+  freewheel.update(physics.speed, physics.running && physics.coasting);
 
   scene.setDistance(physics.distance);
   scene.update(dt, pose, physics.running);
@@ -1697,6 +1709,7 @@ function exportGpx(): void {
 }
 
 function quitRide(): void {
+  freewheel.silence();
   started = false;
   physics.running = false;
   ride = null;
@@ -1717,6 +1730,7 @@ async function connectTrainer(): Promise<void> {
   if (trainer.kind === 'ftms' && trainer.connected) {
     trainer.disconnect();
     trainer = new SimulatedTrainer();
+    physics.trainerCadence = null;
     ui.setTrainerStatus('Home trainer déconnecté. Simulation locale active.');
     ui.toast('Home trainer déconnecté');
     return;
@@ -1728,6 +1742,9 @@ async function connectTrainer(): Promise<void> {
       physics.power = Math.round(sample.power);
       ui.setPower(physics.power);
     }
+    // Zero cadence on the trainer means the rider stopped pedalling: the bike
+    // freewheels even if the power reading takes a moment to follow.
+    if (sample.cadence !== undefined) physics.trainerCadence = sample.cadence;
   });
   ui.setTrainerStatus('Recherche de home trainers FTMS à proximité…');
   try {

@@ -652,6 +652,10 @@ export class Cyclist {
   private lean = 0;
   private roadPitch = 0;
   private distance = 0;
+  /** Crank angle, kept across coasting so the pedals do not jump. */
+  private crankAngle = 0;
+  /** Distance at the previous frame, to advance the cranks by the ride. */
+  private crankDistance: number | null = null;
   private thighLength = THIGH;
   private shinLength = SHIN;
   /** Section factor: 1 for the reference build, more for a heavier rider. */
@@ -1449,9 +1453,12 @@ export class Cyclist {
   }
 
   /**
-   * @param distance total distance ridden (m) — drives wheels and cranks
+   * @param distance total distance ridden (m) — drives the wheels, and the
+   *   cranks too while the rider pedals
    * @param leanTarget positive = leaning right
    * @param standTarget 0 sitting, 1 out of the saddle
+   * @param pedalling false when coasting: the cranks stand still while the
+   *   wheels keep turning, as a freewheel does
    */
   update(
     dt: number,
@@ -1460,6 +1467,7 @@ export class Cyclist {
     leanTarget: number,
     pitch: number,
     standTarget = 0,
+    pedalling = true,
   ): void {
     this.distance = distance;
 
@@ -1467,9 +1475,15 @@ export class Cyclist {
     this.rearWheel.rotation.x = wheelAngle;
     this.frontWheel.rotation.x = wheelAngle;
 
-    // Cadence follows the wheel through the gear ratio.
-    const crankAngle = wheelAngle / GEAR_RATIO;
-    this.crank.rotation.x = crankAngle;
+    // The cranks follow the wheel through the gear ratio — but only while the
+    // rider turns them; freewheeling, they keep the angle they stopped at.
+    const previous = this.crankDistance ?? distance;
+    this.crankDistance = distance;
+    if (pedalling) {
+      this.crankAngle -= (distance - previous) / (this.wheelRadius * GEAR_RATIO);
+    }
+    this.crank.rotation.x = this.crankAngle;
+    const crankAngle = this.crankAngle;
 
     // Out of the saddle: the hips lift over the pedals, the body rocks with each
     // pedal stroke and the bike sways the other way.

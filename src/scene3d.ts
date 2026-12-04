@@ -403,6 +403,7 @@ export class Scene3D {
       pose.lean,
       Math.atan(pose.grade / 100),
       standTarget(pose.grade, pose.power),
+      !pose.coasting,
     );
 
     this.shadowPlane.position.set(pose.x, y, pose.z);

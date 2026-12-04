@@ -196,6 +196,21 @@ qui commande la résistance (et, sur un home trainer FTMS, la cible ERG).
 Sans matériel, la **barre de simulation** suffit : puissance → vitesse → distance,
 pente réelle prise en compte, cadence calculée par braquet.
 
+Chaque chiffre du HUD porte **sa moyenne** en dessous (`moy.`), pondérée par le
+temps passé : une longue montée compte comme une longue montée, pas comme une
+seconde. Une ligne sous les stats donne la **moyenne de la sortie** — vitesse,
+puissance, cadence et pente — remise à zéro au départ de chaque balade.
+
+**À puissance 0 (ou cadence 0 sur un home trainer), le cycliste ne pédale
+plus** : les manivelles s'arrêtent, les roues continuent. Le vélo roule alors sur
+son élan, avec la seule topographie et le poids du cycliste (poids + vélo +
+équipement) : il part en descente, meurt dans la montée, s'arrête sur le plat,
+l'air et le frottement des pneus freinant le tout. C'est le moment où l'on
+entend le **bruit de roue libre** : les cliquets du moyeu, de plus en plus
+rapides — et de plus en plus forts — avec la vitesse, sur un souffle de roue.
+Le son démarre au premier tap (règle des navigateurs) et se coupe à l'arrêt de
+la balade ou quand la page passe en arrière-plan.
+
 ## Ce qui est réellement implémenté
 
 - **Réseau routier réel** : requête Overpass (`out geom`), graphe construit sur les

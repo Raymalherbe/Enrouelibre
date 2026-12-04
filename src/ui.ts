@@ -236,6 +236,12 @@ export class Ui {
   private stCadence = must('st-cadence');
   private stGrade = must('st-grade');
   private stAlt = must('st-alt');
+  private stSpeedAvg = must('st-speed-avg');
+  private stPowerAvg = must('st-power-avg');
+  private stCadenceAvg = must('st-cadence-avg');
+  private stGradeAvg = must('st-grade-avg');
+  private stAltAvg = must('st-alt-avg');
+  private avgRideText = must('avg-ride-text');
   private stDist = must('st-dist');
   private stTime = must('st-time');
   private stGain = must('st-gain');
@@ -803,6 +809,22 @@ export class Ui {
     this.stDist.textContent = (t.distance / 1000).toFixed(2).replace('.', ',');
     this.stTime.textContent = formatDuration(t.time);
     this.stGain.textContent = String(Math.round(t.elevationGain));
+
+    // Under each figure, its average since the ride started; then the ride's
+    // own average on one line.
+    const speedAvg = (t.avgSpeed * 3.6).toFixed(1).replace('.', ',');
+    const powerAvg = Math.round(t.avgPower);
+    const cadenceAvg = Math.round(t.avgCadence);
+    const gradeAvg = t.avgGrade.toFixed(1).replace('.', ',');
+    this.stSpeedAvg.textContent = `moy. ${speedAvg}`;
+    this.stPowerAvg.textContent = `moy. ${powerAvg}`;
+    this.stCadenceAvg.textContent = `moy. ${cadenceAvg}`;
+    this.stGradeAvg.textContent = `moy. ${gradeAvg}`;
+    this.stAltAvg.textContent = `moy. ${Math.round(t.avgAltitude)}`;
+    this.avgRideText.textContent =
+      t.time > 0
+        ? `${speedAvg} km/h · ${powerAvg} W · ${cadenceAvg} rpm · ${gradeAvg} % de pente`
+        : '—';
   }
 
   // ---------------------------------------------------------------- réglages
