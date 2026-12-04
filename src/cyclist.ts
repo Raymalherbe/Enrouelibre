@@ -954,17 +954,22 @@ export class Cyclist {
     // over the top to the back, with a central intake and the big side openings
     // above the ears — the black shapes of the photo on a gloss white shell.
     const vents: Array<[number, number, number, number]> = [
-      [-Math.PI / 2 - 0.3, 0.32, 0.2, 0.34],
-      [-Math.PI / 2 + 0.3, 0.32, 0.2, 0.34],
-      [Math.PI / 2 - 0.3, 0.32, 0.2, 0.34],
-      [Math.PI / 2 + 0.3, 0.32, 0.2, 0.34],
-      [-Math.PI / 2, 0.24, 0.24, 0.3],
-      [Math.PI / 2, 0.24, 0.2, 0.26],
-      // The large openings above the temples, as on the photo.
-      [-Math.PI / 2 - 0.62, 0.3, 0.36, 0.2],
-      [-Math.PI / 2 + 0.62, 0.3, 0.36, 0.2],
-      [Math.PI / 2 - 0.64, 0.28, 0.36, 0.18],
-      [Math.PI / 2 + 0.64, 0.28, 0.36, 0.18],
+      // Narrow channels over the brow, like the thin slots of the photo.
+      [-Math.PI / 2 - 0.3, 0.16, 0.2, 0.34],
+      [-Math.PI / 2 + 0.3, 0.16, 0.2, 0.34],
+      [-Math.PI / 2, 0.11, 0.24, 0.3],
+      // The rear exhausts, a little wider than the brow.
+      [Math.PI / 2 - 0.3, 0.24, 0.2, 0.34],
+      [Math.PI / 2 + 0.3, 0.24, 0.2, 0.34],
+      [Math.PI / 2, 0.18, 0.2, 0.26],
+      // Broad openings above the temples and on the sides: the black of the
+      // photo is wide there, and only a thin slot at the front.
+      [-Math.PI / 2 - 0.6, 0.44, 0.36, 0.2],
+      [-Math.PI / 2 + 0.6, 0.44, 0.36, 0.2],
+      [Math.PI / 2 - 0.62, 0.4, 0.36, 0.18],
+      [Math.PI / 2 + 0.62, 0.4, 0.36, 0.18],
+      [0, 0.32, 0.34, 0.22],
+      [Math.PI, 0.32, 0.34, 0.22],
     ];
     for (const [phi, width, thetaStart, thetaLength] of vents) {
       const vent = new THREE.Mesh(

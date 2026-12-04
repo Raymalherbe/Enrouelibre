@@ -92,8 +92,8 @@ posés 22 cm au-dessus du MNT pour ne pas clignoter avec lui, et les roues sont
 placées sur ce niveau-là, plus bas dans le terrain.
 
 Le **casque dessiné** reprend celui de la photo fournie : coque blanche
-brillante un peu allongée, ventilations noires qui courent du front au sommet, grandes ouvertures
-au-dessus des tempes, liseré clair sur le bord et jugulaire noire à jonction
+brillante un peu allongée, ventilations fines sur le devant et larges sur les côtés et au-dessus
+des tempes, liseré clair sur le bord et jugulaire noire à jonction
 en Y avec sa boucle sous le menton.
 
 Le coureur est dessiné d'une seule pièce du bassin aux épaules (profil de
