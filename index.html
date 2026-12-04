@@ -13,7 +13,7 @@
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <link rel="manifest" href="/Enrouelibre/manifest.webmanifest" />
     <link rel="icon" href="/Enrouelibre/icon.svg" type="image/svg+xml" />
-    <script type="module" crossorigin src="/Enrouelibre/assets/index-C0FvAlT-.js"></script>
+    <script type="module" crossorigin src="/Enrouelibre/assets/index-DKiYCBle.js"></script>
     <link rel="stylesheet" crossorigin href="/Enrouelibre/assets/index-eTRZSprP.css">
   </head>
   <body>
@@ -247,7 +247,22 @@
                 <label>Chaussures <input id="rd-shoes" type="color" value="#e6e9ee" /></label>
                 <label>Cadre <input id="rd-frame" type="color" value="#1b1f24" /></label>
                 <label>Roue <input id="rd-rim" type="color" value="#b9c2cc" /></label>
+                <label>Cheveux <input id="rd-hair-colour" type="color" value="#2b2119" /></label>
+                <label>Barbe <input id="rd-beard-colour" type="color" value="#2b2119" /></label>
+                <label>Lunettes <input id="rd-glasses-colour" type="color" value="#141a20" /></label>
               </div>
+              <label class="slider-row">
+                <span>Longueur des cheveux <b id="rd-hair-length-val">40</b> %</span>
+                <input id="rd-hair-length" type="range" min="0" max="100" step="5" value="40" />
+              </label>
+              <label class="slider-row">
+                <span>Barbe <b id="rd-beard-length-val">0</b> %</span>
+                <input id="rd-beard-length" type="range" min="0" max="100" step="5" value="0" />
+              </label>
+              <label class="chk">
+                <input id="rd-glasses" type="checkbox" checked />
+                Lunettes
+              </label>
               <label class="slider-row">
                 <span>Hauteur de jante <b id="rd-rimdepth-val">30</b> mm</span>
                 <input
@@ -292,7 +307,7 @@
                 </label>
                 <label class="slider-row">
                   <span>Zoom du maillot <b id="rd-jersey-zoom-val">100</b> %</span>
-                  <input id="rd-jersey-zoom" type="range" min="60" max="180" step="5" value="100" />
+                  <input id="rd-jersey-zoom" type="range" min="60" max="400" step="5" value="100" />
                 </label>
                 <label class="slider-row">
                   <span>Hauteur du maillot <b id="rd-jersey-shift-val">0</b> %</span>
