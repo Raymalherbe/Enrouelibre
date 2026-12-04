@@ -13,7 +13,7 @@
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <link rel="manifest" href="/Enrouelibre/manifest.webmanifest" />
     <link rel="icon" href="/Enrouelibre/icon.svg" type="image/svg+xml" />
-    <script type="module" crossorigin src="/Enrouelibre/assets/index-BxHPdwNO.js"></script>
+    <script type="module" crossorigin src="/Enrouelibre/assets/index-Mb3JLhiI.js"></script>
     <link rel="stylesheet" crossorigin href="/Enrouelibre/assets/index-8Nv66S8B.css">
   </head>
   <body>
@@ -289,6 +289,24 @@
                 <p class="hint" id="rd-helmet-note">
                   Le casque fourni est utilisé. Un modèle téléchargé se cale tout seul sur la
                   tête de l'avatar.
+                </p>
+              </div>
+
+              <div class="rider-helmet">
+                <label for="rd-glasses-file">Lunettes téléchargées <small>(.glb / .gltf)</small></label>
+                <input
+                  id="rd-glasses-file"
+                  type="file"
+                  accept=".glb,.gltf,model/gltf-binary,model/gltf+json"
+                />
+                <div class="row">
+                  <button id="rd-glasses-flip" class="hidden">Pivoter de 180°</button>
+                  <button id="rd-glasses-clear" class="hidden">Retirer</button>
+                </div>
+                <p class="hint" id="rd-glasses-note">
+                  Les lunettes dessinées sont utilisées. Un modèle téléchargé se cale tout seul
+                  devant les yeux ; il suit la case « Lunettes » et sa couleur ne s'applique
+                  qu'aux lunettes dessinées.
                 </p>
               </div>
 
