@@ -17,17 +17,21 @@ export interface HelmetRecord {
 const DB_NAME = 'enrouelibre';
 const STORE = 'helmet';
 const KEY = 'model';
+/** Version 2 added the jersey store, in `src/jersey.ts`. */
+const DB_VERSION = 2;
 
-function openDb(): Promise<IDBDatabase> {
+/** The models kept on the phone (helmet, jersey), in one database. */
+export function openModelDb(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
     if (typeof indexedDB === 'undefined') {
       reject(new Error('stockage local indisponible'));
       return;
     }
-    const request = indexedDB.open(DB_NAME, 1);
+    const request = indexedDB.open(DB_NAME, DB_VERSION);
     request.onupgradeneeded = () => {
       const db = request.result;
       if (!db.objectStoreNames.contains(STORE)) db.createObjectStore(STORE);
+      if (!db.objectStoreNames.contains('jersey')) db.createObjectStore('jersey');
     };
     request.onsuccess = () => resolve(request.result);
     request.onerror = () => reject(request.error ?? new Error('IndexedDB indisponible'));
@@ -36,7 +40,7 @@ function openDb(): Promise<IDBDatabase> {
 
 export async function loadHelmetModel(): Promise<HelmetRecord | null> {
   try {
-    const db = await openDb();
+    const db = await openModelDb();
     return await new Promise((resolve) => {
       const request = db.transaction(STORE, 'readonly').objectStore(STORE).get(KEY);
       request.onsuccess = () => resolve((request.result as HelmetRecord | undefined) ?? null);
@@ -48,7 +52,7 @@ export async function loadHelmetModel(): Promise<HelmetRecord | null> {
 }
 
 export async function saveHelmetModel(record: HelmetRecord): Promise<void> {
-  const db = await openDb();
+  const db = await openModelDb();
   await new Promise<void>((resolve, reject) => {
     const transaction = db.transaction(STORE, 'readwrite');
     transaction.objectStore(STORE).put(record, KEY);
@@ -59,7 +63,7 @@ export async function saveHelmetModel(record: HelmetRecord): Promise<void> {
 
 export async function clearHelmetModel(): Promise<void> {
   try {
-    const db = await openDb();
+    const db = await openModelDb();
     await new Promise<void>((resolve) => {
       const transaction = db.transaction(STORE, 'readwrite');
       transaction.objectStore(STORE).delete(KEY);

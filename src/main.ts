@@ -4,7 +4,7 @@
 
 import 'maplibre-gl/dist/maplibre-gl.css';
 
-import type { Object3D } from 'three';
+import type { Object3D, Texture } from 'three';
 
 import {
   BOCAGE_ATTRIBUTION,
@@ -38,6 +38,15 @@ import {
   parseHelmet,
   saveHelmetModel,
 } from './helmet';
+import {
+  clearJerseyModel,
+  JerseyCrop,
+  JerseyImage,
+  JerseyRecord,
+  jerseyTexture,
+  loadJerseyModel,
+  saveJerseyModel,
+} from './jersey';
 import { MapView } from './map2d';
 import { RiderPreview } from './preview';
 import {
@@ -103,6 +112,12 @@ let riderProfile = loadRider();
 /** A helmet downloaded by the rider, kept on the phone (IndexedDB). */
 let helmetRecord: HelmetRecord | null = null;
 let helmetModel: Object3D | null = null;
+/** A jersey downloaded by the rider: front and back pictures, kept on the phone. */
+let jerseyRecord: JerseyRecord | null = null;
+let jerseyMap: Texture | null = null;
+/** The jersey colour the texture was built with, to repaint it on a colour change. */
+let jerseyColour = '';
+let jerseyTimer = 0;
 let riderPreview: RiderPreview | null = null;
 /** Interval between two 3D rebuilds while a slider is being dragged (ms). */
 const RIDER_3D_INTERVAL = 70;
@@ -207,6 +222,10 @@ function boot(): void {
     onHelmetFile: (file) => void importHelmet(file),
     onHelmetFlip: () => void flipHelmet(),
     onHelmetClear: () => void removeHelmet(),
+    onJerseyFile: (side, file) => void importJersey(side, file),
+    onJerseyCrop: (side, crop) => setJerseyCrop(side, crop),
+    onJerseyOptions: (cutBackground, tolerance) => setJerseyOptions(cutBackground, tolerance),
+    onJerseyClear: () => void removeJersey(),
     onIcuAthlete: () => void pullIcuAthlete(),
     onIcuConnect: (key) => {
       icuKey = key.trim();
@@ -240,6 +259,7 @@ function boot(): void {
   ui.setIcuKey(icuKey);
   applyRider(riderProfile);
   void restoreHelmet();
+  void restoreJersey();
 
   pickerMap = new MapView(document.getElementById('pick-map')!, {
     lon: DEFAULT_START.lon,
@@ -1094,6 +1114,9 @@ function applyRider(profile: RiderProfile): void {
   // is rebuilt at most every 70 ms: a finger dragging a slider then keeps the
   // preview at its frame rate instead of rebuilding the model on every event.
   riderPreview?.setColours(riderProfile);
+  // A downloaded jersey is painted with the jersey colour around the pictures:
+  // changing that colour rebuilds the texture, once the finger has settled.
+  if (jerseyRecord && jerseyColour !== riderProfile.jersey) scheduleJerseyPaint();
   scheduleRider3d();
 }
 
@@ -1122,6 +1145,7 @@ function showRiderPreview(): void {
   if (!canvas) return;
   riderPreview = new RiderPreview(canvas, riderProfile);
   riderPreview.setHelmet(helmetModel);
+  riderPreview.setJersey(jerseyMap);
 }
 
 /** The downloaded helmet, on the preview and on the cyclist of the ride. */
@@ -1186,6 +1210,107 @@ async function removeHelmet(): Promise<void> {
   wearHelmet(null);
   await clearHelmetModel();
   ui.setHelmet('Le casque fourni est utilisé.', false);
+}
+
+// ---------------------------------------------------------------------------
+// Maillot téléchargé
+// ---------------------------------------------------------------------------
+
+/** Put a jersey texture on the preview, on the ride's cyclist, or take it off. */
+function wearJersey(texture: Texture | null): void {
+  const previous = jerseyMap;
+  jerseyMap = texture;
+  riderPreview?.setJersey(texture);
+  scene.setRiderJersey(texture);
+  if (previous && previous !== texture) previous.dispose();
+}
+
+/** Build the texture from the record and wear it. */
+async function paintJersey(record: JerseyRecord): Promise<void> {
+  const texture = await jerseyTexture(record, riderProfile.jersey);
+  jerseyColour = riderProfile.jersey;
+  wearJersey(texture);
+  ui.setJersey(record);
+}
+
+/** Bind the two pictures together, at most every 120 ms while they change. */
+function scheduleJerseyPaint(): void {
+  if (jerseyTimer !== 0) return;
+  jerseyTimer = window.setTimeout(() => {
+    jerseyTimer = 0;
+    const record = jerseyRecord;
+    if (!record) return;
+    void paintJersey(record).catch((error: unknown) => {
+      const message = error instanceof Error ? error.message : String(error);
+      ui.toast(`Maillot illisible : ${message}.`);
+    });
+  }, 120);
+}
+
+/** Read the jersey kept on the phone, at boot. */
+async function restoreJersey(): Promise<void> {
+  const record = await loadJerseyModel();
+  if (!record) return;
+  try {
+    jerseyRecord = record;
+    await paintJersey(record);
+  } catch (error) {
+    jerseyRecord = null;
+    const message = error instanceof Error ? error.message : String(error);
+    ui.setJersey(null);
+    ui.toast(`Le maillot enregistré n’a pas pu être lu (${message}).`);
+  }
+}
+
+/** Import one side of a downloaded jersey. */
+async function importJersey(side: 'front' | 'back', file: File): Promise<void> {
+  try {
+    const data = await file.arrayBuffer();
+    if (data.byteLength === 0) throw new Error('fichier vide');
+    const image: JerseyImage = {
+      name: file.name,
+      data,
+      mime: file.type || 'image/png',
+      crop: { x: 0, y: 0, w: 1, h: 1 },
+      cutBackground: true,
+      tolerance: 12,
+    };
+    const record: JerseyRecord = { ...(jerseyRecord ?? { front: null, back: null }), [side]: image };
+    await paintJersey(record);
+    jerseyRecord = record;
+    await saveJerseyModel(record);
+    ui.setJersey(record);
+    await ui.editJersey(side);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    ui.toast(`Image refusée : ${message}. Essaie un PNG ou un JPEG.`);
+  }
+}
+
+function setJerseyCrop(side: 'front' | 'back', crop: JerseyCrop): void {
+  const image = jerseyRecord?.[side];
+  if (!jerseyRecord || !image) return;
+  jerseyRecord = { ...jerseyRecord, [side]: { ...image, crop } };
+  scheduleJerseyPaint();
+  void saveJerseyModel(jerseyRecord);
+}
+
+function setJerseyOptions(cutBackground: boolean, tolerance: number): void {
+  if (!jerseyRecord) return;
+  jerseyRecord = {
+    front: jerseyRecord.front && { ...jerseyRecord.front, cutBackground, tolerance },
+    back: jerseyRecord.back && { ...jerseyRecord.back, cutBackground, tolerance },
+  };
+  scheduleJerseyPaint();
+  void saveJerseyModel(jerseyRecord);
+}
+
+async function removeJersey(): Promise<void> {
+  jerseyRecord = null;
+  wearJersey(null);
+  ui.setJersey(null);
+  await clearJerseyModel();
+  ui.toast('Maillots retirés : la couleur du maillot revient.');
 }
 
 function clearRoute(): void {

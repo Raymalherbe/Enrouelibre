@@ -46,6 +46,12 @@ const WHEELBASE = 0.99;
 const HIP = new THREE.Vector3(0, 0.97, 0.32);
 const THIGH = 0.45;
 const SHIN = 0.45;
+/**
+ * How much the hips (and with them the saddle and the seat post) rise per unit
+ * of body scale. It follows the legs: they grow with the height, and the hip
+ * has to sit higher over the pedal for the knee angle to stay the same.
+ */
+const HIP_RISE = 0.9;
 
 /**
  * Silhouette of the upper body, as (radius, fraction of the hip→shoulder
@@ -59,8 +65,8 @@ const TORSO_PROFILE: Array<[number, number]> = [
   [0.1, 0.2],
   [0.118, 0.4],
   [0.136, 0.62],
-  [0.145, 0.78],
-  [0.13, 0.86],
+  [0.138, 0.78],
+  [0.12, 0.86],
   [0.05, 0.93],
   // Snug collar above the shoulders: its opening is narrower than the neck,
   // so the shell has no hole and the neck shows instead of the inside. It
@@ -90,6 +96,8 @@ export interface CyclistMaterials {
   hub: THREE.MeshStandardMaterial;
   skin: THREE.MeshStandardMaterial;
   jersey: THREE.MeshStandardMaterial;
+  /** The torso shell: the only surface a downloaded jersey is painted on. */
+  jerseyBody: THREE.MeshStandardMaterial;
   jerseyDark: THREE.MeshStandardMaterial;
   shorts: THREE.MeshStandardMaterial;
   socks: THREE.MeshStandardMaterial;
@@ -141,6 +149,11 @@ function makeMaterials(profile: RiderProfile): CyclistMaterials {
     }),
     skin: new THREE.MeshStandardMaterial({ color: 0xd2a179, roughness: 0.62, metalness: 0.02 }),
     jersey: new THREE.MeshStandardMaterial({
+      color: hex(profile.jersey),
+      roughness: 0.62,
+      metalness: 0.03,
+    }),
+    jerseyBody: new THREE.MeshStandardMaterial({
       color: hex(profile.jersey),
       roughness: 0.62,
       metalness: 0.03,
@@ -241,6 +254,29 @@ function bendSpine(geometry: THREE.BufferGeometry): void {
 }
 
 /** One smooth body of revolution from a (radius, height) profile. */
+/**
+ * Unwrap a downloaded jersey onto the torso: the front picture takes the half
+ * of the lathe that faces the road (u 0 → 0,5), the back picture the half that
+ * faces the chase camera (0,5 → 1). Each picture wraps round its own half, so
+ * its left edge lands on the rider's right side, as a printed panel does.
+ */
+function unwrapJersey(geometry: THREE.BufferGeometry): void {
+  geometry.computeBoundingBox();
+  const box = geometry.boundingBox ?? new THREE.Box3();
+  const height = Math.max(1e-5, box.max.y - box.min.y);
+  const position = geometry.getAttribute('position') as THREE.BufferAttribute;
+  const uv = geometry.getAttribute('uv') as THREE.BufferAttribute;
+  for (let i = 0; i < position.count; i++) {
+    const x = position.getX(i);
+    const y = position.getY(i);
+    const z = position.getZ(i);
+    const angle = z <= 0 ? Math.atan2(x, -z) : Math.atan2(x, z);
+    const u = 0.5 - angle / Math.PI;
+    uv.setXY(i, (z <= 0 ? 0 : 0.5) + u * 0.5, (y - box.min.y) / height);
+  }
+  uv.needsUpdate = true;
+}
+
 function shell(
   profile: Array<[number, number]>,
   material: THREE.Material,
@@ -495,6 +531,13 @@ export class Cyclist {
   /** Section factor: 1 for the reference build, more for a heavier rider. */
   private thickness = 1;
   private girth = 1;
+  /** Where the rider's hips sit: rises with the height, the saddle with them. */
+  private readonly hip = new THREE.Vector3();
+  /** A downloaded jersey painted on the torso, kept across repaints. */
+  private jerseyTexture: THREE.Texture | null = null;
+  /** The drawn chest band and rear pockets, hidden under a downloaded jersey. */
+  private chestBand: THREE.Mesh | null = null;
+  private pockets: THREE.Mesh | null = null;
   /** The modelled helmet, hidden while a downloaded one is worn. */
   private proceduralHelmet!: THREE.Group;
   private head!: THREE.Group;
@@ -509,6 +552,9 @@ export class Cyclist {
     const scale = bodyScale(profile);
     this.thighLength = THIGH * scale;
     this.shinLength = SHIN * scale;
+    // The rider grows from the saddle, and the hips rise with the legs: a
+    // taller rider is not left with the same saddle height under longer legs.
+    this.hip.set(HIP.x, HIP.y + (scale - 1) * HIP_RISE, HIP.z);
     // Morphology: the height stretches the rider (bodyScale), the weight
     // thickens him. The square root of the BMI ratio is a linear factor: a
     // heavier rider gains girth, not volume, and the bike stays the same size.
@@ -523,8 +569,9 @@ export class Cyclist {
     this.thickness = girth * (0.86 + 0.14 * scale);
     const thickness = this.thickness;
     /** Body point scaled about the hip: the rider grows from the saddle. */
+    const hip = this.hip;
     const body = (x: number, y: number, z: number) =>
-      new THREE.Vector3(x, HIP.y + (y - HIP.y) * scale, HIP.z + (z - HIP.z) * scale);
+      new THREE.Vector3(x, hip.y + (y - HIP.y) * scale, hip.z + (z - HIP.z) * scale);
 
     // Hubs sit one wheel radius above the road; the frame hangs from them.
     const rearHub = new THREE.Vector3(0, radius, BOTTOM_BRACKET.z + CHAINSTAY);
@@ -550,9 +597,12 @@ export class Cyclist {
       tube(HEAD_TUBE_BOTTOM, HEAD_TUBE_TOP, 0.027, 0.027, materials.frame),
     );
     // Seat post, in black, with its clamp: the compact frame leaves it visible.
+    // The saddle follows the hips, so the post grows with a tall rider and
+    // shortens for a small one instead of the frame changing size.
+    const saddlePoint = new THREE.Vector3(SADDLE.x, hip.y + (SADDLE.y - HIP.y), SADDLE.z);
     const seatPost = tube(
-      new THREE.Vector3(0, 0.778, 0.318),
-      SADDLE,
+      new THREE.Vector3(0, 0.762, 0.315),
+      saddlePoint,
       0.0145,
       0.0135,
       materials.black,
@@ -616,7 +666,7 @@ export class Cyclist {
     // the buttocks, where only its nose should show.
     const saddle = ball(0.078, materials.black, 16);
     saddle.scale.set(0.9, 0.34, 1.35);
-    saddle.position.copy(SADDLE).add(new THREE.Vector3(0, 0.005, -0.06));
+    saddle.position.copy(saddlePoint).add(new THREE.Vector3(0, 0.005, -0.06));
     this.leanGroup.add(saddle);
 
     // --- Cockpit ---------------------------------------------------------
@@ -732,15 +782,15 @@ export class Cyclist {
     // The shell runs from the hip up to the base of the neck, the shoulders at
     // 0,8 of it: the head then sits on a short neck, not on a stick.
     const torsoTop = body(0, 1.45, -0.19);
-    const torsoLength = HIP.distanceTo(torsoTop);
-    const torsoDir = new THREE.Vector3().subVectors(torsoTop, HIP).normalize();
+    const torsoLength = hip.distanceTo(torsoTop);
+    const torsoDir = new THREE.Vector3().subVectors(torsoTop, hip).normalize();
     const shoulderJoint = body(0, 1.335, -0.1);
 
     // Everything above the hips is one group pivoted on the hip: standing up is
     // a lift and a rock of this group, the legs staying solved by IK.
-    this.upper.position.copy(HIP);
+    this.upper.position.copy(hip);
     const upperInner = new THREE.Group();
-    upperInner.position.copy(HIP).multiplyScalar(-1);
+    upperInner.position.copy(hip).multiplyScalar(-1);
     this.upper.add(upperInner);
     this.leanGroup.add(this.upper);
 
@@ -751,8 +801,9 @@ export class Cyclist {
     shorts.quaternion.setFromUnitVectors(UP, torsoDir);
     upperInner.add(shorts);
 
-    const torso = shell(TORSO_PROFILE, materials.jersey, torsoLength, 0.002, girth);
-    torso.position.copy(HIP);
+    const torso = shell(TORSO_PROFILE, materials.jerseyBody, torsoLength, 0.002, girth);
+    unwrapJersey(torso.geometry);
+    torso.position.copy(hip);
     torso.quaternion.setFromUnitVectors(UP, torsoDir);
     upperInner.add(torso);
 
@@ -760,7 +811,7 @@ export class Cyclist {
     // torso: sitting on the hip axis, they would float off the chest.
     const backAxis = new THREE.Vector3(0, -torsoDir.z, torsoDir.y).normalize();
     const onSpine = (fraction: number) =>
-      HIP.clone()
+      hip.clone()
         .addScaledVector(torsoDir, torsoLength * fraction)
         .addScaledVector(backAxis, spineOffset(fraction) * SHELL_DEPTH);
 
@@ -778,9 +829,10 @@ export class Cyclist {
       0.005,
       girth,
     );
-    band.position.copy(HIP);
+    band.position.copy(hip);
     band.quaternion.setFromUnitVectors(UP, torsoDir);
     upperInner.add(band);
+    this.chestBand = band;
 
     // Rear pocket panel: a shallow curved shell on the back of the jersey, the
     // rider being mostly seen from behind in the ride.
@@ -792,6 +844,7 @@ export class Cyclist {
     pockets.quaternion.setFromUnitVectors(UP, torsoDir);
     pockets.scale.set(girth, 1, girth);
     upperInner.add(pockets);
+    this.pockets = pockets;
 
     // Neck, head, helmet, glasses. The face is a few volumes (skull, jaw, chin,
     // cheekbones, nose, ears) rather than one ball, so it holds up in the
@@ -799,7 +852,7 @@ export class Cyclist {
     // The jersey closes at the base of the neck and the head sits higher: a
     // collar level with the jaw swallowed the neck whole, so a hand's width of
     // it now shows between the collar and the chin.
-    const neckBase = HIP.clone().addScaledVector(torsoDir, torsoLength * 0.86);
+    const neckBase = hip.clone().addScaledVector(torsoDir, torsoLength * 0.86);
     const neckTop = body(0, 1.545, -0.2);
     // A neck is about 11 cm across, not 13: wider than the collar's opening so
     // no ring of jersey interior shows, but no longer a tree trunk. It follows
@@ -959,7 +1012,7 @@ export class Cyclist {
     for (const side of [-1, 1]) {
       const shoulderSide = shoulderJoint
         .clone()
-        .add(new THREE.Vector3(side * 0.128 * scale, -0.005, 0.012));
+        .add(new THREE.Vector3(side * 0.118 * scale, -0.005, 0.012));
       const hand = new THREE.Vector3(side * 0.19, HANDLEBAR.y + 0.045, HANDLEBAR.z - 0.055);
       const elbow = shoulderSide
         .clone()
@@ -972,13 +1025,15 @@ export class Cyclist {
       // laid on the shoulder fought with the torso and left a jagged seam, so
       // the torso's own shoulder rounds the arm now.
       const sleeveEnd = shoulderSide.clone().lerp(elbow, 0.55);
-      const sleeve = limb(0.055 * thickness, 0.055 * thickness, materials.jersey, 12);
-      const upperArm = limb(0.045 * thickness, 0.038 * thickness, materials.skin, 12);
-      const foreArm = limb(0.038 * thickness, 0.031 * thickness, materials.skin, 12);
+      // Narrow shoulders and arms: a 5 cm sleeve over a 4 cm arm reads as a
+      // cyclist, where the old 5,5 cm tube rounded the shoulder into a ball.
+      const sleeve = limb(0.05 * thickness, 0.05 * thickness, materials.jersey, 12);
+      const upperArm = limb(0.042 * thickness, 0.036 * thickness, materials.skin, 12);
+      const foreArm = limb(0.036 * thickness, 0.03 * thickness, materials.skin, 12);
       setLimb(sleeve, shoulderSide.clone().lerp(elbow, -0.18), sleeveEnd);
       setLimb(upperArm, sleeveEnd, elbow);
       setLimb(foreArm, elbow, hand);
-      const joint = ball(0.04 * thickness, materials.skin);
+      const joint = ball(0.036 * thickness, materials.skin);
       joint.position.copy(elbow);
       const glove = ball(0.038, materials.shorts);
       glove.scale.set(1, 0.8, 1.3);
@@ -997,14 +1052,16 @@ export class Cyclist {
 
     // Legs: shorts down to mid-thigh, then skin, socks and shoes on the pedals.
     for (let side = 0; side < 2; side++) {
-      const thigh = limb(0.08, 0.068, materials.shorts);
-      const thighLow = limb(0.068, 0.05, materials.skin);
-      const shin = limb(0.05, 0.035, materials.skin);
-      const knee = ball(0.051, materials.skin);
+      const thigh = limb(0.077, 0.063, materials.shorts);
+      const thighLow = limb(0.063, 0.046, materials.skin);
+      const shin = limb(0.047, 0.033, materials.skin);
+      // A knee, not a kneecap ball: 4,3 cm across, slightly longer than wide.
+      const knee = ball(0.043, materials.skin);
+      knee.scale.set(1, 0.94, 1.02);
       // The sock is a shade wider than the shin: at the same radius the skin
       // came through its top in white zigzags.
-      const sock = limb(0.039, 0.044, materials.socks);
-      const band2 = limb(0.046, 0.047, materials.sockBand);
+      const sock = limb(0.037, 0.042, materials.socks);
+      const band2 = limb(0.044, 0.045, materials.sockBand);
       this.leanGroup.add(thigh, thighLow, shin, knee, sock, band2);
       this.thighs.push(thigh);
       this.thighLows.push(thighLow);
@@ -1054,6 +1111,9 @@ export class Cyclist {
     m.rim.color.set(profile.rim);
     m.hub.color.copy(shade(profile.rim, 0.8));
     m.jersey.color.set(profile.jersey);
+    // A downloaded jersey keeps its own image: only the plain shell follows the
+    // colour picker, and the image is rebuilt with its base colour elsewhere.
+    if (!this.jerseyTexture) m.jerseyBody.color.set(profile.jersey);
     m.jerseyDark.color.copy(shade(profile.jersey, 0.5));
     m.shorts.color.set(profile.shorts);
     m.socks.color.set(profile.socks);
@@ -1097,6 +1157,23 @@ export class Cyclist {
     this.helmetHolder = holder;
   }
 
+  /**
+   * Paint downloaded front and back pictures on the torso. The texture is an
+   * atlas built elsewhere (the same picture for the ride and the preview); the
+   * sleeves and the chest band keep the plain jersey colour.
+   */
+  setJerseyTexture(texture: THREE.Texture | null): void {
+    this.jerseyTexture = texture;
+    const body = this.materials.jerseyBody;
+    body.map = texture;
+    body.color.set(texture ? '#ffffff' : this.profile.jersey);
+    body.needsUpdate = true;
+    // The drawn band and pockets are part of the plain jersey: over a
+    // downloaded design they would cut across the picture.
+    if (this.chestBand) this.chestBand.visible = texture === null;
+    if (this.pockets) this.pockets.visible = texture === null;
+  }
+
   /** True when only the colours changed: the model can be repainted in place. */
   matchesGeometry(profile: RiderProfile): boolean {
     return (
@@ -1137,13 +1214,13 @@ export class Cyclist {
     const lift = 0.07 * this.stand;
     const forward = 0.03 * this.stand;
     const tilt = 0.14 * this.stand;
-    this.upper.position.set(HIP.x, HIP.y + lift, HIP.z - forward);
+    this.upper.position.set(this.hip.x, this.hip.y + lift, this.hip.z - forward);
     this.upper.rotation.set(tilt, 0, rock);
     const shape = new THREE.Quaternion().setFromEuler(new THREE.Euler(tilt, 0, rock));
     const shift = new THREE.Vector3(0, lift, -forward);
     /** A body point once the rider has stood up: the hip is the pivot. */
     const bodyPoint = (point: THREE.Vector3) =>
-      point.clone().sub(HIP).applyQuaternion(shape).add(HIP).add(shift);
+      point.clone().sub(this.hip).applyQuaternion(shape).add(this.hip).add(shift);
 
     this.lean = damp(this.lean, clamp(leanTarget, -0.45, 0.45), 6, dt);
     this.leanGroup.rotation.z = -this.lean - rock * 0.35;
@@ -1185,7 +1262,9 @@ export class Cyclist {
 
       // Ankle above the pedal axle, the ball of the foot over it.
       const foot = new THREE.Vector3(pedalX, pedalY + 0.077, pedalZ + 0.035);
-      const hip = bodyPoint(new THREE.Vector3(side * 0.092, HIP.y - 0.02, HIP.z - 0.02));
+      const hip = bodyPoint(
+        new THREE.Vector3(side * 0.092, this.hip.y - 0.02, this.hip.z - 0.02),
+      );
       const knee = solveKnee(hip, foot, this.thighLength, this.shinLength);
 
       // Bib shorts end at mid-thigh, the rest of the leg is bare skin.

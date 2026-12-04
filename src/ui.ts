@@ -14,6 +14,7 @@ import {
   IcuEvent,
   plainDescription,
 } from './intervals';
+import { JerseyCrop, JerseyCropEditor, JerseyRecord } from './jersey';
 import { hrZones, RiderProfile } from './rider';
 import { buildWorkout, formatStepDuration, formatStepPower } from './workout';
 
@@ -130,6 +131,11 @@ export interface UiHandlers {
   onHelmetFile(file: File): void;
   onHelmetFlip(): void;
   onHelmetClear(): void;
+  /** A jersey picture downloaded from the phone, for one side. */
+  onJerseyFile(side: 'front' | 'back', file: File): void;
+  onJerseyCrop(side: 'front' | 'back', crop: JerseyCrop): void;
+  onJerseyOptions(cutBackground: boolean, tolerance: number): void;
+  onJerseyClear(): void;
   onIcuConnect(key: string): void;
   onIcuForget(): void;
   onIcuWeek(delta: number): void;
@@ -245,6 +251,20 @@ export class Ui {
   private rdHelmetNote = must('rd-helmet-note');
   private rdHelmetFlip = must<HTMLButtonElement>('rd-helmet-flip');
   private rdHelmetClear = must<HTMLButtonElement>('rd-helmet-clear');
+  private rdJerseyFront = must<HTMLInputElement>('rd-jersey-front');
+  private rdJerseyBack = must<HTMLInputElement>('rd-jersey-back');
+  private rdJerseyEditFront = must<HTMLButtonElement>('rd-jersey-edit-front');
+  private rdJerseyEditBack = must<HTMLButtonElement>('rd-jersey-edit-back');
+  private rdJerseyEditor = must('rd-jersey-editor');
+  private rdJerseyCanvas = must<HTMLCanvasElement>('rd-jersey-canvas');
+  private rdJerseyCut = must<HTMLInputElement>('rd-jersey-cut');
+  private rdJerseyTol = must<HTMLInputElement>('rd-jersey-tol');
+  private rdJerseyTolVal = must('rd-jersey-tol-val');
+  private rdJerseyClear = must<HTMLButtonElement>('rd-jersey-clear');
+  private rdJerseyNote = must('rd-jersey-note');
+  private jerseyRecord: JerseyRecord | null = null;
+  private jerseyEditing: 'front' | 'back' = 'front';
+  private jerseyEditor!: JerseyCropEditor;
   /** The wheel size stays in the profile but is no longer chosen by hand. */
   private wheelSize = '700x25';
   private riderSubtabs = must('rider-subtabs');
@@ -865,6 +885,25 @@ export class Ui {
     });
     this.rdHelmetFlip.addEventListener('click', () => this.handlers.onHelmetFlip());
     this.rdHelmetClear.addEventListener('click', () => this.handlers.onHelmetClear());
+
+    this.rdJerseyFront.addEventListener('change', () => {
+      const file = this.rdJerseyFront.files?.[0];
+      this.rdJerseyFront.value = '';
+      if (file) this.handlers.onJerseyFile('front', file);
+    });
+    this.rdJerseyBack.addEventListener('change', () => {
+      const file = this.rdJerseyBack.files?.[0];
+      this.rdJerseyBack.value = '';
+      if (file) this.handlers.onJerseyFile('back', file);
+    });
+    this.rdJerseyEditFront.addEventListener('click', () => void this.editJersey('front'));
+    this.rdJerseyEditBack.addEventListener('click', () => void this.editJersey('back'));
+    this.rdJerseyCut.addEventListener('change', () => this.applyJerseyOptions());
+    this.rdJerseyTol.addEventListener('input', () => this.applyJerseyOptions());
+    this.rdJerseyClear.addEventListener('click', () => this.handlers.onJerseyClear());
+    this.jerseyEditor = new JerseyCropEditor(this.rdJerseyCanvas, (crop) =>
+      this.handlers.onJerseyCrop(this.jerseyEditing, crop),
+    );
     this.paintZones(Number(this.rdFcMax.value));
   }
 
@@ -926,6 +965,50 @@ export class Ui {
     this.rdHelmetNote.textContent = text;
     this.rdHelmetFlip.classList.toggle('hidden', !imported);
     this.rdHelmetClear.classList.toggle('hidden', !imported);
+  }
+
+  /** Jersey import: which sides are worn, and the background options. */
+  setJersey(record: JerseyRecord | null): void {
+    this.jerseyRecord = record;
+    const front = Boolean(record?.front);
+    const back = Boolean(record?.back);
+    this.rdJerseyEditFront.classList.toggle('hidden', !front);
+    this.rdJerseyEditBack.classList.toggle('hidden', !back);
+    this.rdJerseyClear.classList.toggle('hidden', !front && !back);
+    const sides = [front ? 'avant' : '', back ? 'dos' : ''].filter((side) => side !== '');
+    this.rdJerseyNote.textContent = sides.length
+      ? `Maillot téléchargé : ${sides.join(' + ')}. Recadre l'image pour garder la bonne partie.`
+      : 'Aucun maillot téléchargé : la couleur du maillot est utilisée.';
+    if (!record) this.closeJerseyEditor();
+    const sample = record?.front ?? record?.back;
+    if (sample) {
+      this.rdJerseyCut.checked = sample.cutBackground;
+      this.rdJerseyTol.value = String(sample.tolerance);
+      this.rdJerseyTolVal.textContent = String(sample.tolerance);
+    }
+  }
+
+  /** Show the picture of one side under the crop rectangle. */
+  async editJersey(side: 'front' | 'back'): Promise<void> {
+    const image = side === 'front' ? this.jerseyRecord?.front : this.jerseyRecord?.back;
+    if (!image) return;
+    this.jerseyEditing = side;
+    this.rdJerseyEditor.classList.remove('hidden');
+    try {
+      await this.jerseyEditor.show(image);
+    } catch {
+      this.closeJerseyEditor();
+      this.toast('Cette image n’a pas pu être affichée pour le recadrage.');
+    }
+  }
+
+  closeJerseyEditor(): void {
+    this.rdJerseyEditor.classList.add('hidden');
+  }
+
+  private applyJerseyOptions(): void {
+    this.rdJerseyTolVal.textContent = this.rdJerseyTol.value;
+    this.handlers.onJerseyOptions(this.rdJerseyCut.checked, Number(this.rdJerseyTol.value));
   }
 
   /** Summary of the imported GPX track, or the default hint when none is loaded. */

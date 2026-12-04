@@ -801,8 +801,15 @@ code {
   top: calc(12px + var(--safe-t));
   left: calc(12px + var(--safe-l));
   width: min(340px, calc(100vw - 24px));
+  /* Chrome Android: 100vh is the tallest viewport (URL bar hidden), so the
+     panel used to run on under the toolbar and its last lines looked
+     unreachable. 100dvh follows the visible height, bar shown or hidden. */
   max-height: calc(100vh - 24px - var(--safe-t) - var(--safe-b));
+  max-height: calc(100dvh - 24px - var(--safe-t) - var(--safe-b));
   overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+  touch-action: pan-y;
   padding: 16px;
   border-radius: 20px;
   background: rgba(9, 14, 20, 0.93);
@@ -963,6 +970,14 @@ code {
   touch-action: none;
 }
 
+/* Écran bas : l'aperçu 3D laisse plus de place au formulaire, qui reste ainsi
+   atteignable sans faire défiler longtemps. */
+@media (max-height: 760px) {
+  .rider-stage {
+    height: 180px;
+  }
+}
+
 .rider-stage canvas {
   display: block;
   width: 100%;
@@ -1061,6 +1076,62 @@ code {
 
 .rider-helmet .hint {
   margin: 6px 0 0;
+}
+
+.rider-jersey {
+  margin-top: 10px;
+  padding: 8px 10px;
+  border: 1px solid var(--panel-b);
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.04);
+}
+
+.rider-jersey > label:first-child {
+  margin-top: 0;
+}
+
+.rider-jersey > label {
+  display: block;
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--dim);
+  margin: 8px 0 4px;
+}
+
+.rider-jersey > label small {
+  text-transform: none;
+  letter-spacing: 0;
+}
+
+.rider-jersey input[type='file'] {
+  width: 100%;
+  font-size: 12px;
+  color: var(--dim);
+}
+
+.rider-jersey .row {
+  margin-top: 6px;
+}
+
+.rider-jersey canvas {
+  display: block;
+  width: 100%;
+  height: auto;
+  margin-top: 8px;
+  border-radius: 10px;
+  background: #0b1017;
+  border: 1px solid var(--panel-b);
+  touch-action: none;
+  cursor: crosshair;
+}
+
+.rider-jersey .hint {
+  margin: 6px 0 0;
+}
+
+.rider-jersey .chk {
+  margin: 8px 0 0;
 }
 
 .rider-colours input[type='color'] {

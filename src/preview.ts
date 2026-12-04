@@ -5,7 +5,7 @@
 
 import * as THREE from 'three';
 import { Cyclist } from './cyclist';
-import { RiderProfile } from './rider';
+import { bodyScale, RiderProfile } from './rider';
 
 /** Changes with every colour field, so a drag never repaints for nothing. */
 function colourKey(profile: RiderProfile): string {
@@ -20,6 +20,7 @@ export class RiderPreview {
   private camera: THREE.PerspectiveCamera;
   private cyclist: Cyclist;
   private helmet: THREE.Object3D | null = null;
+  private jersey: THREE.Texture | null = null;
   private ground: THREE.Mesh;
   private ring: THREE.Mesh;
   private shadow: THREE.Mesh;
@@ -108,6 +109,10 @@ export class RiderPreview {
 
   /** New colours, height or wheels: repaint in place when nothing moved. */
   setProfile(profile: RiderProfile): void {
+    // A tall rider stands higher: the view follows, or the head leaves the
+    // stage when the height slider goes up.
+    this.target.y = 0.88 * bodyScale(profile);
+    this.placeCamera();
     if (this.cyclist.matchesGeometry(profile)) {
       this.setColours(profile);
       return;
@@ -116,6 +121,7 @@ export class RiderPreview {
     this.cyclist.dispose();
     this.cyclist = new Cyclist(profile);
     this.cyclist.setCustomHelmet(this.helmet);
+    this.cyclist.setJerseyTexture(this.jersey);
     this.colours = colourKey(profile);
     this.scene.add(this.cyclist.group);
   }
@@ -124,6 +130,12 @@ export class RiderPreview {
   setHelmet(model: THREE.Object3D | null): void {
     this.helmet = model;
     this.cyclist.setCustomHelmet(model);
+  }
+
+  /** Wear a downloaded jersey, or the plain one when given null. */
+  setJersey(texture: THREE.Texture | null): void {
+    this.jersey = texture;
+    this.cyclist.setJerseyTexture(texture);
   }
 
   /** Paint the kit and the bike without rebuilding the model. */

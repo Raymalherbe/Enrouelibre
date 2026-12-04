@@ -60,17 +60,27 @@ tourner deux doigts). Deux onglets :
   - **Cycliste** — les couleurs du **maillot**, du **cuissard**, des
     **chaussettes**, des **chaussures**, du **cadre** et de la **roue** (jante et
     rayons), la **hauteur de jante** (15 à 65 mm : de la jante plate de grimpeur à
-    la jante profonde aéro) et un **casque téléchargé** (`.glb`, ou `.gltf` avec
-    textures incluses) qui remplace le casque dessiné et se cale sur la tête ;
-    l'image du casque reste sur l'appareil (IndexedDB) et suit le cycliste de la
-    balade.
+    la jante profonde aéro), un **casque téléchargé** (`.glb`, ou `.gltf` avec
+    textures incluses) qui remplace le casque dessiné et se cale sur la tête, et
+    un **maillot téléchargé** en deux images — **devant** et **dos**.
   - **Utilisateur** — le **poids**, la **taille**, le **FTP**, la **FC max** et
     les **cinq zones de FC** qui en découlent ; un bouton reprend FTP, FC max et
     poids depuis intervals.icu quand la clé est déjà enregistrée.
 
   Le profil est gardé sur l'appareil et s'applique au cycliste de la balade : la
-  taille étire le corps, le poids l'épaissit (section du torse, des bras et des
-  jambes), sans toucher au vélo.
+  taille étire le corps et fait monter la selle et la tige de selle avec les
+  hanches (les jambes restent à la bonne distance des pédales), le poids
+  l'épaissit (section du torse, des bras et des jambes), sans toucher au vélo.
+
+Le **maillot téléchargé** se choisit en deux fichiers (PNG, JPEG ou WebP) :
+**devant** et **dos**. Chaque image est peinte sur sa moitié du torse, la
+couture retombant sur les flancs ; les manches et le reste du maillot gardent la
+couleur choisie. Un **cadre de recadrage** (glisser sur l'image) garde seulement
+la partie utile, et « **Retirer la trame de fond** » enlève le fond uni ou le
+quadrillage gris/blanc des images téléchargées : les couleurs lues sur le bord
+sont rendues transparentes, sauf celles du milieu de l'image, donc le maillot
+lui-même n'est jamais effacé. La tolérance règle la largeur du retrait. Les
+images restent sur l'appareil (IndexedDB) et suivent le cycliste de la balade.
 
 Les réglages restent fluides au doigt : une **couleur est repeinte sur place**
 sans reconstruire le modèle, et la géométrie (taille, roue) n'est reconstruite
@@ -125,7 +135,7 @@ En arrivant à 60 % du rayon, la zone suivante est automatiquement rechargée
 | Pincement | deux doigts sur la vue 3D : les écarter rapproche la caméra du cycliste (les serrer l'éloigne), les tourner fait aussi le tour du cycliste. |
 | ⚙ | qualité graphique, caméra (recul / hauteur / angle / FOV), ombres, bocage photo IGN, téléchargement GPX, home trainer |
 | Séance chargée | panneau sous les stats : nom, bloc en cours, puissance cible, temps restant, bloc suivant ; ✕ retire l'entraînement |
-| Profil cycliste | le poids entre dans la masse du modèle physique (cycliste + vélo + équipement) et dans l'épaisseur du corps, la taille dans ses proportions, la hauteur de jante et les couleurs dans le modèle 3D ; le casque téléchargé remplace le casque dessiné |
+| Profil cycliste | le poids entre dans la masse du modèle physique (cycliste + vélo + équipement) et dans l'épaisseur du corps, la taille dans ses proportions et dans la hauteur de selle, la hauteur de jante et les couleurs dans le modèle 3D ; le casque et le maillot téléchargés remplacent ceux qui sont dessinés |
 | 🔈 | consignes vocales (annonce l'intersection, la direction par défaut, la direction du panneau touché, les blocs d'entraînement et, au départ d'un parcours GPX, sa distance totale) |
 
 Le panneau d'entraînement montre le bloc en cours (`Bloc 2/8`), sa **puissance
@@ -234,13 +244,20 @@ en dessous : plus de route qui plonge dans l'eau.
   connaît ni les sens uniques ni les interdictions ; une trace très dense est ramenée
   à 20 000 points.
 - **Personnalisation : les données du cycliste sont approximatives** : la taille
-  étire le corps depuis la selle (les mains restent sur le guidon et les pieds
-  sur les pédales), le poids épaissit le torse, les bras et les jambes sans
-  changer la position ni l'aérodynamique ; la taille de roue n'est plus réglée
-  à la main (700 × 25 par défaut, elle donne le rayon dessiné, le développement
-  de la cadence et la vitesse de rotation) et la géométrie du cadre reste fixe.
-  L'aperçu 3D de l'accueil dessine une scène à part, qui ne sert qu'à voir le
-  résultat avant de rouler.
+  étire le corps depuis la selle et fait monter la selle avec les hanches (les
+  mains restent sur le guidon et les pieds sur les pédales), le poids épaissit
+  le torse, les bras et les jambes sans changer la position ni l'aérodynamique ;
+  la taille de roue n'est plus réglée à la main (700 × 25 par défaut, elle donne
+  le rayon dessiné, le développement de la cadence et la vitesse de rotation) et
+  la géométrie du cadre reste fixe. L'aperçu 3D de l'accueil dessine une scène à
+  part, qui ne sert qu'à voir le résultat avant de rouler.
+- **Maillot téléchargé : deux images, peintes sur le torse** : le devant et le
+  dos sont étirés sur leur moitié du corps, donc une photo très large se déforme
+  sur les flancs ; les manches, le col et le contour gardent la couleur du
+  maillot. Le retrait du fond enlève toutes les couleurs présentes sur le bord de
+  l'image : une photo dont le maillot touche le bord peut donc perdre un peu de
+  son tissu, et il suffit de décocher la case ou d'élargir le cadre pour le
+garder. Les images ne quittent pas l'appareil.
 - **Casque téléchargé : glTF seulement, et calé sur la tête par sa boîte
   englobante** : les `.glb` sont les plus sûrs (un `.gltf` doit embarquer ses
   textures et son binaire), le modèle est mis à l'échelle de 23,5 cm et centré
@@ -318,6 +335,7 @@ src/intervals.ts      calendrier intervals.icu : dates, semaine, séances, appel
 src/workout.ts        séance structurée : blocs, rampes, reps, cibles watts, lecteur + annonces (pur)
 src/rider.ts          profil cycliste : poids, taille, FTP, FC max, zones, couleurs, stockage (pur)
 src/helmet.ts         casque téléchargé : IndexedDB, lecture glTF (pur côté rendu)
+src/jersey.ts         maillot téléchargé : IndexedDB, recadrage, retrait du fond, texture du torse
 src/preview.ts        scène 3D de l'onglet Personnalisation (cycliste tournable)
 src/elevation.ts      MNT Terrarium : tuiles, cache LRU, échantillonnage bilinéaire
 src/height.ts         façade de hauteur partagée (terrain, routes, cycliste)
