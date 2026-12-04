@@ -228,6 +228,8 @@ export class Ui {
   private rdFrame = must<HTMLInputElement>('rd-frame');
   private rdRim = must<HTMLInputElement>('rd-rim');
   private rdWheel = must<HTMLSelectElement>('rd-wheel');
+  private rdRimDepth = must<HTMLInputElement>('rd-rimdepth');
+  private rdRimDepthVal = must('rd-rimdepth-val');
 
   private toastEl = must('toast');
   private toastTimer: number | null = null;
@@ -802,6 +804,10 @@ export class Ui {
       this.rdHeightVal.textContent = this.rdHeight.value;
       update();
     });
+    this.rdRimDepth.addEventListener('input', () => {
+      this.rdRimDepthVal.textContent = this.rdRimDepth.value;
+      update();
+    });
     for (const input of [
       this.rdJersey,
       this.rdShorts,
@@ -826,6 +832,7 @@ export class Ui {
       frame: this.rdFrame.value,
       rim: this.rdRim.value,
       wheelSize: this.rdWheel.value,
+      rimDepthMm: Number(this.rdRimDepth.value),
     };
   }
 
@@ -842,6 +849,8 @@ export class Ui {
     this.rdFrame.value = profile.frame;
     this.rdRim.value = profile.rim;
     this.rdWheel.value = profile.wheelSize;
+    this.rdRimDepth.value = String(profile.rimDepthMm);
+    this.rdRimDepthVal.textContent = String(profile.rimDepthMm);
   }
 
   /** Summary of the imported GPX track, or the default hint when none is loaded. */

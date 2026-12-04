@@ -77,7 +77,9 @@ export interface CyclistMaterials {
   shoe: THREE.MeshStandardMaterial;
   sole: THREE.MeshStandardMaterial;
   helmet: THREE.MeshStandardMaterial;
+  helmetTrim: THREE.MeshStandardMaterial;
   glasses: THREE.MeshStandardMaterial;
+  hair: THREE.MeshStandardMaterial;
   chain: THREE.MeshStandardMaterial;
 }
 
@@ -136,7 +138,9 @@ function makeMaterials(profile: RiderProfile): CyclistMaterials {
     }),
     sole: new THREE.MeshStandardMaterial({ color: 0x2a2f36, roughness: 0.7 }),
     helmet: new THREE.MeshStandardMaterial({ color: 0xf4f6f9, roughness: 0.3, metalness: 0.05 }),
+    helmetTrim: new THREE.MeshStandardMaterial({ color: 0xeef1f6, roughness: 0.3, metalness: 0.05 }),
     glasses: new THREE.MeshStandardMaterial({ color: 0x141a20, roughness: 0.16, metalness: 0.6 }),
+    hair: new THREE.MeshStandardMaterial({ color: 0x2b2119, roughness: 0.92 }),
     chain: new THREE.MeshStandardMaterial({ color: 0x9099a3, roughness: 0.42, metalness: 0.6 }),
   };
 }
@@ -225,15 +229,40 @@ function shell(
   return mesh;
 }
 
+/**
+ * The rim's cross-section as a ring: its radial height is the rim depth, so a
+ * 20 mm climbing rim and a 60 mm aero rim are the same wheel with a different
+ * fairing.
+ */
+function rimRingGeometry(radius: number, depth: number): THREE.BufferGeometry {
+  const shape = new THREE.Shape();
+  shape.absarc(0, 0, radius, 0, Math.PI * 2, false);
+  const hole = new THREE.Path();
+  hole.absarc(0, 0, Math.max(0.02, radius - depth), 0, Math.PI * 2, true);
+  shape.holes.push(hole);
+  const geometry = new THREE.ExtrudeGeometry(shape, {
+    depth: 0.026,
+    bevelEnabled: false,
+    curveSegments: 44,
+  });
+  geometry.translate(0, 0, -0.013);
+  geometry.rotateY(Math.PI / 2);
+  return geometry;
+}
+
 function makeWheel(
   radius: number,
   materials: CyclistMaterials,
+  rimDepth: number,
 ): { spin: THREE.Group; mesh: THREE.Group } {
   const root = new THREE.Group();
   const spin = new THREE.Group();
   root.add(spin);
 
   const rimRadius = Math.max(0.12, radius - 0.032);
+  // The fairing never eats the whole wheel: a 65 mm rim on a 26" wheel keeps
+  // room for the spokes and the hub.
+  const depth = clamp(rimDepth, 0.012, Math.max(0.012, rimRadius - 0.1));
 
   const tire = new THREE.Mesh(new THREE.TorusGeometry(radius - 0.023, 0.023, 10, 40), materials.tire);
   tire.rotation.y = Math.PI / 2;
@@ -243,11 +272,14 @@ function makeWheel(
   rim.rotation.y = Math.PI / 2;
   spin.add(rim);
 
+  const fairing = new THREE.Mesh(rimRingGeometry(rimRadius - 0.004, depth), materials.rim);
+  spin.add(fairing);
+
   // Twenty spokes in one draw call, cross-laced in pairs so the wheel reads as
   // a real one instead of a flat disc.
   const spokes = 20;
   const spokeMesh = new THREE.InstancedMesh(
-    new THREE.BoxGeometry(0.0026, (rimRadius - 0.03) * 2, 0.0026),
+    new THREE.BoxGeometry(0.0026, Math.max(0.05, (rimRadius - depth - 0.02) * 2), 0.0026),
     materials.rim,
     spokes,
   );
@@ -274,7 +306,7 @@ function makeWheel(
 
   // Valve: a mark that makes the spin visible.
   const valve = new THREE.Mesh(new THREE.CylinderGeometry(0.005, 0.005, 0.05, 6), materials.rim);
-  valve.position.set(0, rimRadius - 0.008, 0);
+  valve.position.set(0, rimRadius - depth - 0.012, 0);
   spin.add(valve);
 
   return { spin, mesh: root };
@@ -365,8 +397,8 @@ export class Cyclist {
     this.group.add(this.pitchGroup);
     this.pitchGroup.add(this.leanGroup);
 
-    const rear = makeWheel(radius, materials);
-    const front = makeWheel(radius, materials);
+    const rear = makeWheel(radius, materials, profile.rimDepthMm / 1000);
+    const front = makeWheel(radius, materials, profile.rimDepthMm / 1000);
     this.rearWheel = rear.spin;
     this.frontWheel = front.spin;
     rear.mesh.position.copy(rearHub);
@@ -520,7 +552,7 @@ export class Cyclist {
         .addScaledVector(torsoDir, torsoLength * fraction)
         .addScaledVector(backAxis, spineOffset(fraction) * SHELL_DEPTH);
 
-    const hem = new THREE.Mesh(new THREE.TorusGeometry(0.106, 0.012, 6, 24), materials.jerseyDark);
+    const hem = new THREE.Mesh(new THREE.TorusGeometry(0.103, 0.0075, 6, 24), materials.jerseyDark);
     hem.position.copy(onSpine(HEM));
     hem.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), torsoDir);
     hem.scale.set(1.04, SHELL_DEPTH, 1);
@@ -542,25 +574,152 @@ export class Cyclist {
     pockets.quaternion.setFromUnitVectors(UP, torsoDir);
     this.leanGroup.add(pockets);
 
-    // Neck, head, helmet, glasses.
+    // Neck, head, helmet, glasses. The face is a few volumes (skull, jaw, chin,
+    // cheekbones, nose, ears) rather than one ball, so it holds up in the
+    // preview where the camera can come within two metres of the head.
     const neckBase = HIP.clone().addScaledVector(torsoDir, torsoLength * 0.9);
     const neckTop = body(0, 1.47, -0.21);
-    this.leanGroup.add(tube(neckBase, neckTop, 0.062, 0.052, materials.skin, 12));
-    const head = ball(0.101, materials.skin, 18);
-    head.scale.set(0.94, 1.06, 1);
+    this.leanGroup.add(tube(neckBase, neckTop, 0.062, 0.05, materials.skin, 12));
+
+    const head = new THREE.Group();
     head.position.copy(body(0, 1.49, -0.225));
     this.leanGroup.add(head);
-    // The helmet sits over the skull, its brim just above the eyes.
-    const helmet = new THREE.Mesh(
-      new THREE.SphereGeometry(0.113, 20, 12, 0, Math.PI * 2, 0, Math.PI * 0.58),
+
+    const skull = ball(0.1, materials.skin, 20);
+    skull.scale.set(0.95, 1.05, 1.02);
+    // The jaw recedes from the brow, and the chin closes it without a snout.
+    const jaw = ball(0.081, materials.skin, 18);
+    jaw.scale.set(0.8, 0.72, 0.8);
+    jaw.position.set(0, -0.046, -0.022);
+    const chin = ball(0.028, materials.skin, 12);
+    chin.scale.set(1.05, 0.62, 0.8);
+    chin.position.set(0, -0.078, -0.058);
+    head.add(skull, jaw, chin);
+    for (const side of [-1, 1]) {
+      // Cheekbones stay half sunk in the skull: a ball sitting on the face
+      // reads as a lump, not as a cheek.
+      const cheek = ball(0.021, materials.skin, 10);
+      cheek.scale.set(0.95, 0.85, 0.7);
+      cheek.position.set(side * 0.05, -0.03, -0.058);
+      const ear = ball(0.022, materials.skin, 10);
+      ear.scale.set(0.3, 1, 0.7);
+      ear.position.set(side * 0.09, -0.006, 0.006);
+      head.add(cheek, ear);
+    }
+    // The nose passes just under the glasses, the mouth is a thin shadow line.
+    const nose = ball(0.011, materials.skin, 10);
+    nose.scale.set(0.8, 1.3, 1.35);
+    nose.position.set(0, -0.036, -0.086);
+    const mouth = new THREE.Mesh(new THREE.BoxGeometry(0.029, 0.004, 0.006), materials.glasses);
+    mouth.position.set(0, -0.059, -0.09);
+    mouth.rotation.x = 0.12;
+    head.add(nose, mouth);
+    // Hair at the nape, the only part the helmet leaves showing from behind.
+    const hair = ball(0.055, materials.hair, 12);
+    hair.scale.set(0.9, 0.5, 0.62);
+    hair.position.set(0, -0.046, 0.06);
+    head.add(hair);
+
+    // Helmet: a shell with an edge, an aero tail, a front lip, dark vents and
+    // the chin straps — the outline a cyclist's head actually has.
+    const helmet = new THREE.Group();
+    helmet.position.set(0, 0.016, -0.006);
+    // Tipped back a little: the shell rides higher over the brow than over the
+    // nape, which is what stops it reading as a hard hat.
+    helmet.rotation.x = 0.1;
+    head.add(helmet);
+
+    // Ellipsoid radii of the shell: width, height, front-to-back.
+    const RX = 0.1061;
+    const RY = 0.0936;
+    const RZ = 0.1248;
+    const shellScale = [RX / 0.104, RY / 0.104, RZ / 0.104] as const;
+    const helmetShell = new THREE.Mesh(
+      new THREE.SphereGeometry(0.104, 26, 14, 0, Math.PI * 2, 0, Math.PI * 0.56),
       materials.helmet,
     );
-    helmet.scale.set(1, 0.96, 1.16);
-    helmet.position.copy(body(0, 1.502, -0.234));
-    this.leanGroup.add(helmet);
-    const glasses = new THREE.Mesh(new THREE.BoxGeometry(0.126, 0.028, 0.018), materials.glasses);
-    glasses.position.copy(body(0, 1.488, -0.308));
-    this.leanGroup.add(glasses);
+    helmetShell.scale.set(...shellScale);
+    helmet.add(helmetShell);
+
+    // Vents: strips of the same shell, 0,3 % further out, so they follow the
+    // curve exactly instead of lifting at their ends like a box would.
+    const vents: Array<[number, number, number, number]> = [
+      [-Math.PI / 2 - 0.23, 0.08, 0.24, 0.15],
+      [-Math.PI / 2, 0.085, 0.22, 0.18],
+      [-Math.PI / 2 + 0.23, 0.08, 0.24, 0.15],
+      [Math.PI / 2 - 0.2, 0.075, 0.27, 0.13],
+      [Math.PI / 2, 0.08, 0.25, 0.15],
+      [Math.PI / 2 + 0.2, 0.075, 0.27, 0.13],
+      [0, 0.08, 0.34, 0.11],
+      [Math.PI, 0.08, 0.34, 0.11],
+    ];
+    for (const [phi, width, thetaStart, thetaLength] of vents) {
+      const vent = new THREE.Mesh(
+        new THREE.SphereGeometry(
+          0.104 * 1.003,
+          3,
+          6,
+          phi - width / 2,
+          width,
+          thetaStart * Math.PI,
+          thetaLength * Math.PI,
+        ),
+        materials.tire,
+      );
+      vent.scale.set(...shellScale);
+      helmet.add(vent);
+    }
+
+    const lip = ball(0.046, materials.helmetTrim, 14);
+    lip.scale.set(1.18, 0.13, 0.5);
+    lip.position.set(0, 0.0, -0.088);
+    helmet.add(lip);
+
+    // Chin straps: down in front of the ear, then under the jaw to the buckle.
+    for (const side of [-1, 1]) {
+      helmet.add(
+        tube(
+          new THREE.Vector3(side * 0.076, -0.02, -0.028),
+          new THREE.Vector3(side * 0.066, -0.062, -0.032),
+          0.0032,
+          0.003,
+          materials.tire,
+          6,
+        ),
+        tube(
+          new THREE.Vector3(side * 0.066, -0.062, -0.032),
+          new THREE.Vector3(side * 0.04, -0.096, -0.048),
+          0.003,
+          0.0026,
+          materials.tire,
+          6,
+        ),
+      );
+    }
+    const buckle = new THREE.Mesh(new THREE.BoxGeometry(0.022, 0.01, 0.014), materials.tire);
+    buckle.position.set(0, -0.1, -0.05);
+    helmet.add(buckle);
+
+    // Glasses: two lenses wrapped around the face, a bridge and the arms.
+    for (const side of [-1, 1]) {
+      const lens = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.025, 0.01), materials.glasses);
+      lens.position.set(side * 0.029, -0.002, -0.097);
+      lens.rotation.y = -side * 0.38;
+      head.add(lens);
+      head.add(
+        tube(
+          new THREE.Vector3(side * 0.056, 0.001, -0.09),
+          new THREE.Vector3(side * 0.086, 0.006, 0.006),
+          0.0034,
+          0.0028,
+          materials.glasses,
+          6,
+        ),
+      );
+    }
+    const bridge = new THREE.Mesh(new THREE.BoxGeometry(0.024, 0.007, 0.009), materials.glasses);
+    bridge.position.set(0, 0.004, -0.097);
+    head.add(bridge);
 
     // Arms: shoulder -> elbow -> hand resting on the hoods.
     for (const side of [-1, 1]) {
@@ -647,7 +806,9 @@ export class Cyclist {
   /** True when only the colours changed: the model can be repainted in place. */
   matchesGeometry(profile: RiderProfile): boolean {
     return (
-      this.profile.heightCm === profile.heightCm && this.profile.wheelSize === profile.wheelSize
+      this.profile.heightCm === profile.heightCm &&
+      this.profile.wheelSize === profile.wheelSize &&
+      this.profile.rimDepthMm === profile.rimDepthMm
     );
   }
 
@@ -693,8 +854,8 @@ export class Cyclist {
       const hip = new THREE.Vector3(side * 0.092, HIP.y - 0.035, HIP.z - 0.02);
       const knee = solveKnee(hip, foot, this.thighLength, this.shinLength);
 
-      // Shorts cover the upper thigh, the rest is bare skin.
-      const shortsEnd = hip.clone().lerp(knee, 0.4);
+      // Bib shorts end at mid-thigh, the rest of the leg is bare skin.
+      const shortsEnd = hip.clone().lerp(knee, 0.58);
       setLimb(this.thighs[i], hip, shortsEnd);
       setLimb(this.thighLows[i], shortsEnd, knee);
       setLimb(this.shins[i], knee, foot);

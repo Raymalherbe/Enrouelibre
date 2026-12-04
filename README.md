@@ -56,10 +56,12 @@ IGN, connexion home trainer), sans le téléchargement GPX. Les deux panneaux
 partagent les mêmes valeurs : bouger un curseur ici le bouge aussi en balade.
 - **Personnalisation** : le cycliste est montré en 3D sur une petite scène que
 l'on fait tourner dans tous les sens au doigt (glisser, pincer pour approcher,
-tourner deux doigts). On règle le **poids**, la **taille**, la **taille de roue**
-et les couleurs du **maillot**, du **cuissard**, des **chaussettes**, des
-**chaussures**, du **cadre** et de la **roue** (jante et rayons). Le profil est
-gardé sur l'appareil et s'applique au cycliste de la balade.
+tourner deux doigts). On règle le **poids**, la **taille**, la **taille de roue**,
+la **hauteur de jante** (15 à 65 mm : de la jante plate de grimpeur à la jante
+profonde aéro) et les couleurs du **maillot**, du **cuissard**, des
+**chaussettes**, des **chaussures**, du **cadre** et de la **roue** (jante et
+rayons). Le profil est gardé sur l'appareil et s'applique au cycliste de la
+balade.
 
 Les réglages restent fluides au doigt : une **couleur est repeinte sur place**
 sans reconstruire le modèle, et la géométrie (taille, roue) n'est reconstruite
@@ -80,10 +82,10 @@ cible s'affichent, et le message « Entraînement chargé dans la balade » le
 confirme. Le programme démarre avec la balade (ou tout de suite si elle roule
 déjà) et pilote la résistance, bloc par bloc. La clé est stockée dans
 le navigateur de l'appareil et les requêtes partent directement du navigateur
-vers intervals.icu (CORS autorisé) : aucun serveur intermédiaire. **Garmin
-Connect et Strava ne se connectent pas directement** depuis une page statique
-(l'échange de jeton OAuth exige un serveur qui garde le secret de l'application) ;
-ce sont les comptes reliés à intervals.icu qui alimentent ce calendrier.
+vers intervals.icu (CORS autorisé) : aucun serveur intermédiaire. C'est la seule
+connexion proposée : les services qui exigent un échange de jeton OAuth (Garmin
+Connect, Strava) demandent un serveur qui garde le secret de l'application, ce
+qu'une page statique ne peut pas faire.
 
 Le chargement est annoncé étape par étape (Overpass → MNT → assemblage 3D).\
 En arrivant à 60 % du rayon, la zone suivante est automatiquement rechargée
@@ -235,7 +237,7 @@ en dessous : plus de route qui plonge dans l'eau.
   côté code, mais pas encore avec une clé réelle ni sur un compte de production. Une
   clé révoquée ou un refus réseau affiche un message au lieu d'un calendrier vide.
   La clé est en clair dans le stockage local du navigateur : à retirer (« Oublier la
-  clé ») sur un appareil partagé. Garmin et Strava n'ont pas de connexion directe.
+  clé ») sur un appareil partagé.
 - **Écran allumé : le navigateur peut refuser** : `navigator.wakeLock` demande le
   HTTPS et peut être ignoré (mode économie d'énergie, politique d'entreprise, onglet
   en arrière-plan). L'application le redemande au retour, mais ne peut pas garantir

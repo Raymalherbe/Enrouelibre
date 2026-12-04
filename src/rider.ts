@@ -31,6 +31,8 @@ export interface RiderProfile {
   /** Rims and spokes. */
   rim: string;
   wheelSize: string;
+  /** Rim height in millimetres: a shallow climbing rim to a deep aero one. */
+  rimDepthMm: number;
 }
 
 export const DEFAULT_RIDER: RiderProfile = {
@@ -43,6 +45,7 @@ export const DEFAULT_RIDER: RiderProfile = {
   frame: '#1b1f24',
   rim: '#b9c2cc',
   wheelSize: '700x25',
+  rimDepthMm: 30,
 };
 
 export const RIDER_STORAGE = 'enrouelibre.rider';
@@ -78,6 +81,7 @@ export function normalizeRider(raw: Partial<RiderProfile> | null | undefined): R
     frame: hexColour(source.frame, DEFAULT_RIDER.frame),
     rim: hexColour(source.rim, DEFAULT_RIDER.rim),
     wheelSize,
+    rimDepthMm: number(source.rimDepthMm, DEFAULT_RIDER.rimDepthMm, 15, 65),
   };
 }
 

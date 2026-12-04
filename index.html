@@ -204,31 +204,6 @@
 
             <section class="link-card">
               <div class="link-head">
-                <h2>Garmin Connect</h2>
-                <span class="badge">via intervals.icu</span>
-              </div>
-              <p class="hint">
-                La connexion directe demande un serveur qui garde le secret de
-                l'application Garmin : une page statique ne peut pas le faire. Tes
-                activités Garmin remontent dans intervals.icu, et c'est ce compte qui
-                alimente le calendrier ci-dessous.
-              </p>
-            </section>
-
-            <section class="link-card">
-              <div class="link-head">
-                <h2>Strava</h2>
-                <span class="badge">via intervals.icu</span>
-              </div>
-              <p class="hint">
-                Même limite pour Strava : l'échange de jeton se fait sur un serveur.
-                En reliant intervals.icu à Strava, tes sorties et tes séances planifiées
-                se retrouvent dans le calendrier ci-dessous.
-              </p>
-            </section>
-
-            <section class="link-card">
-              <div class="link-head">
                 <h2>Calendrier</h2>
                 <div class="cal-nav">
                   <button id="icu-prev" title="Semaine précédente">◀</button>
@@ -268,6 +243,17 @@
               <label class="slider-row">
                 <span>Taille de roue</span>
                 <select id="rd-wheel"></select>
+              </label>
+              <label class="slider-row">
+                <span>Hauteur de jante <b id="rd-rimdepth-val">30</b> mm</span>
+                <input
+                  id="rd-rimdepth"
+                  type="range"
+                  min="15"
+                  max="65"
+                  step="5"
+                  value="30"
+                />
               </label>
               <div class="rider-colours">
                 <label>Maillot <input id="rd-jersey" type="color" value="#2f6fd0" /></label>
