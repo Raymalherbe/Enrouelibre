@@ -20,6 +20,45 @@ import { buildWorkout, formatStepDuration, formatStepPower } from './workout';
 
 export type ChoiceSide = 'left' | 'straight' | 'right' | 'uturn';
 
+/** One jersey of the dressing, as the rail draws it. */
+export interface WardrobeView {
+  id: string;
+  name: string;
+  /** Cut-out of the jersey, or null while it is being prepared. */
+  thumb: string | null;
+}
+
+// The dressing's pictures are drawn here, not shipped as files: a hanger, a
+// plain jersey in the chosen colour, a pair of socks and a cycling shoe.
+const HANGER_SVG = `<svg class="hook" viewBox="0 0 64 30" aria-hidden="true">
+  <path d="M32 24V11a5 5 0 1 1 5-5" fill="none" stroke="#a8b6c6" stroke-width="2.4" stroke-linecap="round"/>
+  <path d="M6 24h52" stroke="#a8b6c6" stroke-width="2.4" stroke-linecap="round"/>
+  <path d="M6 24l26-12 26 12" fill="none" stroke="#7f8d9d" stroke-width="1.5" stroke-linejoin="round"/>
+</svg>`;
+
+function jerseySvg(colour: string): string {
+  return `<svg class="art" viewBox="0 0 100 100" aria-hidden="true">
+    <path d="M34 16 42 12q8 5 16 0l8 4 18 13-10 15-8-6v46q-24 6-40 0V38l-8 6-10-15Z" fill="${colour}" stroke="rgba(0,0,0,.35)" stroke-width="2" stroke-linejoin="round"/>
+  </svg>`;
+}
+
+function socksSvg(colour: string): string {
+  return `<svg class="art" viewBox="0 0 100 100" aria-hidden="true">
+    <path d="M24 10h18v38c0 6 2 9 7 13l13 10a9 9 0 0 1-11 14L36 72c-7-5-12-11-12-20Z" fill="${colour}" stroke="rgba(0,0,0,.35)" stroke-width="2" stroke-linejoin="round"/>
+    <path d="M58 10h18v36c0 5 2 8 6 11l7 5a9 9 0 0 1-10 14l-9-7c-8-6-12-12-12-20Z" fill="${colour}" stroke="rgba(0,0,0,.35)" stroke-width="2" stroke-linejoin="round" opacity=".88"/>
+    <path d="M24 24h18M58 24h18" stroke="rgba(0,0,0,.28)" stroke-width="4"/>
+  </svg>`;
+}
+
+function shoeSvg(colour: string): string {
+  return `<svg class="art" viewBox="0 0 100 100" aria-hidden="true">
+    <path d="M8 64c2-10 10-16 22-18l14-3 9-13c3-4 9-4 12 0l6 9 15 6c6 2 9 8 9 15v8H8Z" fill="${colour}" stroke="rgba(0,0,0,.4)" stroke-width="2" stroke-linejoin="round"/>
+    <path d="M8 74h87v8H8Z" fill="rgba(10,14,20,.8)"/>
+    <path d="M46 46l14 10M56 38l16 12" stroke="rgba(0,0,0,.3)" stroke-width="3" stroke-linecap="round"/>
+    <path d="M70 66h20" stroke="rgba(255,255,255,.35)" stroke-width="3" stroke-linecap="round"/>
+  </svg>`;
+}
+
 /**
  * The settings controls appear twice: in the ride's ⚙ panel and in the start
  * screen's Paramètres tab. One template, one binding routine, two roots.
@@ -137,6 +176,8 @@ export interface UiHandlers {
   onJerseyAdjust(zoom: number, shift: number): void;
   onJerseyOptions(cutBackground: boolean): void;
   onJerseyClear(): void;
+  /** Wear a jersey of the dressing (null: the plain jersey colour). */
+  onJerseyPick(id: string | null): void;
   onIcuConnect(key: string): void;
   onIcuForget(): void;
   onIcuWeek(delta: number): void;
@@ -262,6 +303,18 @@ export class Ui {
   private rdJerseyClear = must<HTMLButtonElement>('rd-jersey-clear');
   private rdJerseyNote = must('rd-jersey-note');
   private jerseyRecord: JerseyRecord | null = null;
+
+  // Le dressing : les maillots sur des cintres, chaussettes et chaussures au sol.
+  private rdDressing = must('rider-dressing');
+  private dressRail = must('dress-rail');
+  private dressSocks = must<HTMLButtonElement>('dress-socks');
+  private dressSocksArt = must('dress-socks-art');
+  private dressShoes = must<HTMLButtonElement>('dress-shoes');
+  private dressShoesArt = must('dress-shoes-art');
+  private dressClear = must<HTMLButtonElement>('dress-clear');
+  private dressNote = must('dress-note');
+  private wardrobe: WardrobeView[] = [];
+  private wardrobeActive: string | null = null;
   /** The wheel size stays in the profile but is no longer chosen by hand. */
   private wheelSize = '700x25';
   private riderSubtabs = must('rider-subtabs');
@@ -837,6 +890,7 @@ export class Ui {
       }
       this.riderCyclist.classList.toggle('hidden', tab !== 'cyclist');
       this.riderUser.classList.toggle('hidden', tab !== 'user');
+      this.rdDressing.classList.toggle('hidden', tab !== 'dressing');
     });
   }
 
@@ -871,8 +925,25 @@ export class Ui {
       this.rdFrame,
       this.rdRim,
     ]) {
-      input.addEventListener('input', update);
+      input.addEventListener('input', () => {
+        update();
+        // Le dressing montre les mêmes couleurs : il suit le curseur.
+        this.paintDressing();
+      });
     }
+
+    // Chaussettes et chaussures : un clic dans le dressing ouvre leur couleur.
+    const openColour = (input: HTMLInputElement) => {
+      try {
+        input.showPicker();
+      } catch {
+        // An older browser without showPicker opens it on a click.
+        input.click();
+      }
+    };
+    this.dressSocks.addEventListener('click', () => openColour(this.rdSocks));
+    this.dressShoes.addEventListener('click', () => openColour(this.rdShoes));
+    this.dressClear.addEventListener('click', () => this.handlers.onJerseyClear());
     must('rd-icu').addEventListener('click', () => this.handlers.onIcuAthlete());
     this.rdHelmetFile.addEventListener('change', () => {
       const file = this.rdHelmetFile.files?.[0];
@@ -949,6 +1020,7 @@ export class Ui {
     this.rdRimDepth.value = String(profile.rimDepthMm);
     this.rdRimDepthVal.textContent = String(profile.rimDepthMm);
     this.paintZones(profile.fcMax);
+    this.paintDressing();
   }
 
   setAthleteStatus(text: string): void {
@@ -978,6 +1050,62 @@ export class Ui {
     this.rdJerseyZoomVal.textContent = String(Math.round(record.zoom * 100));
     this.rdJerseyShift.value = String(Math.round(record.shift * 100));
     this.rdJerseyShiftVal.textContent = String(Math.round(record.shift * 100));
+  }
+
+  /** The dressing: what hangs in it, and which jersey is worn. */
+  setWardrobe(items: WardrobeView[], activeId: string | null): void {
+    this.wardrobe = items;
+    this.wardrobeActive = activeId;
+    this.paintDressing();
+    this.dressClear.classList.toggle('hidden', activeId === null);
+    if (items.length === 0) {
+      this.dressNote.textContent =
+        'Aucun maillot téléchargé : le maillot prend la couleur choisie. Télécharge une image dans l\'onglet Cycliste pour la voir sur un cintre.';
+      return;
+    }
+    this.dressNote.textContent =
+      items.length > 1
+        ? `${items.length} maillots dans le dressing : touche un cintre pour l'enfiler.`
+        : 'Un maillot dans le dressing : touche son cintre pour l\'enfiler.';
+  }
+
+  private paintDressing(): void {
+    this.dressRail.replaceChildren(this.plainHanger());
+    for (const item of this.wardrobe) this.dressRail.append(this.jerseyHanger(item));
+    this.dressSocksArt.innerHTML = socksSvg(this.rdSocks.value);
+    this.dressShoesArt.innerHTML = shoeSvg(this.rdShoes.value);
+  }
+
+  /** The jersey colour, always on the rail: wearing it takes the pictures off. */
+  private plainHanger(): HTMLElement {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = `hanger plain${this.wardrobeActive === null ? ' on' : ''}`;
+    button.title = 'Maillot uni, dans la couleur choisie';
+    button.innerHTML = `${HANGER_SVG}<span class="cloth">${jerseySvg(this.rdJersey.value)}</span>`;
+    button.addEventListener('click', () => this.handlers.onJerseyPick(null));
+    return button;
+  }
+
+  private jerseyHanger(item: WardrobeView): HTMLElement {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = `hanger${item.id === this.wardrobeActive ? ' on' : ''}`;
+    button.title = item.id === this.wardrobeActive ? `${item.name} (porté)` : item.name;
+    const cloth = document.createElement('span');
+    cloth.className = 'cloth';
+    if (item.thumb) {
+      const image = document.createElement('img');
+      image.src = item.thumb;
+      image.alt = item.name;
+      cloth.append(image);
+    } else {
+      cloth.innerHTML = jerseySvg(this.rdJersey.value);
+    }
+    button.innerHTML = HANGER_SVG;
+    button.append(cloth);
+    button.addEventListener('click', () => this.handlers.onJerseyPick(item.id));
+    return button;
   }
 
   private applyJerseyAdjust(): void {

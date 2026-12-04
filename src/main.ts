@@ -39,12 +39,15 @@ import {
   saveHelmetModel,
 } from './helmet';
 import {
-  clearJerseyModel,
+  activeJersey,
   JerseyImage,
-  JerseyRecord,
   jerseyTexture,
-  loadJerseyModel,
-  saveJerseyModel,
+  jerseyThumb,
+  loadWardrobe,
+  MAX_JERSEYS,
+  saveWardrobe,
+  WardrobeItem,
+  WardrobeState,
 } from './jersey';
 import { MapView } from './map2d';
 import { RiderPreview } from './preview';
@@ -111,8 +114,12 @@ let riderProfile = loadRider();
 /** A helmet downloaded by the rider, kept on the phone (IndexedDB). */
 let helmetRecord: HelmetRecord | null = null;
 let helmetModel: Object3D | null = null;
-/** A jersey downloaded by the rider: front and back pictures, kept on the phone. */
-let jerseyRecord: JerseyRecord | null = null;
+/** The jersey worn, taken from the dressing: front and back pictures, on the phone. */
+let jerseyRecord: WardrobeItem | null = null;
+/** Everything hanging in the dressing, and the kit in use. */
+let wardrobe: WardrobeState = { items: [], activeId: null };
+/** The cut-outs shown on the hangers, built once per jersey. */
+const jerseyThumbs = new Map<string, string>();
 let jerseyMap: Texture | null = null;
 /** The jersey colour the texture was built with, to repaint it on a colour change. */
 let jerseyColour = '';
@@ -225,6 +232,7 @@ function boot(): void {
     onJerseyAdjust: (zoom, shift) => setJerseyAdjust(zoom, shift),
     onJerseyOptions: (cutBackground) => setJerseyOptions(cutBackground),
     onJerseyClear: () => void removeJersey(),
+    onJerseyPick: (id) => void pickJersey(id),
     onIcuAthlete: () => void pullIcuAthlete(),
     onIcuConnect: (key) => {
       icuKey = key.trim();
@@ -1225,11 +1233,38 @@ function wearJersey(texture: Texture | null): void {
 }
 
 /** Build the texture from the record and wear it. */
-async function paintJersey(record: JerseyRecord): Promise<void> {
-  const texture = await jerseyTexture(record, riderProfile.jersey);
+async function paintJersey(item: WardrobeItem): Promise<void> {
+  const texture = await jerseyTexture(item, riderProfile.jersey);
   jerseyColour = riderProfile.jersey;
   wearJersey(texture);
-  ui.setJersey(record);
+  jerseyRecord = item;
+  ui.setJersey(item);
+}
+
+/** Redraw the rail: which jerseys hang there, which one is worn, their cut-outs. */
+async function refreshWardrobe(): Promise<void> {
+  const missing = wardrobe.items.filter((item) => !jerseyThumbs.has(item.id));
+  await Promise.all(
+    missing.map(async (item) => {
+      try {
+        jerseyThumbs.set(item.id, await jerseyThumb(item));
+      } catch {
+        // No cut-out: the hanger falls back to the jersey colour.
+      }
+    }),
+  );
+  ui.setWardrobe(
+    wardrobe.items.map((item) => ({
+      id: item.id,
+      name: item.name,
+      thumb: jerseyThumbs.get(item.id) ?? null,
+    })),
+    wardrobe.activeId,
+  );
+}
+
+function newJerseyId(): string {
+  return `j${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
 }
 
 /** Bind the two pictures together, at most every 120 ms while they change. */
@@ -1246,62 +1281,131 @@ function scheduleJerseyPaint(): void {
   }, 120);
 }
 
-/** Read the jersey kept on the phone, at boot. */
+/** Read the dressing kept on the phone, at boot, and wear its active jersey. */
 async function restoreJersey(): Promise<void> {
-  const record = await loadJerseyModel();
-  if (!record) return;
-  try {
-    jerseyRecord = record;
-    await paintJersey(record);
-  } catch (error) {
-    jerseyRecord = null;
-    const message = error instanceof Error ? error.message : String(error);
-    ui.setJersey(null);
-    ui.toast(`Le maillot enregistré n’a pas pu être lu (${message}).`);
+  wardrobe = await loadWardrobe();
+  const worn = activeJersey(wardrobe);
+  if (worn) {
+    try {
+      await paintJersey(worn);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      jerseyRecord = null;
+      wearJersey(null);
+      wardrobe = { ...wardrobe, activeId: null };
+      ui.setJersey(null);
+      ui.toast(`Le maillot enregistré n’a pas pu être lu (${message}).`);
+    }
   }
+  await refreshWardrobe();
 }
 
-/** Import one side of a downloaded jersey. */
+/** Import one side of a downloaded jersey: a new front starts a new hanger. */
 async function importJersey(side: 'front' | 'back', file: File): Promise<void> {
   try {
     const data = await file.arrayBuffer();
     if (data.byteLength === 0) throw new Error('fichier vide');
     const image: JerseyImage = { name: file.name, data, mime: file.type || 'image/png' };
-    const record: JerseyRecord = {
-      ...(jerseyRecord ?? { front: null, back: null, cutBackground: true, zoom: 1, shift: 0 }),
-      [side]: image,
-    };
-    await paintJersey(record);
-    jerseyRecord = record;
-    await saveJerseyModel(record);
-    ui.setJersey(record);
-    ui.toast('Maillot détouré et mis en place.');
+    const worn = activeJersey(wardrobe);
+    let item: WardrobeItem;
+    if (!worn || (side === 'front' && worn.front !== null)) {
+      item = {
+        id: newJerseyId(),
+        name: file.name.replace(/\.[^.]+$/, '') || 'Maillot',
+        front: null,
+        back: null,
+        cutBackground: true,
+        zoom: 1,
+        shift: 0,
+        added: Date.now(),
+        [side]: image,
+      };
+      wardrobe = { items: [...wardrobe.items, item], activeId: item.id };
+    } else {
+      item = { ...worn, [side]: image };
+      wardrobe = {
+        items: wardrobe.items.map((entry) => (entry.id === item.id ? item : entry)),
+        activeId: item.id,
+      };
+    }
+    // The rail keeps the newest kits; the oldest one falls off the end.
+    while (wardrobe.items.length > MAX_JERSEYS) {
+      const dropped = wardrobe.items[0];
+      jerseyThumbs.delete(dropped.id);
+      wardrobe = { items: wardrobe.items.slice(1), activeId: wardrobe.activeId };
+    }
+    jerseyThumbs.delete(item.id);
+
+    await paintJersey(item);
+    await saveWardrobe(wardrobe);
+    await refreshWardrobe();
+    ui.toast('Maillot détouré et accroché dans le dressing.');
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     ui.toast(`Image refusée : ${message}. Essaie un PNG ou un JPEG.`);
   }
 }
 
-function setJerseyAdjust(zoom: number, shift: number): void {
+/** Wear a jersey of the dressing, or the plain colour when none is picked. */
+async function pickJersey(id: string | null): Promise<void> {
+  const item = id ? (wardrobe.items.find((entry) => entry.id === id) ?? null) : null;
+  wardrobe = { ...wardrobe, activeId: item?.id ?? null };
+  if (item) {
+    try {
+      await paintJersey(item);
+      ui.toast(`${item.name} enfilé.`);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      ui.toast(`Maillot illisible : ${message}.`);
+    }
+  } else {
+    jerseyRecord = null;
+    wearJersey(null);
+    ui.setJersey(null);
+  }
+  await saveWardrobe(wardrobe);
+  await refreshWardrobe();
+}
+
+/** Keep the framing change in the wardrobe, so the hanger keeps it too. */
+function updateWorn(patch: { zoom?: number; shift?: number; cutBackground?: boolean }): void {
   if (!jerseyRecord) return;
-  jerseyRecord = { ...jerseyRecord, zoom, shift };
+  const item: WardrobeItem = { ...jerseyRecord, ...patch };
+  jerseyRecord = item;
+  wardrobe = {
+    items: wardrobe.items.map((entry) => (entry.id === item.id ? item : entry)),
+    activeId: item.id,
+  };
   scheduleJerseyPaint();
-  void saveJerseyModel(jerseyRecord);
+  void saveWardrobe(wardrobe);
+}
+
+function setJerseyAdjust(zoom: number, shift: number): void {
+  updateWorn({ zoom, shift });
 }
 
 function setJerseyOptions(cutBackground: boolean): void {
-  if (!jerseyRecord) return;
-  jerseyRecord = { ...jerseyRecord, cutBackground };
-  scheduleJerseyPaint();
-  void saveJerseyModel(jerseyRecord);
+  updateWorn({ cutBackground });
 }
 
+/** Take the worn jersey off the rail; the plain colour comes back. */
 async function removeJersey(): Promise<void> {
+  const worn = activeJersey(wardrobe);
+  if (!worn) {
+    ui.toast('Aucun maillot à retirer.');
+    return;
+  }
+  jerseyThumbs.delete(worn.id);
+  wardrobe = {
+    items: wardrobe.items.filter((entry) => entry.id !== worn.id),
+    activeId: null,
+  };
   jerseyRecord = null;
   wearJersey(null);
   ui.setJersey(null);
-  await clearJerseyModel();
-  ui.toast('Maillots retirés : la couleur du maillot revient.');
+  await saveWardrobe(wardrobe);
+  await refreshWardrobe();
+  ui.toast('Maillot retiré du dressing : la couleur du maillot revient.');
 }
 
 function clearRoute(): void {

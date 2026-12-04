@@ -235,6 +235,7 @@
             <div id="rider-subtabs" class="rider-subtabs">
               <button data-rider-tab="cyclist" class="on">Cycliste</button>
               <button data-rider-tab="user">Utilisateur</button>
+              <button data-rider-tab="dressing">Dressing</button>
             </div>
 
             <div id="rider-cyclist" class="rider-form">
@@ -296,7 +297,7 @@
                   <span>Hauteur du maillot <b id="rd-jersey-shift-val">0</b> %</span>
                   <input id="rd-jersey-shift" type="range" min="-20" max="20" step="1" value="0" />
                 </label>
-                <button id="rd-jersey-clear" class="wide hidden">Retirer les maillots</button>
+                <button id="rd-jersey-clear" class="wide hidden">Retirer ce maillot</button>
                 <p class="hint" id="rd-jersey-note">
                   Aucun maillot téléchargé : la couleur du maillot est utilisée.
                 </p>
@@ -328,6 +329,26 @@
               <p class="hint" id="rd-icu-note">
                 Taille, poids, FTP et FC max restent sur cet appareil.
               </p>
+            </div>
+
+            <div id="rider-dressing" class="rider-form hidden">
+              <div class="closet">
+                <div id="dress-rail" class="closet-rail"></div>
+                <div class="closet-floor">
+                  <button id="dress-socks" class="closet-item" title="Choisir la couleur des chaussettes">
+                    <span class="closet-art" id="dress-socks-art"></span>
+                    <span class="closet-label">Chaussettes</span>
+                  </button>
+                  <button id="dress-shoes" class="closet-item" title="Choisir la couleur des chaussures">
+                    <span class="closet-art" id="dress-shoes-art"></span>
+                    <span class="closet-label">Chaussures</span>
+                  </button>
+                </div>
+              </div>
+              <p class="hint" id="dress-note">
+                Aucun maillot téléchargé : le maillot prend la couleur choisie.
+              </p>
+              <button id="dress-clear" class="wide hidden">Retirer ce maillot du dressing</button>
             </div>
           </div>
         </div>

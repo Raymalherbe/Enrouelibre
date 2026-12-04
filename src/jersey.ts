@@ -29,8 +29,26 @@ export interface JerseyRecord {
   shift: number;
 }
 
+export interface WardrobeItem extends JerseyRecord {
+  id: string;
+  name: string;
+  /** When it came into the wardrobe; the rail keeps that order. */
+  added: number;
+}
+
+/** Everything hanging in the dressing, and the kit currently worn. */
+export interface WardrobeState {
+  items: WardrobeItem[];
+  activeId: string | null;
+}
+
+/** Enough hangers to browse, small enough for a phone's storage. */
+export const MAX_JERSEYS = 8;
+
 const STORE = 'jersey';
+/** The single jersey kept by the first version, read once and moved to the rail. */
 const KEY = 'kit';
+const WARDROBE_KEY = 'wardrobe';
 /** How far a pixel may differ from a border colour, in percent. */
 const TOLERANCE = 16;
 
@@ -93,6 +111,95 @@ export async function saveJerseyModel(record: JerseyRecord): Promise<void> {
   });
 }
 
+// --- The dressing: several jerseys on hangers ------------------------------
+
+function normalizeWardrobeItem(raw: unknown): WardrobeItem | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const source = raw as Partial<WardrobeItem>;
+  const record = normalizeJersey(source);
+  if (!record) return null;
+  return {
+    ...record,
+    id:
+      typeof source.id === 'string' && source.id
+        ? source.id
+        : `j${Math.random().toString(36).slice(2, 10)}`,
+    name: typeof source.name === 'string' && source.name ? source.name : 'Maillot',
+    added: bounded(source.added, 0, 0, Number.MAX_SAFE_INTEGER),
+  };
+}
+
+function normalizeWardrobe(raw: unknown): WardrobeState | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const source = raw as Partial<WardrobeState>;
+  if (!Array.isArray(source.items)) return null;
+  const items = source.items
+    .map(normalizeWardrobeItem)
+    .filter((item): item is WardrobeItem => item !== null);
+  if (items.length === 0) return { items: [], activeId: null };
+  const activeId =
+    typeof source.activeId === 'string' && items.some((item) => item.id === source.activeId)
+      ? source.activeId
+      : null;
+  return { items, activeId };
+}
+
+/** The wardrobe kept on the phone, with the jersey of the first version moved over. */
+export async function loadWardrobe(): Promise<WardrobeState> {
+  try {
+    const db = await openModelDb();
+    const stored = await new Promise<unknown>((resolve) => {
+      const request = db.transaction(STORE, 'readonly').objectStore(STORE).get(WARDROBE_KEY);
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => resolve(null);
+    });
+    const state = normalizeWardrobe(stored);
+    if (state) return state;
+  } catch {
+    return { items: [], activeId: null };
+  }
+
+  const legacy = await loadJerseyModel();
+  if (!legacy) return { items: [], activeId: null };
+  const item: WardrobeItem = {
+    ...legacy,
+    id: 'j-legacy',
+    name: legacy.front?.name ?? legacy.back?.name ?? 'Maillot',
+    added: Date.now(),
+  };
+  const state: WardrobeState = { items: [item], activeId: item.id };
+  void saveWardrobe(state);
+  return state;
+}
+
+export async function saveWardrobe(state: WardrobeState): Promise<void> {
+  const db = await openModelDb();
+  await new Promise<void>((resolve, reject) => {
+    const transaction = db.transaction(STORE, 'readwrite');
+    transaction.objectStore(STORE).put(state, WARDROBE_KEY);
+    transaction.oncomplete = () => resolve();
+    transaction.onerror = () => reject(transaction.error ?? new Error('écriture impossible'));
+  });
+}
+
+/** The kit worn, if the wardrobe still holds it. */
+export function activeJersey(state: WardrobeState): WardrobeItem | null {
+  return state.items.find((item) => item.id === state.activeId) ?? null;
+}
+
+/** A small cut-out of the jersey, to hang on a hanger in the dressing. */
+export async function jerseyThumb(record: JerseyRecord, size = 256): Promise<string> {
+  const image = record.front ?? record.back;
+  if (!image) throw new Error('aucune image');
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) throw new Error('canvas 2D indisponible');
+  await paintPanel(ctx, image, 0, record, size);
+  return canvas.toDataURL('image/png');
+}
+
 export async function clearJerseyModel(): Promise<void> {
   try {
     const db = await openModelDb();
@@ -151,35 +258,36 @@ async function paintPanel(
   image: JerseyImage | null,
   left: number,
   record: JerseyRecord,
+  size = PANEL,
 ): Promise<void> {
   if (!image) return;
   const bitmap = await decodeJersey(image);
   const panel = document.createElement('canvas');
-  panel.width = PANEL;
-  panel.height = PANEL;
+  panel.width = size;
+  panel.height = size;
   const paint = panel.getContext('2d');
   if (!paint) return;
   // The picture is laid out whole, then the background is keyed out: what
   // remains is the garment, whose bounding box gives the framing — no crop to
   // drag by hand.
-  const scale = Math.min(PANEL / bitmap.width, PANEL / bitmap.height);
+  const scale = Math.min(size / bitmap.width, size / bitmap.height);
   const width = bitmap.width * scale;
   const height = bitmap.height * scale;
-  paint.drawImage(bitmap, (PANEL - width) / 2, (PANEL - height) / 2, width, height);
-  if (record.cutBackground) cutBorderColours(paint, PANEL, TOLERANCE);
+  paint.drawImage(bitmap, (size - width) / 2, (size - height) / 2, width, height);
+  if (record.cutBackground) cutBorderColours(paint, size, TOLERANCE);
 
-  const box = alphaBox(paint, PANEL);
-  const fit = Math.min(PANEL / box.w, PANEL / box.h) * record.zoom;
+  const box = alphaBox(paint, size);
+  const fit = Math.min(size / box.w, size / box.h) * record.zoom;
   const drawnWidth = box.w * fit;
   const drawnHeight = box.h * fit;
-  const x = left + (PANEL - drawnWidth) / 2;
-  const y = (PANEL - drawnHeight) / 2 + record.shift * PANEL;
+  const x = left + (size - drawnWidth) / 2;
+  const y = (size - drawnHeight) / 2 + record.shift * size;
 
   // The panel is clipped: a zoomed picture must never spill into the other
   // half of the atlas (the back would wear the front).
   ctx.save();
   ctx.beginPath();
-  ctx.rect(left, 0, PANEL, PANEL);
+  ctx.rect(left, 0, size, size);
   ctx.clip();
   ctx.drawImage(panel, box.x, box.y, box.w, box.h, x, y, drawnWidth, drawnHeight);
   ctx.restore();

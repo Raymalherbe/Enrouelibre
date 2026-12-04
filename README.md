@@ -56,7 +56,7 @@ IGN, connexion home trainer), sans le téléchargement GPX. Les deux panneaux
 partagent les mêmes valeurs : bouger un curseur ici le bouge aussi en balade.
 - **Personnalisation** : le cycliste est montré en 3D sur une petite scène que
 l'on fait tourner dans tous les sens au doigt (glisser, pincer pour approcher,
-tourner deux doigts). Deux onglets :
+tourner deux doigts). Trois onglets :
   - **Cycliste** — les couleurs du **maillot**, du **cuissard**, des
     **chaussettes**, des **chaussures**, du **cadre** et de la **roue** (jante et
     rayons), la **hauteur de jante** (15 à 65 mm : de la jante plate de grimpeur à
@@ -66,6 +66,11 @@ tourner deux doigts). Deux onglets :
   - **Utilisateur** — le **poids**, la **taille**, le **FTP**, la **FC max** et
     les **cinq zones de FC** qui en découlent ; un bouton reprend FTP, FC max et
     poids depuis intervals.icu quand la clé est déjà enregistrée.
+  - **Dressing** — le placard : chaque maillot téléchargé pend à un **cintre**,
+    les **chaussettes** et les **chaussures** sont posées sur l'étagère du bas
+    dans leurs couleurs. Un clic sur un cintre **enfile** ce maillot (le cintre
+    porte alors la mention « porté »), un clic sur les chaussettes ou les
+    chaussures ouvre leur couleur.
 
   Le profil est gardé sur l'appareil et s'applique au cycliste de la balade : la
   taille étire le corps et fait monter la selle et la tige de selle avec les
@@ -81,6 +86,12 @@ milieu), puis cadre le maillot sur ce qui reste. Deux curseurs — **zoom** et
 **hauteur** — suffisent si le cadrage automatique ne tombe pas juste, et une
 case rend le fond quand on préfère l'image telle quelle. Les images restent sur
 l'appareil (IndexedDB) et suivent le cycliste de la balade.
+
+Chaque **nouvelle image de devant** accroche un **nouveau maillot** au dressing
+(les huit derniers sont gardés) : une image de dos complète le maillot porté.
+Le cintre montre une **vignette détourée** du maillot, et un clic l'enfile ;
+« Retirer ce maillot du dressing » le décroche et revient à la couleur du
+maillot.
 
 Les réglages restent fluides au doigt : une **couleur est repeinte sur place**
 sans reconstruire le modèle, et la géométrie (taille, roue) n'est reconstruite
@@ -256,6 +267,11 @@ en dessous : plus de route qui plonge dans l'eau.
   le rayon dessiné, le développement de la cadence et la vitesse de rotation) et
   la géométrie du cadre reste fixe. L'aperçu 3D de l'accueil dessine une scène à
   part, qui ne sert qu'à voir le résultat avant de rouler.
+- **Dressing : des images, pas des vêtements** : les maillots sont ceux
+téléchargés, les chaussettes et les chaussures n'existent qu'en **couleur** (pas
+d'image à téléverser pour elles) ; le placard les montre donc dans la couleur
+choisie, et un clic ouvre le sélecteur de couleur. Un maillot mis de côté reste
+sur son cintre mais n'est plus porté.
 - **Maillot téléchargé : deux images, peintes sur le torse** : le devant et le
 dos sont étirés sur leur moitié du corps, donc une photo très large se déforme
 sur les flancs ; les manches, le col et le contour gardent la couleur du
@@ -342,7 +358,7 @@ src/intervals.ts      calendrier intervals.icu : dates, semaine, séances, appel
 src/workout.ts        séance structurée : blocs, rampes, reps, cibles watts, lecteur + annonces (pur)
 src/rider.ts          profil cycliste : poids, taille, FTP, FC max, zones, couleurs, stockage (pur)
 src/helmet.ts         casque téléchargé : IndexedDB, lecture glTF (pur côté rendu)
-src/jersey.ts         maillot téléchargé : IndexedDB, recadrage, retrait du fond, texture du torse
+src/jersey.ts         maillots téléchargés : dressing (IndexedDB), recadrage, retrait du fond, texture du torse
 src/preview.ts        scène 3D de l'onglet Personnalisation (cycliste tournable)
 src/elevation.ts      MNT Terrarium : tuiles, cache LRU, échantillonnage bilinéaire
 src/height.ts         façade de hauteur partagée (terrain, routes, cycliste)

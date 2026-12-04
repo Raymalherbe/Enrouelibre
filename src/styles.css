@@ -907,10 +907,10 @@ code {
   color: var(--accent);
 }
 
-/* Cycliste / Utilisateur, sous l'aperçu 3D. */
+/* Cycliste / Utilisateur / Dressing, sous l'aperçu 3D. */
 .rider-subtabs {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: 1fr 1fr 1fr;
   gap: 6px;
   margin: 8px 0 4px;
   /* Reste sous l'avatar collé en haut : on peut passer de Cycliste à
@@ -1123,6 +1123,137 @@ code {
 .rider-jersey input[type='file'] {
   width: 100%;
   font-size: 12px;
+  color: var(--dim);
+}
+
+/* ------------------------------- dressing -------------------------------- */
+
+/* Un placard sombre : une tringle en haut, les maillots sur des cintres, les
+   chaussettes et les chaussures posées sur l'étagère du bas. */
+.closet {
+  margin-top: 8px;
+  padding: 4px 6px 8px;
+  border: 1px solid var(--panel-b);
+  border-radius: 12px;
+  background: linear-gradient(180deg, #1b2431 0%, #111823 46%, #0a1017 100%);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06);
+}
+
+.closet-rail {
+  position: relative;
+  display: flex;
+  align-items: flex-start;
+  gap: 2px;
+  padding: 14px 4px 4px;
+  min-height: 148px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: thin;
+  -webkit-overflow-scrolling: touch;
+}
+
+.closet-rail::after {
+  content: '';
+  position: absolute;
+  left: 2px;
+  right: 2px;
+  top: 6px;
+  height: 3px;
+  border-radius: 2px;
+  background: linear-gradient(180deg, #93a1b0, #46525f);
+  pointer-events: none;
+}
+
+.hanger {
+  flex: 0 0 96px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--fg);
+  cursor: pointer;
+}
+
+.hanger .hook {
+  width: 66px;
+  height: 32px;
+  display: block;
+}
+
+.hanger .cloth {
+  display: block;
+  width: 88px;
+  height: 100px;
+  margin-top: -12px;
+  transition: filter 0.15s ease;
+}
+
+.hanger .cloth img,
+.hanger .cloth svg {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  filter: drop-shadow(0 6px 8px rgba(0, 0, 0, 0.55));
+}
+
+.hanger.on .cloth {
+  filter: drop-shadow(0 0 9px rgba(182, 242, 74, 0.6));
+}
+
+.hanger.on::after {
+  content: 'porté';
+  margin-top: 2px;
+  font-size: 9px;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+  color: var(--accent);
+}
+
+.closet-floor {
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  gap: 8px;
+  margin-top: 6px;
+  padding: 8px 6px 4px;
+  border-top: 1px solid rgba(255, 255, 255, 0.09);
+  border-radius: 0 0 10px 10px;
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.03), rgba(0, 0, 0, 0.4));
+}
+
+.closet-item {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  padding: 2px 8px;
+  border: 0;
+  background: none;
+  cursor: pointer;
+}
+
+.closet-item .closet-art {
+  display: block;
+  width: 96px;
+  height: 72px;
+}
+
+.closet-item .closet-art svg {
+  width: 100%;
+  height: 100%;
+  filter: drop-shadow(0 3px 5px rgba(0, 0, 0, 0.5));
+}
+
+.closet-item:active .closet-art {
+  transform: translateY(1px);
+}
+
+.closet-label {
+  font-size: 9px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
   color: var(--dim);
 }
 
