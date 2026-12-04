@@ -91,7 +91,7 @@ function makeMaterials(profile: RiderProfile): CyclistMaterials {
       metalness: 0.03,
     }),
     jerseyDark: new THREE.MeshStandardMaterial({
-      color: shade(profile.jersey, 0.66),
+      color: shade(profile.jersey, 0.5),
       roughness: 0.62,
     }),
     shorts: new THREE.MeshStandardMaterial({ color: hex(profile.shorts), roughness: 0.72 }),
@@ -551,7 +551,7 @@ export class Cyclist {
     m.rim.color.set(profile.rim);
     m.hub.color.copy(shade(profile.rim, 0.8));
     m.jersey.color.set(profile.jersey);
-    m.jerseyDark.color.copy(shade(profile.jersey, 0.66));
+    m.jerseyDark.color.copy(shade(profile.jersey, 0.5));
     m.shorts.color.set(profile.shorts);
     m.socks.color.set(profile.socks);
     m.sockBand.color.copy(shade(profile.socks, 0.4));
