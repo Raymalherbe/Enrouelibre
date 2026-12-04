@@ -23,6 +23,7 @@ import {
   wheelRadiusM,
 } from './rider';
 import { clamp, damp } from './geo';
+import { JERSEY_PATTERN } from './jersey';
 
 const CRANK_RADIUS = 0.1725;
 const GEAR_RATIO = 3.1;
@@ -352,6 +353,9 @@ function bendSpine(geometry: THREE.BufferGeometry): void {
  * of the lathe that faces the road (u 0 → 0,5), the back picture the half that
  * faces the chase camera (0,5 → 1). Each picture wraps round its own half, so
  * its left edge lands on the rider's right side, as a printed panel does.
+ *
+ * Only the body of the pattern is taken: the sleeves of the picture belong to
+ * the arms, so they are not repeated on the flanks of the torso.
  */
 function unwrapJersey(geometry: THREE.BufferGeometry): void {
   geometry.computeBoundingBox();
@@ -365,28 +369,23 @@ function unwrapJersey(geometry: THREE.BufferGeometry): void {
     const z = position.getZ(i);
     const angle = z <= 0 ? Math.atan2(x, -z) : Math.atan2(x, z);
     const u = 0.5 - angle / Math.PI;
-    uv.setXY(i, (z <= 0 ? 0 : 0.5) + u * 0.5, (y - box.min.y) / height);
+    const body = JERSEY_PATTERN.sleeveBand + u * (1 - JERSEY_PATTERN.sleeveBand * 2);
+    uv.setXY(i, (z <= 0 ? 0 : 0.5) + body * 0.5, (y - box.min.y) / height);
   }
   uv.needsUpdate = true;
 }
 
 /**
- * The pattern of the jersey picture, as a jersey laid out for its photo: the
- * body in the middle and one sleeve at each outer edge. The torso takes the
- * middle, the 3D sleeves take the outer bands — turned a quarter turn, so the
- * cuff of the picture lands at the end of the arm, and folded back round the
- * arm because the photo only shows the top side of the sleeve.
+ * A sleeve takes the outer band of the picture, turned a quarter turn (the
+ * cuff of the drawing at the end of the arm) and folded back round the arm,
+ * since the photo only shows the top side of the sleeve.
  */
-const SLEEVE_BAND = 0.3;
-/** The band of the picture a sleeve occupies, top to bottom of the panel. */
-const SLEEVE_TOP = 0.9;
-const SLEEVE_BOTTOM = 0.55;
-
 function unwrapSleeve(geometry: THREE.BufferGeometry, side: number): void {
   const uv = geometry.getAttribute('uv') as THREE.BufferAttribute;
   // Image left is the rider's right, as on the torso: the front picture's left
   // edge is sewn to the rider's right side.
-  const shoulderEdge = side > 0 ? 1 - SLEEVE_BAND : SLEEVE_BAND;
+  const band = JERSEY_PATTERN.sleeveBand;
+  const shoulderEdge = side > 0 ? 1 - band : band;
   const cuffEdge = side > 0 ? 0.98 : 0.02;
   for (let i = 0; i < uv.count; i++) {
     const wrap = uv.getX(i);
@@ -395,7 +394,9 @@ function unwrapSleeve(geometry: THREE.BufferGeometry, side: number): void {
     // both sides of the sleeve show the same printed face.
     const across = wrap < 0.5 ? wrap * 2 : (1 - wrap) * 2;
     const panelU = shoulderEdge + (cuffEdge - shoulderEdge) * along;
-    const panelV = SLEEVE_BOTTOM + across * (SLEEVE_TOP - SLEEVE_BOTTOM);
+    const panelV =
+      JERSEY_PATTERN.sleeveBottom +
+      across * (JERSEY_PATTERN.sleeveTop - JERSEY_PATTERN.sleeveBottom);
     // The atlas holds the front picture on its left half.
     uv.setXY(i, panelU * 0.5, panelV);
   }
@@ -1393,10 +1394,14 @@ export class Cyclist {
     const centre = box.getCenter(new THREE.Vector3());
     copy.position.sub(centre);
     holder.add(copy);
+    // A photo is a flat panel, not a model: it goes on the face instead of
+    // round the head, and faces the road.
+    const flat = size.z < Math.max(0.001, size.x) * 0.15;
+    if (flat) copy.rotation.y = Math.PI;
     // One ratio for the three axes: a 15 cm wide pair, whatever unit the file
     // was drawn in.
-    holder.scale.setScalar(0.15 / Math.max(0.001, size.x, size.z));
-    holder.position.set(0, 0.002, -0.045);
+    holder.scale.setScalar((flat ? 0.135 : 0.15) / Math.max(0.001, size.x, size.z));
+    holder.position.set(0, flat ? -0.001 : 0.002, flat ? -0.105 : -0.045);
     this.head.add(holder);
     this.glassesHolder = holder;
     this.paintHead(this.profile);

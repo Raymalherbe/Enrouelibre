@@ -292,11 +292,11 @@
               </div>
 
               <div class="rider-helmet">
-                <label for="rd-glasses-file">Lunettes téléchargées <small>(.glb / .gltf)</small></label>
+                <label for="rd-glasses-file">Lunettes téléchargées <small>(.glb / .gltf / photo JPG-PNG)</small></label>
                 <input
                   id="rd-glasses-file"
                   type="file"
-                  accept=".glb,.gltf,model/gltf-binary,model/gltf+json"
+                  accept=".glb,.gltf,image/png,image/jpeg,image/webp,model/gltf-binary,model/gltf+json"
                 />
                 <div class="row">
                   <button id="rd-glasses-flip" class="hidden">Pivoter de 180°</button>
@@ -304,8 +304,9 @@
                 </div>
                 <p class="hint" id="rd-glasses-note">
                   Les lunettes dessinées sont utilisées. Un modèle téléchargé se cale tout seul
-                  devant les yeux ; il suit la case « Lunettes » et sa couleur ne s'applique
-                  qu'aux lunettes dessinées.
+                  devant les yeux ; une <b>photo</b> de tes lunettes (JPG ou PNG, prise de face)
+                  est détourée et posée devant les yeux, sans rien à modéliser. Les deux suivent
+                  la case « Lunettes », et la couleur ne s'applique qu'aux lunettes dessinées.
                 </p>
               </div>
 
@@ -330,6 +331,12 @@
                   <span>Hauteur du maillot <b id="rd-jersey-shift-val">0</b> %</span>
                   <input id="rd-jersey-shift" type="range" min="-20" max="20" step="1" value="0" />
                 </label>
+                <button id="rd-jersey-pattern" class="wide">Télécharger le patron vierge</button>
+                <p class="hint">
+                  Le patron donne les trois zones que l'app lit : le corps au centre, une
+                  manche par bord (la manche gauche du dessin va au bras droit, comme une
+                  couture). Peins dessus, puis importe l'image comme un maillot.
+                </p>
                 <button id="rd-jersey-clear" class="wide hidden">Retirer ce maillot</button>
                 <p class="hint" id="rd-jersey-note">
                   Aucun maillot téléchargé : la couleur du maillot est utilisée.

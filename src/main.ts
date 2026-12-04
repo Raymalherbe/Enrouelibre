@@ -35,6 +35,7 @@ import {
   clearGlassesModel,
   clearHelmetModel,
   HelmetRecord,
+  isPictureRecord,
   loadGlassesModel,
   loadHelmetModel,
   parseHelmet,
@@ -45,7 +46,10 @@ import {
 import {
   activeJersey,
   compactImage,
+  glassesPanel,
+  glassesPicture,
   JerseyImage,
+  jerseyPatternSheet,
   jerseyTexture,
   jerseyThumb,
   loadWardrobe,
@@ -126,6 +130,8 @@ let helmetModel: Object3D | null = null;
 /** Downloaded glasses, in the same database as the helmet. */
 let glassesRecord: HelmetRecord | null = null;
 let glassesModel: Object3D | null = null;
+/** The picture of a downloaded pair, to free when another is worn. */
+let glassesPictureMap: Texture | null = null;
 /** The jersey worn, taken from the dressing: front and back pictures, on the phone. */
 let jerseyRecord: WardrobeItem | null = null;
 /** Everything hanging in the dressing, and the kit in use. */
@@ -249,6 +255,7 @@ function boot(): void {
     onGlassesFlip: () => void flipGlasses(),
     onGlassesClear: () => void removeGlasses(),
     onJerseyFile: (side, file) => void importJersey(side, file),
+    onJerseyPattern: () => downloadJerseyPattern(),
     onJerseyAdjust: (zoom, shift) => setJerseyAdjust(zoom, shift),
     onJerseyOptions: (cutBackground) => setJerseyOptions(cutBackground),
     onJerseyClear: () => void removeJersey(),
@@ -1257,14 +1264,34 @@ function wearGlasses(model: Object3D | null): void {
   if (model && !riderProfile.glasses) applyRider({ ...riderProfile, glasses: true });
 }
 
+/**
+ * A photo of glasses, hung in front of the eyes on a cut-out panel: the same
+ * slot as a downloaded model, so one button takes either off.
+ */
+function wearGlassesPicture(texture: Texture, aspect: number): void {
+  if (glassesPictureMap && glassesPictureMap !== texture) glassesPictureMap.dispose();
+  glassesPictureMap = texture;
+  wearGlasses(glassesPanel(texture, aspect));
+}
+
 /** Read the glasses kept on the phone, at boot. */
 async function restoreGlasses(): Promise<void> {
   const record = await loadGlassesModel();
   if (!record) return;
   try {
     glassesRecord = record;
-    wearGlasses(await parseModel(record));
-    ui.setGlasses(`Lunettes importées : ${record.name}.`, true);
+    if (isPictureRecord(record)) {
+      const image: JerseyImage = {
+        name: record.name,
+        data: record.data as ArrayBuffer,
+        mime: record.mime ?? 'image/jpeg',
+      };
+      const { texture, aspect } = await glassesPicture(image);
+      wearGlassesPicture(texture, aspect);
+    } else {
+      wearGlasses(await parseModel(record));
+    }
+    ui.setGlasses(`Lunettes importées : ${record.name}.`, true, !isPictureRecord(record));
   } catch {
     glassesRecord = null;
     ui.setGlasses(
@@ -1274,10 +1301,31 @@ async function restoreGlasses(): Promise<void> {
   }
 }
 
-/** Import a glasses model downloaded from the phone: .glb, or .gltf as JSON. */
+/**
+ * Import glasses downloaded from the phone: a glTF model (.glb, or .gltf as
+ * JSON), or a photo of the pair (JPG, PNG, WebP), cut out and stood in front of
+ * the eyes — a photo is taken face on, so it needs no modelling.
+ */
 async function importGlasses(file: File): Promise<void> {
   ui.setGlasses('Lecture des lunettes…', glassesRecord !== null);
+  const photo = /^image\//.test(file.type) || /\.(png|jpe?g|webp)$/i.test(file.name);
   try {
+    if (photo) {
+      const image = await compactImage(file);
+      const { texture, aspect } = await glassesPicture(image);
+      const record: HelmetRecord = {
+        name: file.name,
+        data: image.data,
+        yaw: 0,
+        kind: 'image',
+        mime: image.mime,
+      };
+      glassesRecord = record;
+      wearGlassesPicture(texture, aspect);
+      await saveGlassesModel(record);
+      ui.setGlasses(`Lunettes importées : ${file.name}.`, true, false);
+      return;
+    }
     const data = /\.gltf$/i.test(file.name) ? await file.text() : await file.arrayBuffer();
     const record: HelmetRecord = { name: file.name, data, yaw: glassesRecord?.yaw ?? 0 };
     const model = await parseModel(record);
@@ -1297,6 +1345,10 @@ async function importGlasses(file: File): Promise<void> {
 /** Turn the imported glasses by half a turn: glTF models face either way. */
 async function flipGlasses(): Promise<void> {
   if (!glassesRecord) return;
+  if (isPictureRecord(glassesRecord)) {
+    ui.setGlasses('Une photo de lunettes se lit de face : rien à pivoter.', true, false);
+    return;
+  }
   const record: HelmetRecord = { ...glassesRecord, yaw: glassesRecord.yaw ? 0 : Math.PI };
   try {
     const model = await parseModel(record);
@@ -1313,6 +1365,10 @@ async function flipGlasses(): Promise<void> {
 async function removeGlasses(): Promise<void> {
   glassesRecord = null;
   wearGlasses(null);
+  if (glassesPictureMap) {
+    glassesPictureMap.dispose();
+    glassesPictureMap = null;
+  }
   await clearGlassesModel();
   ui.setGlasses('Les lunettes dessinées sont utilisées.', false);
 }
@@ -1337,6 +1393,17 @@ async function paintJersey(item: WardrobeItem): Promise<void> {
   wearJersey(texture);
   jerseyRecord = item;
   ui.setJersey(item);
+}
+
+/**
+ * The blank jersey pattern, as a PNG to paint on: body and sleeves already in
+ * place, so a picture lands right the first time.
+ */
+function downloadJerseyPattern(): void {
+  const link = document.createElement('a');
+  link.href = jerseyPatternSheet();
+  link.download = 'patron-maillot.png';
+  link.click();
 }
 
 /** Redraw the rail: which jerseys hang there, which one is worn, their cut-outs. */

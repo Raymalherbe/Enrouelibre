@@ -66,9 +66,10 @@ tourner deux doigts). Trois onglets :
     rayons), la **hauteur de jante** (15 à 65 mm : de la jante plate de grimpeur à
     la jante profonde aéro), un **casque téléchargé** (`.glb`, ou `.gltf` avec
     textures incluses) qui remplace le casque dessiné et se cale sur la tête,
-    des **lunettes téléchargées** (mêmes formats) qui remplacent la paire dessinée
-    et se calent devant les yeux, et un **maillot téléchargé** en deux images —
-    **devant** et **dos**.
+    des **lunettes téléchargées** (`.glb`/`.gltf`, ou une **photo JPG/PNG**
+    détourée et posée devant les yeux) qui remplacent la paire dessinée, et un
+    **maillot téléchargé** en deux images — **devant** et **dos**, avec son
+    patron vierge à télécharger.
   - **Utilisateur** — le **poids**, la **taille**, le **FTP** et la **FC max**,
     **saisis au clavier** (la valeur s'applique en quittant le champ), et les
     **cinq zones de FC** qui en découlent ; un bouton reprend FTP, FC max et
@@ -97,7 +98,11 @@ est lue comme un maillot posé à plat — le corps au milieu, une manche à cha
 bord. Le torse prend le milieu, chaque manche 3D prend la bande de son côté,
 tournée d'un quart de tour (le bord de la manche du dessin tombe au bout du
 bras) et repliée sur elle-même pour faire le tour du bras, puisque la photo ne
-montre que le dessus de la manche. **Rien à recadrer** : l'app détoure le fond toute seule (fond
+montre que le dessus de la manche. Le torse ne prend donc **que la partie
+corps** du patron : la manche du dessin n'apparaît plus sur les flancs. Un
+bouton **« Télécharger le patron vierge »** rend ce plan en PNG (corps au
+centre, les deux manches dans les coins, coutures en pointillés) pour y peindre
+le maillot avant de l'importer. **Rien à recadrer** : l'app détoure le fond toute seule (fond
 uni ou quadrillage gris/blanc, lu sur le bord de l'image, jamais la couleur du
 milieu), puis cadre le maillot sur ce qui reste. Deux curseurs — **zoom**
 (jusqu'à 400 %) et **hauteur** — suffisent si le cadrage automatique ne tombe
@@ -301,11 +306,12 @@ largeur. Un maillot mis de côté
 reste sur son cintre mais n'est plus porté.
 - **Maillot téléchargé : deux images, peintes sur le torse** : le devant et le
 dos sont étirés sur leur moitié du corps, donc une photo très large se déforme
-sur les flancs ; les manches prennent les bords du dessin, elles suivent donc le
-maillot mais ni le zoom ni la hauteur (ce sont des pièces du patron, pas la
-même vue), et le col garde la couleur du maillot. Une photo de maillot **à
-plat** tombe juste ; sur un mannequin, les bords sont les flancs du corps et les
-manches reprennent donc ce tissu-là.
+sur les flancs ; le torse ne prend que la **bande du corps** du patron, les
+manches la **bande de leur bord**, elles suivent donc le maillot mais ni le zoom
+ni la hauteur (ce sont des pièces du patron, pas la même vue), et le col garde
+la couleur du maillot. Une photo de maillot **à plat** tombe juste ; sur un
+mannequin, les bords sont les flancs du corps et les manches reprennent donc ce
+tissu-là — le patron vierge évite de deviner.
 Le détourage est **automatique** : il enlève les couleurs présentes sur
 le bord de l'image, sauf celle du milieu. Une photo dont le maillot touche le
 bord, ou dont le maillot est de la même couleur que le fond, peut donc perdre
@@ -318,11 +324,16 @@ l'appareil.
   sur la tête, sans connaissance de son axe avant — d'où le bouton « Pivoter de
   180° » quand il regarde à l'envers. Les fichiers de plusieurs mégaoctets
   restent sur l'appareil (IndexedDB) et ne sont jamais envoyés.
-- **Lunettes téléchargées : le même chargeur, mis à l'échelle à 15 cm** : la
-  paire importée est centrée devant les yeux, ses branches filent vers les
-  oreilles, et le bouton « Pivoter de 180° » la retourne comme le casque. Elle
-  suit la case **Lunettes** (la décocher les enlève toutes) ; sa couleur ne
-  s'applique qu'à la paire dessinée, un modèle garde ses propres matériaux.
+- **Lunettes téléchargées : un modèle, ou une photo** : un `.glb`/`.gltf` est
+  mis à l'échelle à 15 cm, centré devant les yeux, branches vers les oreilles,
+  et le bouton « Pivoter de 180° » le retourne comme le casque. Une **photo**
+  (JPG, PNG ou WebP, prise de face) est **détourée** comme un maillot et posée
+  sur un panneau plat de 13,5 cm devant les yeux : elle se lit de face, s'efface
+  de profil, et n'a pas de bouton de rotation. Les deux suivent la case
+  **Lunettes** (la décocher les enlève) ; la couleur ne s'applique qu'à la paire
+  dessinée, un modèle ou une photo garde ses propres couleurs. Une photo de
+  lunettes **de face, sur fond uni** marche le mieux : le fond est retiré, et
+  une monture de la couleur du fond peut disparaître.
 - **Entraînement : les blocs viennent de `workout_doc` d'intervals.icu** : les
   pourcentages sont convertis avec le FTP renvoyé par l'API (`resolve=true`), les
   watts déjà résolus (`_power`) sont préférés, les répétitions (`reps`) et les rampes

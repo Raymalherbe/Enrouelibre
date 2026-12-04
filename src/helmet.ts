@@ -12,6 +12,10 @@ export interface HelmetRecord {
   data: ArrayBuffer | string;
   /** Half a turn when the model faces the other way (+Z instead of -Z). */
   yaw: number;
+  /** A photo (JPG/PNG) hung in front of the eyes, instead of a glTF model. */
+  kind?: 'model' | 'image';
+  /** Mime of that photo, when `kind` is 'image'. */
+  mime?: string;
 }
 
 const DB_NAME = 'enrouelibre';
@@ -86,6 +90,11 @@ export const loadGlassesModel = (): Promise<HelmetRecord | null> => readModel(GL
 export const saveGlassesModel = (record: HelmetRecord): Promise<void> =>
   writeModel(GLASSES_STORE, record);
 export const clearGlassesModel = (): Promise<void> => deleteModel(GLASSES_STORE);
+
+/** A record that holds a photo rather than a glTF model. */
+export function isPictureRecord(record: HelmetRecord): boolean {
+  return record.kind === 'image' && typeof record.data !== 'string';
+}
 
 /**
  * Parse the file into a scene graph. A refused file throws: the caller tells

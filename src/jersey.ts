@@ -344,10 +344,155 @@ async function decodeJersey(image: JerseyImage): Promise<ImageBitmap> {
   return await createImageBitmap(new Blob([image.data], { type: image.mime }));
 }
 
+/**
+ * A picture of a pair of glasses, cut out of its background: a photo is taken
+ * from the front, so the pair is shown as the picture rather than rebuilt in
+ * 3D, hung a few centimetres in front of the eyes (see `Cyclist.setCustomGlasses`).
+ * The aspect of what is left tells how tall the panel is.
+ */
+export async function glassesPicture(
+  image: JerseyImage,
+): Promise<{ texture: THREE.CanvasTexture; aspect: number }> {
+  const size = 512;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) throw new Error('canvas 2D indisponible');
+  const bitmap = await decodeJersey(image);
+  const scale = Math.min(size / bitmap.width, size / bitmap.height);
+  const width = bitmap.width * scale;
+  const height = bitmap.height * scale;
+  ctx.drawImage(bitmap, (size - width) / 2, (size - height) / 2, width, height);
+  cutBorderColours(ctx, size, TOLERANCE, false);
+  const box = alphaBox(ctx, size);
+  const cropped = document.createElement('canvas');
+  cropped.width = Math.max(2, Math.round(box.w));
+  cropped.height = Math.max(2, Math.round(box.h));
+  const paint = cropped.getContext('2d');
+  if (!paint) throw new Error('canvas 2D indisponible');
+  paint.drawImage(canvas, box.x, box.y, box.w, box.h, 0, 0, cropped.width, cropped.height);
+  const texture = new THREE.CanvasTexture(cropped);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.anisotropy = 4;
+  texture.needsUpdate = true;
+  return { texture, aspect: cropped.width / cropped.height };
+}
+
+/**
+ * The flat panel a glasses photo hangs on: one metre wide, as tall as the
+ * picture, scaled onto the face by `Cyclist.setCustomGlasses`.
+ */
+export function glassesPanel(texture: THREE.Texture, aspect: number): THREE.Mesh {
+  const geometry = new THREE.PlaneGeometry(1, 1 / Math.max(0.2, aspect));
+  const material = new THREE.MeshStandardMaterial({
+    map: texture,
+    transparent: true,
+    alphaTest: 0.35,
+    side: THREE.DoubleSide,
+    roughness: 0.4,
+    metalness: 0.1,
+  });
+  const panel = new THREE.Mesh(geometry, material);
+  // Shared with the preview and the ride: neither may dispose it.
+  panel.userData.downloaded = true;
+  return panel;
+}
+
+/**
+ * The blank pattern of a jersey picture: the body and the two sleeves at the
+ * places the app reads, on a white sheet, as a PNG to paint on before the
+ * import. Labelled, so a rider who has never seen a UV map can fill it in.
+ */
+export function jerseyPatternSheet(): string {
+  const WIDTH = 900;
+  const HEIGHT = 820;
+  const canvas = document.createElement('canvas');
+  canvas.width = WIDTH;
+  canvas.height = HEIGHT;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) throw new Error('canvas 2D indisponible');
+  const band = Math.round(JERSEY_PATTERN.sleeveBand * WIDTH);
+  const top = Math.round((1 - JERSEY_PATTERN.sleeveTop) * HEIGHT);
+  const bottom = Math.round((1 - JERSEY_PATTERN.sleeveBottom) * HEIGHT);
+
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(0, 0, WIDTH, HEIGHT);
+  // The three pieces, in the colours of the pattern.
+  ctx.fillStyle = '#dce8f8';
+  ctx.fillRect(band, 0, WIDTH - band * 2, HEIGHT);
+  ctx.fillStyle = '#f7e3d0';
+  ctx.fillRect(0, top, band, bottom - top);
+  ctx.fillRect(WIDTH - band, top, band, bottom - top);
+
+  // The sewing lines: where the app joins the body to each sleeve.
+  ctx.strokeStyle = '#8996a6';
+  ctx.lineWidth = 3;
+  ctx.setLineDash([16, 12]);
+  ctx.beginPath();
+  for (const x of [band, WIDTH - band]) {
+    ctx.moveTo(x + 0.5, 0);
+    ctx.lineTo(x + 0.5, HEIGHT);
+  }
+  for (const x of [0, WIDTH]) {
+    ctx.moveTo(x + 0.5, top);
+    ctx.lineTo(x + 0.5, bottom);
+  }
+  for (const [from, to] of [
+    [0, band],
+    [WIDTH - band, WIDTH],
+  ]) {
+    ctx.moveTo(from, top + 0.5);
+    ctx.lineTo(to, top + 0.5);
+    ctx.moveTo(from, bottom + 0.5);
+    ctx.lineTo(to, bottom + 0.5);
+  }
+  ctx.stroke();
+  ctx.setLineDash([]);
+
+  // Labels: what to paint in each piece, and which arm it lands on.
+  ctx.textAlign = 'center';
+  ctx.fillStyle = '#41618f';
+  ctx.font = 'bold 52px system-ui, sans-serif';
+  ctx.fillText('CORPS', WIDTH / 2, HEIGHT / 2 - 10);
+  ctx.font = '30px system-ui, sans-serif';
+  ctx.fillText('devant ou dos', WIDTH / 2, HEIGHT / 2 + 42);
+  ctx.font = 'bold 30px system-ui, sans-serif';
+  for (const [x, side] of [
+    [band / 2, 'bras droit'],
+    [WIDTH - band / 2, 'bras gauche'],
+  ] as const) {
+    ctx.save();
+    ctx.translate(x, (top + bottom) / 2);
+    ctx.rotate(-Math.PI / 2);
+    ctx.fillStyle = '#a4682f';
+    ctx.fillText('MANCHE', 0, -8);
+    ctx.font = '24px system-ui, sans-serif';
+    ctx.fillText(`(${side})`, 0, 28);
+    ctx.font = 'bold 30px system-ui, sans-serif';
+    ctx.restore();
+  }
+  return canvas.toDataURL('image/png');
+}
+
 // --- The texture painted on the torso -------------------------------------
 
 /** One half of the atlas: the front picture on the left, the back on the right. */
 const PANEL = 512;
+
+/**
+ * The pattern the app reads in a jersey picture, as a jersey laid out for its
+ * photo: the body in the middle and one sleeve at each outer edge. The torso
+ * takes the middle, the sleeves take the outer bands, and the blank pattern
+ * (below) draws the same boxes.
+ */
+export const JERSEY_PATTERN = {
+  /** Each outer band is a sleeve, the middle is the body. */
+  sleeveBand: 0.3,
+  /** The band of the picture a sleeve occupies, top to bottom of the panel. */
+  sleeveTop: 0.9,
+  sleeveBottom: 0.55,
+} as const;
 
 /**
  * Build the atlas the torso is painted with. The left half is the front
@@ -455,10 +600,17 @@ function alphaBox(
  * and both are removed. The colour that fills the middle is never keyed, so a
  * jersey cropped tight on the edge keeps its fabric.
  */
-function cutBorderColours(ctx: CanvasRenderingContext2D, size: number, tolerance: number): void {
+function cutBorderColours(
+  ctx: CanvasRenderingContext2D,
+  size: number,
+  tolerance: number,
+  // A garment fills the middle of its picture, so that colour is never keyed;
+  // a photo of glasses has its backdrop in the middle, between the lenses.
+  keepCentre = true,
+): void {
   const data = ctx.getImageData(0, 0, size, size);
   const pixels = data.data;
-  const keys = borderColours(pixels, size);
+  const keys = borderColours(pixels, size, keepCentre);
   if (keys.length === 0) return;
   const limit = Math.max(6, (tolerance / 100) * 441.67);
   const squared = limit * limit;
@@ -554,6 +706,7 @@ function centreColour(pixels: Uint8ClampedArray, size: number): [number, number,
 function borderColours(
   pixels: Uint8ClampedArray,
   size: number,
+  keepCentre = true,
 ): Array<[number, number, number]> {
   const band = Math.max(2, Math.round(size * 0.04));
   const buckets = new Map<number, { count: number; r: number; g: number; b: number }>();
@@ -590,9 +743,9 @@ function borderColours(
   if (total === 0) return [];
 
   // A backdrop covers the border; a jersey laid on it does not. The quarter
-  // threshold keeps a sleeve or a collar edge from being painted clear, and the
-  // colour in the middle of the picture is never keyed.
-  const centre = centreColour(pixels, size);
+  // threshold keeps a sleeve or a collar edge from being painted clear, and, on
+  // a garment, the colour in the middle of the picture is never keyed.
+  const centre = keepCentre ? centreColour(pixels, size) : null;
   const near = (value: number, target: number) => Math.abs(value - target) < 36;
   return [...buckets.values()]
     .filter((bucket) => bucket.count / total >= 0.24)

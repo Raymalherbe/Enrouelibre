@@ -182,6 +182,8 @@ export interface UiHandlers {
   onGlassesClear(): void;
   /** A jersey picture downloaded from the phone, for one side. */
   onJerseyFile(side: 'front' | 'back', file: File): void;
+  /** Save the blank pattern of a jersey picture. */
+  onJerseyPattern(): void;
   /** Framing of the cut-out jersey: zoom, then vertical offset. */
   onJerseyAdjust(zoom: number, shift: number): void;
   onJerseyOptions(cutBackground: boolean): void;
@@ -328,6 +330,7 @@ export class Ui {
   private rdJerseyZoomVal = must('rd-jersey-zoom-val');
   private rdJerseyShift = must<HTMLInputElement>('rd-jersey-shift');
   private rdJerseyShiftVal = must('rd-jersey-shift-val');
+  private rdJerseyPattern = must<HTMLButtonElement>('rd-jersey-pattern');
   private rdJerseyClear = must<HTMLButtonElement>('rd-jersey-clear');
   private rdJerseyNote = must('rd-jersey-note');
   private jerseyRecord: JerseyRecord | null = null;
@@ -1023,6 +1026,7 @@ export class Ui {
     );
     this.rdJerseyZoom.addEventListener('input', () => this.applyJerseyAdjust());
     this.rdJerseyShift.addEventListener('input', () => this.applyJerseyAdjust());
+    this.rdJerseyPattern.addEventListener('click', () => this.handlers.onJerseyPattern());
     this.rdJerseyClear.addEventListener('click', () => this.handlers.onJerseyClear());
     this.paintZones(Number(this.rdFcMax.value));
   }
@@ -1110,10 +1114,13 @@ export class Ui {
     this.rdHelmetClear.classList.toggle('hidden', !imported);
   }
 
-  /** Glasses import: a status line, and the two buttons once a model is worn. */
-  setGlasses(text: string, imported: boolean): void {
+  /**
+   * Glasses import: a status line, and the two buttons once a pair is worn.
+   * A photo is already the right way round, so it takes no flip button.
+   */
+  setGlasses(text: string, imported: boolean, flip = imported): void {
     this.rdGlassesNote.textContent = text;
-    this.rdGlassesFlip.classList.toggle('hidden', !imported);
+    this.rdGlassesFlip.classList.toggle('hidden', !flip);
     this.rdGlassesClear.classList.toggle('hidden', !imported);
   }
 
