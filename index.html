@@ -13,8 +13,8 @@
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <link rel="manifest" href="/Enrouelibre/manifest.webmanifest" />
     <link rel="icon" href="/Enrouelibre/icon.svg" type="image/svg+xml" />
-    <script type="module" crossorigin src="/Enrouelibre/assets/index-DKiYCBle.js"></script>
-    <link rel="stylesheet" crossorigin href="/Enrouelibre/assets/index-eTRZSprP.css">
+    <script type="module" crossorigin src="/Enrouelibre/assets/index-CVoKbCSM.js"></script>
+    <link rel="stylesheet" crossorigin href="/Enrouelibre/assets/index-8Nv66S8B.css">
   </head>
   <body>
     <div id="app">
@@ -321,22 +321,28 @@
             </div>
 
             <div id="rider-user" class="rider-form hidden">
-              <label class="slider-row">
-                <span>Poids <b id="rd-weight-val">75</b> kg</span>
-                <input id="rd-weight" type="range" min="40" max="150" step="1" value="75" />
-              </label>
-              <label class="slider-row">
-                <span>Taille <b id="rd-height-val">178</b> cm</span>
-                <input id="rd-height" type="range" min="140" max="210" step="1" value="178" />
-              </label>
-              <label class="slider-row">
-                <span>FTP <b id="rd-ftp-val">250</b> W</span>
-                <input id="rd-ftp" type="range" min="80" max="600" step="5" value="250" />
-              </label>
-              <label class="slider-row">
-                <span>FC max <b id="rd-fcmax-val">190</b> bpm</span>
-                <input id="rd-fcmax" type="range" min="120" max="230" step="1" value="190" />
-              </label>
+              <div class="rider-fields">
+                <label>
+                  Poids
+                  <span><input id="rd-weight" type="number" min="40" max="160" step="1" inputmode="numeric" value="75" /> kg</span>
+                </label>
+                <label>
+                  Taille
+                  <span><input id="rd-height" type="number" min="130" max="215" step="1" inputmode="numeric" value="178" /> cm</span>
+                </label>
+                <label>
+                  FTP
+                  <span><input id="rd-ftp" type="number" min="80" max="600" step="5" inputmode="numeric" value="250" /> W</span>
+                </label>
+                <label>
+                  FC max
+                  <span><input id="rd-fcmax" type="number" min="120" max="230" step="1" inputmode="numeric" value="190" /> bpm</span>
+                </label>
+              </div>
+              <p class="hint">
+                Tape les valeurs au clavier : elles s'appliquent quand tu quittes le
+                champ, et restent sur cet appareil.
+              </p>
               <div class="rider-zones">
                 <b>Zones de FC</b>
                 <ul id="rd-zones"></ul>
