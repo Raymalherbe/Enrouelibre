@@ -78,15 +78,21 @@ tourner deux doigts). Trois onglets :
   hanches (les jambes restent à la bonne distance des pédales), le poids
   l'épaissit (section du torse, des bras et des jambes), sans toucher au vélo.
 
+  La **tête** se règle aussi : **longueur des cheveux** (0 = rasé) et leur
+  **couleur**, **barbe** (0 = rasé de près) et sa couleur, **lunettes** portées
+  ou non avec leur couleur. Une couleur ou une longueur est repeinte sur place,
+  sans reconstruire le cycliste.
+
 Le **maillot téléchargé** se choisit en deux fichiers (PNG, JPEG ou WebP) :
 **devant** et **dos**. Chaque image est peinte sur sa moitié du torse, la
-couture retombant sur les flancs ; les manches et le reste du maillot gardent la
-couleur choisie. **Rien à recadrer** : l'app détoure le fond toute seule (fond
+couture retombant sur les flancs, et **les manches reprennent la même image** :
+elles sont peintes avec le haut du devant, comme si le tissu continuait du
+torse au bras. **Rien à recadrer** : l'app détoure le fond toute seule (fond
 uni ou quadrillage gris/blanc, lu sur le bord de l'image, jamais la couleur du
-milieu), puis cadre le maillot sur ce qui reste. Deux curseurs — **zoom** et
-**hauteur** — suffisent si le cadrage automatique ne tombe pas juste, et une
-case rend le fond quand on préfère l'image telle quelle. Les images restent sur
-l'appareil (IndexedDB) et suivent le cycliste de la balade.
+milieu), puis cadre le maillot sur ce qui reste. Deux curseurs — **zoom**
+(jusqu'à 400 %) et **hauteur** — suffisent si le cadrage automatique ne tombe
+pas juste, et une case rend le fond quand on préfère l'image telle quelle. Les
+images restent sur l'appareil (IndexedDB) et suivent le cycliste de la balade.
 
 Chaque **nouvelle image de devant** accroche un **nouveau maillot** au dressing
 (les huit derniers sont gardés) : une image de dos complète le maillot porté.
@@ -96,8 +102,8 @@ maillot.
 
 Rien n'est gardé à sa taille d'origine : chaque image est **réduite à 1024 px**
 sur son grand côté et ré-encodée en WebP avant d'entrer dans le stockage du
-téléphone (le panneau du torse ne fait que 512 px, et les curseurs s'arrêtent à
-180 %). Mesuré sur huit maillots, devant et dos, avec des photos de 2,6 Mo :
+téléphone (le panneau du torse ne fait que 512 px, et c'est ce que le zoom à
+400 % peut encore exploiter). Mesuré sur huit maillots, devant et dos, avec des photos de 2,6 Mo :
 **4,5 Mo** dans le navigateur au lieu de 42 Mo.
 
 Les réglages restent fluides au doigt : une **couleur est repeinte sur place**
@@ -282,8 +288,9 @@ faces du tibia et peut être un peu étirée en largeur. Un maillot mis de côt�
 reste sur son cintre mais n'est plus porté.
 - **Maillot téléchargé : deux images, peintes sur le torse** : le devant et le
 dos sont étirés sur leur moitié du corps, donc une photo très large se déforme
-sur les flancs ; les manches, le col et le contour gardent la couleur du
-maillot. Le détourage est **automatique** : il enlève les couleurs présentes sur
+sur les flancs ; les manches prennent le haut du devant, elles suivent donc le
+maillot mais pas le zoom ni la hauteur, et le col garde la couleur du maillot.
+Le détourage est **automatique** : il enlève les couleurs présentes sur
 le bord de l'image, sauf celle du milieu. Une photo dont le maillot touche le
 bord, ou dont le maillot est de la même couleur que le fond, peut donc perdre
 un peu de tissu : il suffit alors de décocher « Détacher le fond » et de servir

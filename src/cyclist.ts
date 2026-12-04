@@ -98,6 +98,8 @@ export interface CyclistMaterials {
   jersey: THREE.MeshStandardMaterial;
   /** The torso shell: the only surface a downloaded jersey is painted on. */
   jerseyBody: THREE.MeshStandardMaterial;
+  /** The sleeves: the same picture as the torso, wrapped round the arm. */
+  jerseySleeve: THREE.MeshStandardMaterial;
   jerseyDark: THREE.MeshStandardMaterial;
   shorts: THREE.MeshStandardMaterial;
   socks: THREE.MeshStandardMaterial;
@@ -108,8 +110,12 @@ export interface CyclistMaterials {
   helmetTrim: THREE.MeshStandardMaterial;
   /** Vent openings: rounded slots laid on the shell. */
   vent: THREE.MeshStandardMaterial;
+  /** The dark trim: the mouth line and the head unit's screen. */
   glasses: THREE.MeshStandardMaterial;
+  /** The sunglasses' lenses, bridge and arms. */
+  eyewear: THREE.MeshStandardMaterial;
   hair: THREE.MeshStandardMaterial;
+  beard: THREE.MeshStandardMaterial;
   /** Black anodised parts: post, cranks, calipers, mount, bottles. */
   black: THREE.MeshStandardMaterial;
   /** Bar tape and hoods. */
@@ -160,6 +166,11 @@ function makeMaterials(profile: RiderProfile): CyclistMaterials {
       roughness: 0.62,
       metalness: 0.03,
     }),
+    jerseySleeve: new THREE.MeshStandardMaterial({
+      color: hex(profile.jersey),
+      roughness: 0.62,
+      metalness: 0.03,
+    }),
     jerseyDark: new THREE.MeshStandardMaterial({
       color: shade(profile.jersey, 0.5),
       roughness: 0.62,
@@ -187,7 +198,13 @@ function makeMaterials(profile: RiderProfile): CyclistMaterials {
       side: THREE.DoubleSide,
     }),
     glasses: new THREE.MeshStandardMaterial({ color: 0x141a20, roughness: 0.16, metalness: 0.6 }),
-    hair: new THREE.MeshStandardMaterial({ color: 0x2b2119, roughness: 0.92 }),
+    eyewear: new THREE.MeshStandardMaterial({
+      color: hex(profile.glassesColour),
+      roughness: 0.16,
+      metalness: 0.6,
+    }),
+    hair: new THREE.MeshStandardMaterial({ color: hex(profile.hairColour), roughness: 0.92 }),
+    beard: new THREE.MeshStandardMaterial({ color: hex(profile.beardColour), roughness: 0.92 }),
     black: new THREE.MeshStandardMaterial({ color: 0x14171c, roughness: 0.42, metalness: 0.4 }),
     tape: new THREE.MeshStandardMaterial({ color: 0x101318, roughness: 0.95, metalness: 0.02 }),
     chain: new THREE.MeshStandardMaterial({ color: 0x9099a3, roughness: 0.42, metalness: 0.6 }),
@@ -349,6 +366,24 @@ function unwrapJersey(geometry: THREE.BufferGeometry): void {
     const angle = z <= 0 ? Math.atan2(x, -z) : Math.atan2(x, z);
     const u = 0.5 - angle / Math.PI;
     uv.setXY(i, (z <= 0 ? 0 : 0.5) + u * 0.5, (y - box.min.y) / height);
+  }
+  uv.needsUpdate = true;
+}
+
+/**
+ * The sleeve samples the jersey picture as well: the front panel is wrapped
+ * round the arm, so a printed jersey has printed sleeves instead of plain
+ * ones. The picture is taken from the shoulder band of the panel, where the
+ * fabric continues from the torso.
+ */
+function unwrapSleeve(geometry: THREE.BufferGeometry): void {
+  const uv = geometry.getAttribute('uv') as THREE.BufferAttribute;
+  for (let i = 0; i < uv.count; i++) {
+    const u = uv.getX(i);
+    const v = uv.getY(i);
+    // The chest of the front picture, at about the fabric's own scale: solid
+    // cloth on any cut-out, where the shoulders' corners are not.
+    uv.setXY(i, 0.08 + u * 0.34, 0.45 + v * 0.35);
   }
   uv.needsUpdate = true;
 }
@@ -619,6 +654,10 @@ export class Cyclist {
   /** The modelled helmet, hidden while a downloaded one is worn. */
   private proceduralHelmet!: THREE.Group;
   private head!: THREE.Group;
+  private hairCap!: THREE.Mesh;
+  private hairNape!: THREE.Mesh;
+  private beardGroup!: THREE.Group;
+  private glassesGroup!: THREE.Group;
   private helmetHolder: THREE.Group | null = null;
 
   constructor(profile: RiderProfile = DEFAULT_RIDER) {
@@ -974,11 +1013,23 @@ export class Cyclist {
     mouth.position.set(0, -0.059, -0.094);
     mouth.rotation.x = 0.12;
     head.add(nose, mouth);
-    // Hair at the nape, the only part the helmet leaves showing from behind.
-    const hair = ball(0.055, materials.hair, 12);
-    hair.scale.set(0.78, 0.32, 0.5);
-    hair.position.set(0, -0.032, 0.052);
-    head.add(hair);
+    // Hair: a thin cap over the skull, plus the nape the helmet leaves showing
+    // from behind. The length slider stretches the nape down towards the neck
+    // and hides it when the rider is shaved.
+    // The cap covers the back and the sides only: a full cap pushed a band of
+    // hair out across the brow, under the helmet's rim.
+    const hairCap = new THREE.Mesh(
+      new THREE.SphereGeometry(1, 22, 14, 0, Math.PI, 0, Math.PI * 0.62),
+      materials.hair,
+    );
+    hairCap.scale.set(0.088, 0.106, 0.112);
+    hairCap.position.set(0, 0.001, 0.007);
+    const hairNape = ball(0.055, materials.hair, 12);
+    hairNape.scale.set(0.8, 0.32, 0.5);
+    hairNape.position.set(0, -0.032, 0.052);
+    head.add(hairCap, hairNape);
+    this.hairCap = hairCap;
+    this.hairNape = hairNape;
 
     // Helmet: a road shell, longer than it is wide, low over the ears and
     // tapering at the back, with a thin rim along its edge, dark vent slots and
@@ -1063,26 +1114,56 @@ export class Cyclist {
     buckle.position.set(0, -0.119, -0.052);
     helmet.add(buckle);
 
-    // Glasses: two lenses wrapped around the face, a bridge and the arms.
+    // Glasses: two lenses wrapped around the face, a bridge and the arms. They
+    // hang in their own group, so the rider can take them off.
+    const glasses = new THREE.Group();
+    this.glassesGroup = glasses;
+    head.add(glasses);
     for (const side of [-1, 1]) {
-      const lens = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.025, 0.01), materials.glasses);
+      const lens = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.025, 0.01), materials.eyewear);
       lens.position.set(side * 0.029, -0.002, -0.097);
       lens.rotation.y = -side * 0.38;
-      head.add(lens);
-      head.add(
+      glasses.add(lens);
+      glasses.add(
         tube(
           new THREE.Vector3(side * 0.056, 0.001, -0.09),
           new THREE.Vector3(side * 0.086, 0.006, 0.006),
           0.0034,
           0.0028,
-          materials.glasses,
+          materials.eyewear,
           6,
         ),
       );
     }
-    const bridge = new THREE.Mesh(new THREE.BoxGeometry(0.024, 0.007, 0.009), materials.glasses);
+    const bridge = new THREE.Mesh(new THREE.BoxGeometry(0.024, 0.007, 0.009), materials.eyewear);
     bridge.position.set(0, 0.004, -0.097);
-    head.add(bridge);
+    glasses.add(bridge);
+
+    // Beard: a chin and two jaw pieces, grown together by scaling the group
+    // from the chin down and hidden when the rider is clean shaven.
+    const beard = new THREE.Group();
+    this.beardGroup = beard;
+    head.add(beard);
+    // Every piece keeps its position and grows downwards from its own middle,
+    // so a full beard follows the jaw instead of hanging under the chin.
+    const addBeard = (
+      x: number,
+      y: number,
+      z: number,
+      sx: number,
+      sy: number,
+      sz: number,
+    ) => {
+      const piece = ball(1, materials.beard, 12);
+      piece.scale.set(sx, sy, sz);
+      piece.position.set(x, y, z);
+      piece.userData.height = sy;
+      beard.add(piece);
+    };
+    addBeard(0, -0.075, -0.05, 0.045, 0.028, 0.038);
+    addBeard(-0.047, -0.055, -0.02, 0.024, 0.032, 0.04);
+    addBeard(0.047, -0.055, -0.02, 0.024, 0.032, 0.04);
+    addBeard(0, -0.058, -0.086, 0.026, 0.008, 0.012);
 
     // Arms: shoulder -> elbow -> hand resting on the hoods. The bones are unit
     // limbs re-aimed every frame, so the hands stay on the bar when the rider
@@ -1105,7 +1186,8 @@ export class Cyclist {
       const sleeveEnd = shoulderSide.clone().lerp(elbow, 0.55);
       // Narrow shoulders and arms: a 5 cm sleeve over a 4 cm arm reads as a
       // cyclist, where the old 5,5 cm tube rounded the shoulder into a ball.
-      const sleeve = limb(0.05 * thickness, 0.05 * thickness, materials.jersey, 12);
+      const sleeve = limb(0.05 * thickness, 0.05 * thickness, materials.jerseySleeve, 12);
+      unwrapSleeve(sleeve.geometry);
       const upperArm = limb(0.042 * thickness, 0.036 * thickness, materials.skin, 12);
       const foreArm = limb(0.036 * thickness, 0.03 * thickness, materials.skin, 12);
       setLimb(sleeve, shoulderSide.clone().lerp(elbow, -0.18), sleeveEnd);
@@ -1175,6 +1257,31 @@ export class Cyclist {
     this.leanGroup.traverse((obj) => {
       if (obj instanceof THREE.Mesh) obj.castShadow = true;
     });
+    this.paintHead(this.profile);
+  }
+
+  /** Hair, beard and glasses: colour and length, repainted without a rebuild. */
+  private paintHead(profile: RiderProfile): void {
+    const hair = clamp(profile.hairLength / 100, 0, 1);
+    this.materials.hair.color.set(profile.hairColour);
+    this.hairCap.visible = hair > 0.02;
+    const nape = this.hairNape;
+    nape.visible = hair > 0.02;
+    nape.scale.set(0.8, 0.3 + 1.5 * hair, 0.5);
+    nape.position.set(0, -0.032 - 0.028 * hair, 0.052);
+
+    const beard = clamp(profile.beardLength / 100, 0, 1);
+    this.materials.beard.color.set(profile.beardColour);
+    this.beardGroup.visible = beard > 0.02;
+    // Each piece grows from its own top edge, not from the middle of the head.
+    const grow = 0.5 + 1.1 * beard;
+    for (const piece of this.beardGroup.children) {
+      const height = typeof piece.userData.height === 'number' ? piece.userData.height : 0.03;
+      piece.scale.y = height * grow;
+    }
+
+    this.materials.eyewear.color.set(profile.glassesColour);
+    this.glassesGroup.visible = profile.glasses;
   }
 
   /**
@@ -1191,13 +1298,17 @@ export class Cyclist {
     m.jersey.color.set(profile.jersey);
     // A downloaded jersey keeps its own image: only the plain shell follows the
     // colour picker, and the image is rebuilt with its base colour elsewhere.
-    if (!this.jerseyTexture) m.jerseyBody.color.set(profile.jersey);
+    if (!this.jerseyTexture) {
+      m.jerseyBody.color.set(profile.jersey);
+      m.jerseySleeve.color.set(profile.jersey);
+    }
     m.jerseyDark.color.copy(shade(profile.jersey, 0.5));
     m.shorts.color.set(profile.shorts);
     // Same for the socks: a downloaded picture keeps its own colours.
     if (!this.sockTexture) m.socks.color.set(profile.socks);
     m.sockBand.color.copy(shade(profile.socks, 0.4));
     m.shoe.color.set(profile.shoes);
+    this.paintHead(profile);
   }
 
   /**
@@ -1237,16 +1348,17 @@ export class Cyclist {
   }
 
   /**
-   * Paint downloaded front and back pictures on the torso. The texture is an
-   * atlas built elsewhere (the same picture for the ride and the preview); the
-   * sleeves and the chest band keep the plain jersey colour.
+   * Paint downloaded front and back pictures on the torso and the sleeves. The
+   * texture is an atlas built elsewhere (the same picture for the ride and the
+   * preview); the chest band keeps the plain jersey colour.
    */
   setJerseyTexture(texture: THREE.Texture | null): void {
     this.jerseyTexture = texture;
-    const body = this.materials.jerseyBody;
-    body.map = texture;
-    body.color.set(texture ? '#ffffff' : this.profile.jersey);
-    body.needsUpdate = true;
+    for (const material of [this.materials.jerseyBody, this.materials.jerseySleeve]) {
+      material.map = texture;
+      material.color.set(texture ? '#ffffff' : this.profile.jersey);
+      material.needsUpdate = true;
+    }
     // The drawn band and pockets are part of the plain jersey: over a
     // downloaded design they would cut across the picture.
     if (this.chestBand) this.chestBand.visible = texture === null;

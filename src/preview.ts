@@ -7,11 +7,22 @@ import * as THREE from 'three';
 import { Cyclist } from './cyclist';
 import { bodyScale, RiderProfile } from './rider';
 
-/** Changes with every colour field, so a drag never repaints for nothing. */
+/** Changes with every field a repaint handles, so a drag never repaints for nothing. */
 function colourKey(profile: RiderProfile): string {
-  return [profile.jersey, profile.shorts, profile.socks, profile.shoes, profile.frame, profile.rim].join(
-    '|',
-  );
+  return [
+    profile.jersey,
+    profile.shorts,
+    profile.socks,
+    profile.shoes,
+    profile.frame,
+    profile.rim,
+    profile.hairColour,
+    profile.hairLength,
+    profile.beardColour,
+    profile.beardLength,
+    profile.glassesColour,
+    profile.glasses,
+  ].join('|');
 }
 
 export class RiderPreview {

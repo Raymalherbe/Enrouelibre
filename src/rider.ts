@@ -34,6 +34,15 @@ export interface RiderProfile {
   frame: string;
   /** Rims and spokes. */
   rim: string;
+  /** Hair at the nape, 0 (rasé) to 100 (long); and its colour. */
+  hairLength: number;
+  hairColour: string;
+  /** Beard, 0 (rasé de près) to 100 (barbe pleine); and its colour. */
+  beardLength: number;
+  beardColour: string;
+  /** Sunglasses, worn or not, and their frame colour. */
+  glasses: boolean;
+  glassesColour: string;
   wheelSize: string;
   /** Rim height in millimetres: a shallow climbing rim to a deep aero one. */
   rimDepthMm: number;
@@ -50,6 +59,12 @@ export const DEFAULT_RIDER: RiderProfile = {
   shoes: '#e6e9ee',
   frame: '#e7eaee',
   rim: '#20242a',
+  hairLength: 40,
+  hairColour: '#2b2119',
+  beardLength: 0,
+  beardColour: '#2b2119',
+  glasses: true,
+  glassesColour: '#141a20',
   wheelSize: '700x25',
   rimDepthMm: 45,
 };
@@ -88,6 +103,12 @@ export function normalizeRider(raw: Partial<RiderProfile> | null | undefined): R
     shoes: hexColour(source.shoes, DEFAULT_RIDER.shoes),
     frame: hexColour(source.frame, DEFAULT_RIDER.frame),
     rim: hexColour(source.rim, DEFAULT_RIDER.rim),
+    hairLength: number(source.hairLength, DEFAULT_RIDER.hairLength, 0, 100),
+    hairColour: hexColour(source.hairColour, DEFAULT_RIDER.hairColour),
+    beardLength: number(source.beardLength, DEFAULT_RIDER.beardLength, 0, 100),
+    beardColour: hexColour(source.beardColour, DEFAULT_RIDER.beardColour),
+    glasses: typeof source.glasses === 'boolean' ? source.glasses : DEFAULT_RIDER.glasses,
+    glassesColour: hexColour(source.glassesColour, DEFAULT_RIDER.glassesColour),
     wheelSize,
     rimDepthMm: number(source.rimDepthMm, DEFAULT_RIDER.rimDepthMm, 15, 65),
   };

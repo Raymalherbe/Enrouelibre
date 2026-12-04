@@ -286,6 +286,14 @@ export class Ui {
   private rdRim = must<HTMLInputElement>('rd-rim');
   private rdRimDepth = must<HTMLInputElement>('rd-rimdepth');
   private rdRimDepthVal = must('rd-rimdepth-val');
+  private rdHairColour = must<HTMLInputElement>('rd-hair-colour');
+  private rdHairLength = must<HTMLInputElement>('rd-hair-length');
+  private rdHairLengthVal = must('rd-hair-length-val');
+  private rdBeardColour = must<HTMLInputElement>('rd-beard-colour');
+  private rdBeardLength = must<HTMLInputElement>('rd-beard-length');
+  private rdBeardLengthVal = must('rd-beard-length-val');
+  private rdGlasses = must<HTMLInputElement>('rd-glasses');
+  private rdGlassesColour = must<HTMLInputElement>('rd-glasses-colour');
   private rdFtp = must<HTMLInputElement>('rd-ftp');
   private rdFtpVal = must('rd-ftp-val');
   private rdFcMax = must<HTMLInputElement>('rd-fcmax');
@@ -927,6 +935,18 @@ export class Ui {
       this.rdRimDepthVal.textContent = this.rdRimDepth.value;
       update();
     });
+    this.rdHairLength.addEventListener('input', () => {
+      this.rdHairLengthVal.textContent = this.rdHairLength.value;
+      update();
+    });
+    this.rdBeardLength.addEventListener('input', () => {
+      this.rdBeardLengthVal.textContent = this.rdBeardLength.value;
+      update();
+    });
+    this.rdGlasses.addEventListener('change', update);
+    for (const input of [this.rdHairColour, this.rdBeardColour, this.rdGlassesColour]) {
+      input.addEventListener('input', update);
+    }
     for (const input of [
       this.rdJersey,
       this.rdShorts,
@@ -1013,6 +1033,12 @@ export class Ui {
       shoes: this.rdShoes.value,
       frame: this.rdFrame.value,
       rim: this.rdRim.value,
+      hairLength: Number(this.rdHairLength.value),
+      hairColour: this.rdHairColour.value,
+      beardLength: Number(this.rdBeardLength.value),
+      beardColour: this.rdBeardColour.value,
+      glasses: this.rdGlasses.checked,
+      glassesColour: this.rdGlassesColour.value,
       wheelSize: this.wheelSize,
       rimDepthMm: Number(this.rdRimDepth.value),
     };
@@ -1037,6 +1063,14 @@ export class Ui {
     this.rdRim.value = profile.rim;
     this.rdRimDepth.value = String(profile.rimDepthMm);
     this.rdRimDepthVal.textContent = String(profile.rimDepthMm);
+    this.rdHairLength.value = String(profile.hairLength);
+    this.rdHairLengthVal.textContent = String(profile.hairLength);
+    this.rdHairColour.value = profile.hairColour;
+    this.rdBeardLength.value = String(profile.beardLength);
+    this.rdBeardLengthVal.textContent = String(profile.beardLength);
+    this.rdBeardColour.value = profile.beardColour;
+    this.rdGlasses.checked = profile.glasses;
+    this.rdGlassesColour.value = profile.glassesColour;
     this.paintZones(profile.fcMax);
     this.paintDressing();
   }

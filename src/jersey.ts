@@ -23,7 +23,7 @@ export interface JerseyRecord {
   back: JerseyImage | null;
   /** Read the background colours on the border of the picture and clear them. */
   cutBackground: boolean;
-  /** 1 fits the cut-out jersey in its panel, more zooms in. */
+  /** 1 fits the cut-out jersey in its panel, more zooms in (up to 400 %). */
   zoom: number;
   /** Vertical offset of the picture, as a fraction of the panel height. */
   shift: number;
@@ -52,9 +52,10 @@ const STORE = 'jersey';
 const KEY = 'kit';
 const WARDROBE_KEY = 'wardrobe';
 /**
- * Pictures are shrunk before they are kept. The torso panel is 512 px, and the
- * framing sliders top out at 180 %, so 1024 px on the long side is all the
- * texture can use: a phone photo of 4000 px only costs storage.
+ * Pictures are shrunk before they are kept. The torso panel is 512 px and the
+ * framing sliders top out at 400 %, so 1024 px on the long side still leaves
+ * room to zoom into a small cut-out: a phone photo of 4000 px only costs
+ * storage.
  */
 const MAX_SIDE = 1024;
 /** Under this, a picture is kept as it came, whatever its pixel size. */
@@ -92,7 +93,7 @@ export function normalizeJersey(raw: Partial<JerseyRecord> | null | undefined): 
       typeof raw.cutBackground === 'boolean'
         ? raw.cutBackground
         : legacy?.cutBackground !== false,
-    zoom: bounded(raw.zoom ?? legacy?.zoom, 1, 0.6, 1.8),
+    zoom: bounded(raw.zoom ?? legacy?.zoom, 1, 0.6, 4),
     shift: bounded(raw.shift ?? legacy?.shift, 0, -0.2, 0.2),
   };
   return record.front || record.back ? record : null;
