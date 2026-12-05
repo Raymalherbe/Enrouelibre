@@ -188,6 +188,8 @@ export interface UiHandlers {
   onSummaryClose(): void;
   /** Télécharger la sortie en fichier Garmin (.tcx). */
   onSummaryDownload(): void;
+  /** Télécharger la sortie en fichier Garmin (.fit), en vélo virtuel. */
+  onSummaryDownloadFit(): void;
   onPowerDelta(delta: number): void;
   onPower(value: number): void;
   onTargetSpeed(value: number): void;
@@ -556,6 +558,9 @@ export class Ui {
     must('btn-ride-quit').addEventListener('click', () => this.handlers.onRideQuit());
     must('summary-close').addEventListener('click', () => this.handlers.onSummaryClose());
     must('summary-download').addEventListener('click', () => this.handlers.onSummaryDownload());
+    must('summary-download-fit').addEventListener('click', () =>
+      this.handlers.onSummaryDownloadFit(),
+    );
   }
 
   /** Pause : la feuille dit où en est la balade, et propose reprendre ou sortir. */

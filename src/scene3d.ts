@@ -390,7 +390,7 @@ export class Scene3D {
     this.cyclist.setSockTexture(texture);
   }
 
-  update(dt: number, pose: RidePose, running: boolean): void {
+  update(dt: number, pose: RidePose, running: boolean, footDown = false): void {
     // The road ribbon is drawn above the DEM: the wheels stand on the asphalt,
     // not on the terrain the asphalt hides.
     const y = pose.altitude + ROAD_LIFT + 0.004;
@@ -404,6 +404,7 @@ export class Scene3D {
       Math.atan(pose.grade / 100),
       standTarget(pose.grade, pose.power),
       !pose.coasting,
+      footDown,
     );
 
     this.shadowPlane.position.set(pose.x, y, pose.z);

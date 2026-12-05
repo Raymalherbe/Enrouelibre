@@ -640,6 +640,8 @@ export class Cyclist {
   private upper = new THREE.Group();
   private arms: ArmBone[] = [];
   private stand = 0;
+  /** Foot down: 0 clipped in, 1 stopped with a foot on the road. */
+  private planted = 0;
 
   private thighs: THREE.Mesh[] = [];
   private thighLows: THREE.Mesh[] = [];
@@ -1459,6 +1461,8 @@ export class Cyclist {
    * @param standTarget 0 sitting, 1 out of the saddle
    * @param pedalling false when coasting: the cranks stand still while the
    *   wheels keep turning, as a freewheel does
+   * @param footDown true when the rider is stopped: a foot comes off the pedal
+   *   and stands on the road, the other one stays clipped in
    */
   update(
     dt: number,
@@ -1468,6 +1472,7 @@ export class Cyclist {
     pitch: number,
     standTarget = 0,
     pedalling = true,
+    footDown = false,
   ): void {
     this.distance = distance;
 
@@ -1488,6 +1493,7 @@ export class Cyclist {
     // Out of the saddle: the hips lift over the pedals, the body rocks with each
     // pedal stroke and the bike sways the other way.
     this.stand = damp(this.stand, clamp(standTarget, 0, 1), 2.5, dt);
+    this.planted = damp(this.planted, footDown ? 1 : 0, 3.2, dt);
     const rock = Math.sin(crankAngle) * 0.1 * this.stand;
     const lift = 0.07 * this.stand;
     const forward = 0.03 * this.stand;
@@ -1540,6 +1546,10 @@ export class Cyclist {
 
       // Ankle above the pedal axle, the ball of the foot over it.
       const foot = new THREE.Vector3(pedalX, pedalY + 0.077, pedalZ + 0.035);
+      // Stopped: the right foot leaves its pedal and reaches for the road, the
+      // left one stays clipped in on its crank.
+      const planted = i === 1 ? this.planted : 0;
+      if (planted > 0.001) foot.lerp(new THREE.Vector3(side * 0.17, 0.09, 0.07), planted);
       const hip = bodyPoint(
         new THREE.Vector3(side * 0.092, this.hip.y - 0.02, this.hip.z - 0.02),
       );
@@ -1558,7 +1568,18 @@ export class Cyclist {
       setLimb(this.socks[i], foot, sockTop, this.thickness);
       setLimb(this.sockBands[i], sockTop, bandTop, this.thickness);
 
-      this.shoes[i].position.set(pedalX, pedalY, pedalZ);
+      if (planted > 0.001) {
+        this.shoes[i].position.lerpVectors(
+          new THREE.Vector3(pedalX, pedalY, pedalZ),
+          new THREE.Vector3(side * 0.17, 0.012, 0.06),
+          planted,
+        );
+        // Toe down on the road, heel a little up, like a rider at a red light.
+        this.shoes[i].rotation.x = -0.18 * planted;
+      } else {
+        this.shoes[i].position.set(pedalX, pedalY, pedalZ);
+        this.shoes[i].rotation.x = 0;
+      }
     }
   }
 

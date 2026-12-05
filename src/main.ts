@@ -63,6 +63,7 @@ import {
 } from './jersey';
 import { MapView } from './map2d';
 import { tcxFileName, toTcx } from './tcx';
+import { fitFileName, toFit } from './fit';
 import { RiderPreview } from './preview';
 import {
   BIKE_MASS_KG,
@@ -237,6 +238,7 @@ function boot(): void {
       quitRide();
     },
     onSummaryDownload: () => downloadTcx(),
+    onSummaryDownloadFit: () => downloadFit(),
     onPowerDelta: (delta) => {
       physics.adjustPower(delta);
       ui.setPower(physics.power);
@@ -675,7 +677,11 @@ function loop(): void {
   freewheel.update(physics.speed, physics.running && physics.coasting);
 
   scene.setDistance(physics.distance);
-  scene.update(dt, pose, physics.running);
+  // No watts or no cadence, with the bike at a standstill: the cyclist has
+  // stopped and puts a foot on the road.
+  const footDown =
+    physics.running && (physics.power <= 0 || physics.cadence < 1) && physics.speed < 1.5;
+  scene.update(dt, pose, physics.running, footDown);
   scene.render();
 
   const now = performance.now();
@@ -1900,6 +1906,32 @@ function downloadTcx(): void {
   link.click();
   window.setTimeout(() => URL.revokeObjectURL(url), 4000);
   ui.toast('Sortie « En roue libre » téléchargée (.tcx).', 4000);
+}
+
+/** The same ride as a FIT: the only file Garmin files under « Vélo virtuel ». */
+function downloadFit(): void {
+  const t = physics.telemetry();
+  const start = rideTrack.points[0]?.time ?? Date.now();
+  const bytes = toFit({
+    points: rideTrack.points,
+    start,
+    duration: t.time,
+    distance: t.distance,
+    elevationGain: t.elevationGain,
+    avgPower: t.avgPower,
+    maxPower: physics.maxPower,
+    avgCadence: t.avgCadence,
+    maxCadence: physics.maxCadence,
+    maxSpeed: physics.maxSpeed,
+  });
+  const blob = new Blob([bytes.buffer as ArrayBuffer], { type: 'application/vnd.garmin.fit' });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = fitFileName(start);
+  link.click();
+  window.setTimeout(() => URL.revokeObjectURL(url), 4000);
+  ui.toast('Sortie « En roue libre » téléchargée (.fit, vélo virtuel).', 4000);
 }
 
 function quitRide(): void {

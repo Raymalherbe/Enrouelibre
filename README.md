@@ -207,21 +207,26 @@ les statistiques (durée, distance, D+, vitesses, puissances et cadences
 moyennes et maximales, pente et altitude moyennes) et, si une séance était
 chargée, le **détail bloc par bloc** : ce qui était demandé, le temps réellement
 roulé et la puissance moyenne de chaque bloc, coché quand il est allé au bout.
-Le bouton **« Télécharger pour Garmin (.tcx) »** écrit une **sortie virtuelle
-« En roue libre »** : un fichier TCX (Training Center Database v2) avec la
-trace, l'altitude, la cadence et les watts point par point, que Garmin Connect
-importe comme une activité (Activités → Importer une activité).
+Deux boutons écrivent la **sortie virtuelle « En roue libre »**, avec la trace,
+l'altitude, la cadence et les watts point par point :
 
-Le TCX ne sait pas décrire un **type** d'activité : `Sport` n'accepte que
-`Running`, `Biking` ou `Other`. Garmin Connect crée donc une activité **Vélo**,
-et la mention « En roue libre — sortie virtuelle » reste dans les **notes** et
-le nom de l'application source. Pour que Garmin la classe elle-même en **Vélo
-virtuel**, il faut un fichier **FIT** dont le sous-sport est `virtual_activity`
-(58) ; le type se change aussi à la main dans Garmin Connect (⚙ → Modifier →
-Type d'activité).
+- **« Télécharger pour Garmin (.fit — vélo virtuel) »** : un fichier **FIT**
+  dont le sport est `cycling` et le sous-sport `virtual_activity` (58). Garmin
+  Connect le classe tout seul en **Vélo virtuel**, avec l'icône et le type
+  d'activité correspondants.
+- **« Télécharger pour Garmin (.tcx) »** : un fichier **TCX** (Training Center
+  Database v2). Le TCX ne sait pas décrire un type : `Sport` n'accepte que
+  `Running`, `Biking` ou `Other`. Garmin Connect crée donc une activité
+  **Vélo**, et la mention « En roue libre — sortie virtuelle » reste dans les
+  **notes** ; le type se change à la main (⚙ → Modifier → Type d'activité).
+
+Les deux s'importent dans Garmin Connect par *Activités → Importer une
+activité*.
 
 **À puissance 0 (ou cadence 0 sur un home trainer), le cycliste ne pédale
-plus** : les manivelles s'arrêtent, les roues continuent. Le vélo roule alors sur
+plus** : les manivelles s'arrêtent, les roues continuent. Arrêté (et au départ
+de la balade), il **pose le pied droit au sol** et garde l'autre pied dans la
+pédale ; dès que la cadence repart, il réenclenche et se remet en route. Le vélo roule alors sur
 son élan, avec la seule topographie et le poids du cycliste (poids + vélo +
 équipement) : il part en descente, meurt dans la montée, s'arrête sur le plat,
 l'air et le frottement des pneus freinant le tout. C'est le moment où l'on
