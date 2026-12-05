@@ -212,6 +212,14 @@ Le bouton **« Télécharger pour Garmin (.tcx) »** écrit une **sortie virtuel
 trace, l'altitude, la cadence et les watts point par point, que Garmin Connect
 importe comme une activité (Activités → Importer une activité).
 
+Le TCX ne sait pas décrire un **type** d'activité : `Sport` n'accepte que
+`Running`, `Biking` ou `Other`. Garmin Connect crée donc une activité **Vélo**,
+et la mention « En roue libre — sortie virtuelle » reste dans les **notes** et
+le nom de l'application source. Pour que Garmin la classe elle-même en **Vélo
+virtuel**, il faut un fichier **FIT** dont le sous-sport est `virtual_activity`
+(58) ; le type se change aussi à la main dans Garmin Connect (⚙ → Modifier →
+Type d'activité).
+
 **À puissance 0 (ou cadence 0 sur un home trainer), le cycliste ne pédale
 plus** : les manivelles s'arrêtent, les roues continuent. Le vélo roule alors sur
 son élan, avec la seule topographie et le poids du cycliste (poids + vélo +

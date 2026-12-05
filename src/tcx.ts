@@ -104,6 +104,10 @@ export function toTcx(ride: TcxRide): string {
   lines.push('          </ns3:LX>');
   lines.push('        </Extensions>');
   lines.push('      </Lap>');
+  // The schema fixes the order of an Activity: Id, Lap, Notes, Training,
+  // Creator, Extensions. Notes before Creator, or a strict reader (Garmin
+  // Connect among them) rejects the whole file.
+  lines.push(`      <Notes>${escapeXml(ride.name)} — sortie virtuelle</Notes>`);
   lines.push('      <Creator xsi:type="Device_t">');
   lines.push(`        <Name>${escapeXml(TCX_CREATOR)}</Name>`);
   lines.push('        <UnitId>0</UnitId>');
@@ -113,7 +117,6 @@ export function toTcx(ride: TcxRide): string {
   lines.push('          <VersionMinor>0</VersionMinor>');
   lines.push('        </Version>');
   lines.push('      </Creator>');
-  lines.push(`      <Notes>${escapeXml(ride.name)} — sortie virtuelle</Notes>`);
   lines.push('    </Activity>');
   lines.push('  </Activities>');
   lines.push('</TrainingCenterDatabase>');
