@@ -7,6 +7,9 @@
 // Written by hand like the TCX — the whole format used here is the file header,
 // one definition and one data message per message type, and a CRC. No
 // dependency, and a ride stays small enough to send from a phone.
+//
+// Each message type is described once, as a layout of fields (number and type),
+// and every data message then carries only its values, in that order.
 
 import { TrackPoint } from './gpx';
 import { haversine } from './geo';
@@ -44,8 +47,10 @@ const BASE_UINT32Z = 0x8c;
 interface Field {
   num: number;
   type: number;
-  value: number;
 }
+
+/** The fields of one message, in the order its values are given to `write`. */
+type Layout = readonly Field[];
 
 /** Bytes on the wire: the low nibble of a base type is not its size. */
 const BASE_SIZE: Record<number, number> = {
@@ -64,6 +69,8 @@ function sizeOf(type: number): number {
 /** Little-endian data records, with a definition before each first message. */
 class FitData {
   readonly bytes: number[] = [];
+  /** Width in bytes of each field, in definition order, per local handle. */
+  private readonly widths = new Map<number, number[]>();
 
   private u16(value: number): void {
     this.bytes.push(value & 0xff, (value >>> 8) & 0xff);
@@ -78,29 +85,31 @@ class FitData {
    * A definition message: the field list the following data messages carry.
    * `local` is the handle those messages use, one per message type.
    */
-  define(local: number, global: number, fields: readonly Field[]): void {
+  define(local: number, global: number, layout: Layout): void {
     this.bytes.push(0x40 | local, 0, 0);
     this.u16(global);
-    this.bytes.push(fields.length);
-    for (const field of fields) this.bytes.push(field.num, sizeOf(field.type), field.type);
+    this.bytes.push(layout.length);
+    const widths: number[] = [];
+    for (const field of layout) {
+      const width = sizeOf(field.type);
+      widths.push(width);
+      this.bytes.push(field.num, width, field.type);
+    }
+    this.widths.set(local, widths);
   }
 
-  /** A data message, in the field order of its definition. */
-  write(local: number, fields: readonly Field[]): void {
+  /** A data message: one value per field of its layout, in that order. */
+  write(local: number, values: readonly number[]): void {
     this.bytes.push(local);
-    for (const field of fields) {
-      const value = Math.round(field.value);
-      switch (sizeOf(field.type)) {
-        case 1:
-          this.bytes.push(value & 0xff);
-          break;
-        case 2:
-          this.u16(value & 0xffff);
-          break;
-        default:
-          this.u32(value);
-      }
-    }
+    const widths = this.widths.get(local) ?? [];
+    for (let i = 0; i < widths.length; i++) this.put(widths[i], Math.round(values[i]));
+  }
+
+  /** A value on the wire, in the width its field was defined with. */
+  private put(width: number, value: number): void {
+    if (width === 1) this.bytes.push(value & 0xff);
+    else if (width === 2) this.u16(value & 0xffff);
+    else this.u32(value);
   }
 }
 
@@ -149,6 +158,91 @@ function clampUint(value: number, max: number): number {
   return Math.max(0, Math.min(max, Math.round(value)));
 }
 
+// ------------------------------------------------------------------ messages
+
+/** `file_id`: what this file is, and which device wrote it. */
+const FILE_ID: Layout = [
+  { num: 0, type: BASE_ENUM }, // type: activity
+  { num: 1, type: BASE_UINT16 }, // manufacturer
+  { num: 2, type: BASE_UINT16 }, // product
+  { num: 3, type: BASE_UINT32Z }, // serial number
+  { num: 4, type: BASE_UINT32 }, // time created
+];
+
+/** `record`: one tracked point, with the watts and cadence of that moment. */
+const RECORD: Layout = [
+  { num: 253, type: BASE_UINT32 }, // timestamp
+  { num: 0, type: BASE_SINT32 }, // latitude, semicircles
+  { num: 1, type: BASE_SINT32 }, // longitude, semicircles
+  { num: 2, type: BASE_UINT16 }, // altitude, fifths of a metre offset by 500 m
+  { num: 5, type: BASE_UINT32 }, // distance, centimetres
+  { num: 4, type: BASE_UINT8 }, // cadence, rpm
+  { num: 7, type: BASE_UINT16 }, // power, watts
+];
+
+/** `lap`: the whole ride as one closed lap. */
+const LAP: Layout = [
+  { num: 253, type: BASE_UINT32 }, // timestamp
+  { num: 0, type: BASE_ENUM }, // event
+  { num: 1, type: BASE_ENUM }, // event type
+  { num: 2, type: BASE_UINT32 }, // start time
+  { num: 3, type: BASE_SINT32 }, // start latitude
+  { num: 4, type: BASE_SINT32 }, // start longitude
+  { num: 5, type: BASE_SINT32 }, // end latitude
+  { num: 6, type: BASE_SINT32 }, // end longitude
+  { num: 7, type: BASE_UINT32 }, // total elapsed time, ms
+  { num: 8, type: BASE_UINT32 }, // total timer time, ms
+  { num: 9, type: BASE_UINT32 }, // total distance, centimetres
+  { num: 10, type: BASE_UINT32 }, // total cycles
+  { num: 11, type: BASE_UINT16 }, // total calories
+  { num: 13, type: BASE_UINT16 }, // average speed, mm/s
+  { num: 14, type: BASE_UINT16 }, // maximum speed, mm/s
+  { num: 17, type: BASE_UINT8 }, // average cadence
+  { num: 18, type: BASE_UINT8 }, // maximum cadence
+  { num: 19, type: BASE_UINT16 }, // average power
+  { num: 20, type: BASE_UINT16 }, // maximum power
+  { num: 21, type: BASE_UINT16 }, // total ascent, metres
+  { num: 24, type: BASE_ENUM }, // lap trigger
+  { num: 25, type: BASE_ENUM }, // sport
+];
+
+/** `session`: the lap again, plus the sport and the sub-sport Garmin files it by. */
+const SESSION: Layout = [
+  { num: 253, type: BASE_UINT32 }, // timestamp
+  { num: 0, type: BASE_ENUM }, // event
+  { num: 1, type: BASE_ENUM }, // event type
+  { num: 2, type: BASE_UINT32 }, // start time
+  { num: 3, type: BASE_SINT32 }, // start latitude
+  { num: 4, type: BASE_SINT32 }, // start longitude
+  { num: 5, type: BASE_ENUM }, // sport
+  { num: 6, type: BASE_ENUM }, // sub-sport
+  { num: 7, type: BASE_UINT32 }, // total elapsed time, ms
+  { num: 8, type: BASE_UINT32 }, // total timer time, ms
+  { num: 9, type: BASE_UINT32 }, // total distance, centimetres
+  { num: 10, type: BASE_UINT32 }, // total cycles
+  { num: 11, type: BASE_UINT16 }, // total calories
+  { num: 14, type: BASE_UINT16 }, // average speed, mm/s
+  { num: 15, type: BASE_UINT16 }, // maximum speed, mm/s
+  { num: 18, type: BASE_UINT8 }, // average cadence
+  { num: 19, type: BASE_UINT8 }, // maximum cadence
+  { num: 20, type: BASE_UINT16 }, // average power
+  { num: 21, type: BASE_UINT16 }, // maximum power
+  { num: 22, type: BASE_UINT16 }, // total ascent, metres
+  { num: 25, type: BASE_UINT16 }, // first lap index
+  { num: 26, type: BASE_UINT16 }, // number of laps
+];
+
+/** `activity`: which sessions this file holds, and the local clock of the ride. */
+const ACTIVITY: Layout = [
+  { num: 253, type: BASE_UINT32 }, // timestamp
+  { num: 0, type: BASE_UINT32 }, // total timer time, ms
+  { num: 1, type: BASE_UINT16 }, // number of sessions
+  { num: 2, type: BASE_ENUM }, // activity
+  { num: 3, type: BASE_ENUM }, // event
+  { num: 4, type: BASE_ENUM }, // event type
+  { num: 5, type: BASE_UINT32 }, // local timestamp
+];
+
 /**
  * The whole ride as a FIT activity: one lap, one session, the sub-sport
  * `virtual_activity`, and a record every few metres with its watts and cadence.
@@ -167,31 +261,17 @@ export function toFit(ride: FitRide): Uint8Array {
   const data = new FitData();
 
   // --- file_id: this file is an activity --------------------------------
-  data.define(0, 0, [
-    { num: 0, type: BASE_ENUM, value: 0 },
-    { num: 1, type: BASE_UINT16, value: 0 },
-    { num: 2, type: BASE_UINT16, value: 0 },
-    { num: 3, type: BASE_UINT32Z, value: 0 },
-    { num: 4, type: BASE_UINT32, value: 0 },
-  ]);
+  data.define(0, 0, FILE_ID);
   data.write(0, [
-    { num: 0, type: BASE_ENUM, value: 4 }, // activity
-    { num: 1, type: BASE_UINT16, value: 255 }, // development: no vendor id needed
-    { num: 2, type: BASE_UINT16, value: 0 },
-    { num: 3, type: BASE_UINT32Z, value: 0x00000001 },
-    { num: 4, type: BASE_UINT32, value: setTimestamp(startMs) },
+    4, // type: activity
+    255, // manufacturer: development, no vendor id needed
+    0, // product
+    0x00000001, // serial number
+    setTimestamp(startMs), // time created
   ]);
 
   // --- record: one per tracked point ------------------------------------
-  data.define(1, 20, [
-    { num: 253, type: BASE_UINT32, value: 0 },
-    { num: 0, type: BASE_SINT32, value: 0 },
-    { num: 1, type: BASE_SINT32, value: 0 },
-    { num: 2, type: BASE_UINT16, value: 0 },
-    { num: 5, type: BASE_UINT32, value: 0 },
-    { num: 4, type: BASE_UINT8, value: 0 },
-    { num: 7, type: BASE_UINT16, value: 0 },
-  ]);
+  data.define(1, 20, RECORD);
   let ridden = 0;
   let previous: TrackPoint | null = null;
   for (const point of points) {
@@ -199,14 +279,14 @@ export function toFit(ride: FitRide): Uint8Array {
     if (previous) ridden += haversine(previous, point);
     previous = point;
     data.write(1, [
-      { num: 253, type: BASE_UINT32, value: setTimestamp(point.time) },
-      { num: 0, type: BASE_SINT32, value: semicircles(point.lat) },
-      { num: 1, type: BASE_SINT32, value: semicircles(point.lon) },
-      { num: 2, type: BASE_UINT16, value: clampUint(altitudeFifths(point.ele), 0xffff) },
-      { num: 5, type: BASE_UINT32, value: clampUint(ridden * 100, 0xfffffffe) },
+      setTimestamp(point.time),
+      semicircles(point.lat),
+      semicircles(point.lon),
+      clampUint(altitudeFifths(point.ele), 0xffff),
+      clampUint(ridden * 100, 0xfffffffe),
       // 0xff / 0xffff are FIT's « no value » for those two widths.
-      { num: 4, type: BASE_UINT8, value: point.cadence === undefined ? 0xff : point.cadence },
-      { num: 7, type: BASE_UINT16, value: point.power === undefined ? 0xffff : point.power },
+      point.cadence === undefined ? 0xff : point.cadence,
+      point.power === undefined ? 0xffff : point.power,
     ]);
   }
 
@@ -220,80 +300,75 @@ export function toFit(ride: FitRide): Uint8Array {
   const kcal = clampUint(calories(ride.avgPower, durationMs / 1000), 0xffff);
   const cycles = clampUint((ride.avgCadence * durationMs) / 1000 / 60, 0xfffffffe);
 
+  const distance = clampUint(totalMetres * 100, 0xfffffffe);
+
   // --- lap ---------------------------------------------------------------
-  const lapFields = (): Field[] => [
-    { num: 253, type: BASE_UINT32, value: setTimestamp(endMs) },
-    { num: 0, type: BASE_ENUM, value: 9 }, // lap
-    { num: 1, type: BASE_ENUM, value: 1 }, // stop: the lap is closed
-    { num: 2, type: BASE_UINT32, value: setTimestamp(startMs) },
-    { num: 3, type: BASE_SINT32, value: startLat },
-    { num: 4, type: BASE_SINT32, value: startLon },
-    { num: 5, type: BASE_SINT32, value: endLat },
-    { num: 6, type: BASE_SINT32, value: endLon },
-    { num: 7, type: BASE_UINT32, value: durationMs },
-    { num: 8, type: BASE_UINT32, value: durationMs },
-    { num: 9, type: BASE_UINT32, value: clampUint(totalMetres * 100, 0xfffffffe) },
-    { num: 10, type: BASE_UINT32, value: cycles },
-    { num: 11, type: BASE_UINT16, value: kcal },
-    { num: 13, type: BASE_UINT16, value: clampUint(avgSpeed, 0xffff) },
-    { num: 14, type: BASE_UINT16, value: clampUint(maxSpeed, 0xffff) },
-    { num: 17, type: BASE_UINT8, value: clampUint(ride.avgCadence, 0xff) },
-    { num: 18, type: BASE_UINT8, value: clampUint(ride.maxCadence, 0xff) },
-    { num: 19, type: BASE_UINT16, value: clampUint(ride.avgPower, 0xffff) },
-    { num: 20, type: BASE_UINT16, value: clampUint(ride.maxPower, 0xffff) },
-    { num: 21, type: BASE_UINT16, value: ascent },
-    { num: 24, type: BASE_ENUM, value: 0 }, // lap trigger: manual
-    { num: 25, type: BASE_ENUM, value: RECORD_SPORT_CYCLING },
-  ];
-  data.define(2, 19, lapFields());
-  data.write(2, lapFields());
+  data.define(2, 19, LAP);
+  data.write(2, [
+    setTimestamp(endMs),
+    9, // event: lap
+    1, // event type: stop, the lap is closed
+    setTimestamp(startMs),
+    startLat,
+    startLon,
+    endLat,
+    endLon,
+    durationMs,
+    durationMs,
+    distance,
+    cycles,
+    kcal,
+    clampUint(avgSpeed, 0xffff),
+    clampUint(maxSpeed, 0xffff),
+    clampUint(ride.avgCadence, 0xff),
+    clampUint(ride.maxCadence, 0xff),
+    clampUint(ride.avgPower, 0xffff),
+    clampUint(ride.maxPower, 0xffff),
+    ascent,
+    0, // lap trigger: manual
+    RECORD_SPORT_CYCLING,
+  ]);
 
   // --- session -----------------------------------------------------------
-  const sessionFields = (): Field[] => [
-    { num: 253, type: BASE_UINT32, value: setTimestamp(endMs) },
-    { num: 0, type: BASE_ENUM, value: 8 }, // session
-    { num: 1, type: BASE_ENUM, value: 1 }, // stop: the session is closed
-    { num: 2, type: BASE_UINT32, value: setTimestamp(startMs) },
-    { num: 3, type: BASE_SINT32, value: startLat },
-    { num: 4, type: BASE_SINT32, value: startLon },
-    { num: 5, type: BASE_ENUM, value: RECORD_SPORT_CYCLING },
-    { num: 6, type: BASE_ENUM, value: SUB_SPORT_VIRTUAL_ACTIVITY },
-    { num: 7, type: BASE_UINT32, value: durationMs },
-    { num: 8, type: BASE_UINT32, value: durationMs },
-    { num: 9, type: BASE_UINT32, value: clampUint(totalMetres * 100, 0xfffffffe) },
-    { num: 10, type: BASE_UINT32, value: cycles },
-    { num: 11, type: BASE_UINT16, value: kcal },
-    { num: 14, type: BASE_UINT16, value: clampUint(avgSpeed, 0xffff) },
-    { num: 15, type: BASE_UINT16, value: clampUint(maxSpeed, 0xffff) },
-    { num: 18, type: BASE_UINT8, value: clampUint(ride.avgCadence, 0xff) },
-    { num: 19, type: BASE_UINT8, value: clampUint(ride.maxCadence, 0xff) },
-    { num: 20, type: BASE_UINT16, value: clampUint(ride.avgPower, 0xffff) },
-    { num: 21, type: BASE_UINT16, value: clampUint(ride.maxPower, 0xffff) },
-    { num: 22, type: BASE_UINT16, value: ascent },
-    { num: 25, type: BASE_UINT16, value: 0 }, // first lap index
-    { num: 26, type: BASE_UINT16, value: 1 }, // one lap
-  ];
-  data.define(3, 18, sessionFields());
-  data.write(3, sessionFields());
+  data.define(3, 18, SESSION);
+  data.write(3, [
+    setTimestamp(endMs),
+    8, // event: session
+    1, // event type: stop, the session is closed
+    setTimestamp(startMs),
+    startLat,
+    startLon,
+    RECORD_SPORT_CYCLING,
+    SUB_SPORT_VIRTUAL_ACTIVITY,
+    durationMs,
+    durationMs,
+    distance,
+    cycles,
+    kcal,
+    clampUint(avgSpeed, 0xffff),
+    clampUint(maxSpeed, 0xffff),
+    clampUint(ride.avgCadence, 0xff),
+    clampUint(ride.maxCadence, 0xff),
+    clampUint(ride.avgPower, 0xffff),
+    clampUint(ride.maxPower, 0xffff),
+    ascent,
+    0, // first lap index
+    1, // one lap
+  ]);
 
   // --- activity ----------------------------------------------------------
-  const activityFields = (): Field[] => [
-    { num: 253, type: BASE_UINT32, value: setTimestamp(endMs) },
-    { num: 0, type: BASE_UINT32, value: durationMs },
-    { num: 1, type: BASE_UINT16, value: 1 },
-    { num: 2, type: BASE_ENUM, value: 0 }, // manual
-    { num: 3, type: BASE_ENUM, value: 26 }, // activity
-    { num: 4, type: BASE_ENUM, value: 1 }, // stop
+  data.define(4, 34, ACTIVITY);
+  data.write(4, [
+    setTimestamp(endMs),
+    durationMs,
+    1, // one session
+    0, // activity
+    26, // event: activity
+    1, // event type: stop
     // The same moment on the wall clock where the ride happened, so Garmin
     // shows the local hour instead of a UTC one.
-    {
-      num: 5,
-      type: BASE_UINT32,
-      value: setTimestamp(endMs) - new Date(endMs).getTimezoneOffset() * 60,
-    },
-  ];
-  data.define(4, 34, activityFields());
-  data.write(4, activityFields());
+    setTimestamp(endMs) - new Date(endMs).getTimezoneOffset() * 60,
+  ]);
 
   // --- header, data, CRC ------------------------------------------------
   const headerSize = 14;
