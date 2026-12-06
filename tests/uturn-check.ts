@@ -32,8 +32,15 @@ function straightWay(id: number, length: number, step = 100): RawWay[] {
   return [{ id, tags: { highway: 'unclassified' }, coords }];
 }
 
-/** A clean 8 % climb: there is no wall anywhere for the U-turn to face. */
-const climb = (_x: number, z: number) => 100 + (GRADE / 100) * z;
+/**
+ * An 8 % climb with a steep bank on both sides, like a road cut into a slope:
+ * reading the height field across the road during the turn would find the
+ * bank (hundreds of percent) instead of the tarmac.
+ */
+const climb = (x: number, z: number) => {
+  const bank = Math.max(0, Math.abs(x) - 3.2);
+  return 100 + (GRADE / 100) * z + bank * 3;
+};
 
 export function runUturnChecks(): void {
   const graph = RoadGraph.build(straightWay(800, 600), PROJ);
@@ -79,12 +86,14 @@ export function runUturnChecks(): void {
   let step = 0;
   let side = 0;
   let worst = -Infinity;
+  let lowest = Infinity;
   let previous = pose;
   for (let i = 0; i < 300; i++) {
     pose = frame();
     step = Math.max(step, Math.abs(angleDiffDeg(pose.bearing, previous.bearing)));
     side = Math.max(side, Math.abs(pose.x));
     worst = Math.max(worst, pose.grade);
+    lowest = Math.min(lowest, pose.grade);
     previous = pose;
   }
   const swept = Math.abs(angleDiffDeg(pose.bearing, before.bearing));
@@ -107,8 +116,11 @@ export function runUturnChecks(): void {
       `demi-tour : cap ${pose.bearing.toFixed(0)}° au lieu de ${back.toFixed(0)}° (mur)`,
     );
   }
-  if (worst > GRADE + 5) {
-    throw new Error(`demi-tour : pente ${worst.toFixed(1)} % pendant le virage`);
+  if (worst > GRADE + 3 || lowest < -(GRADE + 3)) {
+    throw new Error(
+      `demi-tour : pente ${lowest.toFixed(1)} % / ${worst.toFixed(1)} % pendant le virage ` +
+        '(talus lu en travers de la route)',
+    );
   }
 
   // Riding back down: the road falls away, the slope changes sign.

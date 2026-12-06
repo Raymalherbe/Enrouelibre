@@ -2,7 +2,7 @@
 // offers the available directions (default: keep going straight) and blends the
 // turn smoothly instead of teleporting onto the new road.
 
-import { bearingXZ, clamp, dampAngle, normDeg } from './geo';
+import { angleDiffDeg, bearingXZ, clamp, dampAngle, normDeg } from './geo';
 import { DirectionOption, EdgePose, GraphEdge, RoadGraph } from './graph';
 import { HeightField } from './height';
 import { RidePhysics } from './physics';
@@ -191,6 +191,26 @@ export class RideController {
     return true;
   }
 
+  /**
+   * Gradient of the road under the wheels, taken along the edge and projected
+   * on the heading. Used while turning round: the height field just across the
+   * road is the bank or the wall beside it, not the slope the bike rides.
+   */
+  private roadGradeAlong(): number {
+    const d = 8;
+    const a = this.graph.pose(this.edge, Math.max(0, this.s - d), this.dir);
+    const b = this.graph.pose(this.edge, Math.min(this.edge.length, this.s + d), this.dir);
+    const run = Math.hypot(b.x - a.x, b.z - a.z);
+    const aAlt = this.hf.at(a.x, a.z);
+    const bAlt = this.hf.at(b.x, b.z);
+    if (run < 0.5 || aAlt === null || bAlt === null) return this.grade;
+    const along = ((bAlt - aAlt) / run) * 100;
+    const cos = Math.cos(
+      (angleDiffDeg(this.bearing, bearingXZ(b.x - a.x, b.z - a.z)) * Math.PI) / 180,
+    );
+    return along * cos;
+  }
+
   get roadLabel(): string {
     return this.edge.name;
   }
@@ -334,7 +354,9 @@ export class RideController {
     // Grade of the road actually covered over the last 40 m. A centred
     // difference 6 m ahead and 6 m behind along the heading sampled the other
     // leg of a hairpin (which doubles the gradient) and the DEM's jitter.
-    this.grade = this.slope.percent() ?? this.hf.slope(x, z, this.bearing);
+    this.grade =
+      this.slope.percent() ??
+      (this.uturn ? this.roadGradeAlong() : this.hf.slope(x, z, this.bearing));
     this.lean =
       turning > 0
         ? -0.34 * Math.sin(Math.PI * easeInOut(turning))
