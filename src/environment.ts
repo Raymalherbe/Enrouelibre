@@ -200,8 +200,8 @@ export function resolveLook(
   const dusk =
     Math.exp(-Math.pow(elevation / 7, 2)) * clamp01((elevation + 10) / 10);
 
-  let skyTop = mixHex(0x060a12, 0x2f6ea8, daylight);
-  let skyBottom = mixHex(0x141d29, 0xd6e7f3, daylight);
+  let skyTop = mixHex(0x0a1220, 0x2f6ea8, daylight);
+  let skyBottom = mixHex(0x1b2637, 0xd6e7f3, daylight);
   skyTop = mixHex(skyTop, 0x3b4b74, dusk * 0.55);
   skyBottom = mixHex(skyBottom, 0xf0a45e, dusk * 0.8);
   skyTop = mixHex(skyTop, weather.grey, weather.greyMix * 0.8);
@@ -218,20 +218,28 @@ export function resolveLook(
   const leafTint =
     choice.season === 'autumn' ? 0.85 : choice.season === 'winter' ? 0.15 : 0.3;
 
+  // Night keeps its own light: a moon and a floor of ambient sky, added on top
+  // of the weather whatever it is. Without them a cloudy night in December left
+  // nothing but a black screen to ride in.
+  const night = 1 - daylight;
+  const hemiSkyNight = mixHex(mixHex(skyBottom, 0x2a3442, 0.3 * night), 0x5a6b8c, 0.6 * night);
+  const hemiGroundNight = mixHex(mixHex(0x151a12, 0x3a4a2c, daylight), 0x3c4434, 0.6 * night);
+
   return {
     sunAzimuth: azimuth,
     sunElevation: elevation,
     sunColor,
-    // A moonlit night stays ridable: the road and the rider must not vanish.
-    sunIntensity: (0.3 + 2.0 * daylight) * weather.sun,
-    hemiSky: mixHex(skyBottom, 0x2a3442, 0.3 * (1 - daylight)),
-    hemiGround: mixHex(0x151a12, 0x3a4a2c, daylight),
-    hemiIntensity: (0.5 + 0.7 * daylight) * weather.hemi,
+    // Moonlight, so the road and the rider stay readable at night; by day the
+    // term is zero and the sun is exactly what it was.
+    sunIntensity: (0.3 + 2.0 * daylight) * weather.sun + 0.45 * night,
+    hemiSky: hemiSkyNight,
+    hemiGround: hemiGroundNight,
+    hemiIntensity: (0.5 + 0.7 * daylight) * weather.hemi + 3.8 * night,
     skyTop,
     skyBottom,
     fogColor,
     fogDensity: weather.fog * (1 + 0.5 * (1 - daylight)),
-    exposure: (0.85 + 0.2 * daylight) * weather.exposure,
+    exposure: (1.0 + 0.05 * daylight) * weather.exposure,
     precipitation:
       choice.weather === 'rain' ? 'rain' : choice.weather === 'snow' ? 'snow' : 'none',
     snowCover,

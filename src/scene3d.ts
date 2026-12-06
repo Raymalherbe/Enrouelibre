@@ -314,7 +314,8 @@ export class Scene3D {
 
     this.sun.color.setHex(look.sunColor);
     this.sun.intensity = look.sunIntensity;
-    this.sun.castShadow = this.quality.shadows && look.sunIntensity > 0.5;
+    // The moon lights the road at night but does not cast the sun's shadows.
+    this.sun.castShadow = this.quality.shadows && look.sunIntensity > 0.5 && look.night < 0.5;
 
     const fog = this.scene.fog as THREE.FogExp2;
     fog.color.setHex(look.fogColor);
