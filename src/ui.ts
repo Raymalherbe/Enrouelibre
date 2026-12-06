@@ -19,10 +19,12 @@ import { DEFAULT_RIDER, hrZones, RiderProfile } from './rider';
 import { buildWorkout, formatStepDuration, formatStepPower } from './workout';
 import {
   EnvChoice,
+  solarHour,
   SeasonKind,
   SEASON_LABELS,
   SEASON_ORDER,
   WeatherKind,
+  WEATHER_ICONS,
   WEATHER_LABELS,
   WEATHER_ORDER,
 } from './environment';
@@ -337,6 +339,7 @@ export class Ui {
   private envHour = must<HTMLInputElement>('env-hour');
   private envHourVal = must('env-hour-val');
   private envNow = must('env-now');
+  private envIcon = must('env-icon');
   private statHr = must('stat-hr');
   private stHr = must('st-hr');
   private env: EnvChoice = { mode: 'live', weather: 'clear', season: 'summer', hour: 14 };
@@ -1003,6 +1006,12 @@ export class Ui {
       this.envHourVal.textContent = `${this.env.hour} h`;
       this.emitEnvironment();
     });
+    must('env-hour-now').addEventListener('click', () => {
+      // One tap: the hour of the ride becomes the solar hour of the place now.
+      this.env.hour = Math.round(solarHour(new Date(), this.pick?.lon ?? 0)) % 24;
+      this.renderEnv();
+      this.emitEnvironment();
+    });
     must('preride-close').addEventListener('click', () => this.closePreride());
     must('preride-start').addEventListener('click', () => {
       const pick = this.pick;
@@ -1040,8 +1049,10 @@ export class Ui {
     this.renderEnv();
   }
 
-  setEnvironmentNow(text: string): void {
+  setEnvironmentNow(text: string, weather: WeatherKind): void {
     this.envNow.textContent = text;
+    this.envIcon.textContent = WEATHER_ICONS[weather];
+    this.envIcon.title = WEATHER_LABELS[weather];
   }
 
   setSensorState(kind: SensorKind, state: 'off' | 'busy' | 'on', label: string): void {

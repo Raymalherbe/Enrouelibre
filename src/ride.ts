@@ -53,6 +53,14 @@ const UTURN_SPEED = 2.2; // m/s ≈ 8 km/h
 const UTURN_SWING = 2.2; // m
 
 /**
+ * How fast the rider's height absorbs what the road adds to the measured grade,
+ * per second. A wheel does not drop down every seam between road segments: the
+ * small steps the DEM and the shelves leave are spread into a gentle ramp
+ * instead of shaking the bike on a descent.
+ */
+const ALTITUDE_SMOOTHING = 6; // 1/s
+
+/**
  * Junction behaviour: the rider eases off and crosses the junction at walking
  * pace while the direction choices are shown. It never comes to a standstill.
  * Only the distance covered slows down: the telemetry keeps the simulated
@@ -86,6 +94,13 @@ export class RideController {
   private bearingRate = 0;
   private grade = 0;
   private altitude = 0;
+  /** Height carried from the grade, the correction being absorbed, and the
+   * distance of the last sample. Kept apart so the correction is never added
+   * to itself from one frame to the next. */
+  private altBase = 0;
+  private altResidual = 0;
+  private altDistance = 0;
+  private altReady = false;
   /** Metres ridden since the start, and the heights collected on the way. */
   private travelled = 0;
   private slope = new SlopeTrail();
@@ -152,6 +167,7 @@ export class RideController {
     this.travelled = 0;
     this.uturn = null;
     this.slope.clear();
+    this.altReady = false;
     // A new start is a new altitude: keeping the last one credited the whole
     // difference to the ascent as soon as the ride resumed.
     this.lastAlt = null;
@@ -346,11 +362,25 @@ export class RideController {
 
     const ground = this.hf.at(x, z);
     if (ground !== null) {
-      this.altitude = ground;
+      if (!this.altReady) {
+        this.altBase = ground;
+        this.altResidual = 0;
+        this.altitude = ground;
+        this.altReady = true;
+      } else {
+        // Follow the grade measured over 40 m, then absorb what the road adds
+        // on top of it: a step becomes a ramp, a constant descent stays exact.
+        const step = Math.max(0, this.travelled - this.altDistance);
+        this.altBase += (this.grade / 100) * step;
+        const residual = ground - this.altBase;
+        this.altResidual += (residual - this.altResidual) * Math.min(1, dt * ALTITUDE_SMOOTHING);
+        this.altitude = this.altBase + this.altResidual;
+      }
+      this.altDistance = this.travelled;
       this.physics.addElevationDelta(
-        Math.max(0, ground - (this.lastAlt ?? ground)),
+        Math.max(0, this.altitude - (this.lastAlt ?? this.altitude)),
       );
-      this.lastAlt = ground;
+      this.lastAlt = this.altitude;
       this.slope.add(this.travelled, ground);
     }
     // Grade of the road actually covered over the last 40 m. A centred

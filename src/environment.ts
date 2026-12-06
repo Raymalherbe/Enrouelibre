@@ -28,6 +28,15 @@ export const WEATHER_LABELS: Record<WeatherKind, string> = {
   fog: 'Brouillard',
 };
 
+export const WEATHER_ICONS: Record<WeatherKind, string> = {
+  clear: '☀️',
+  cloudy: '⛅',
+  overcast: '☁️',
+  rain: '🌧️',
+  snow: '❄️',
+  fog: '🌫️',
+};
+
 export const SEASON_LABELS: Record<SeasonKind, string> = {
   spring: 'Printemps',
   summer: 'Été',

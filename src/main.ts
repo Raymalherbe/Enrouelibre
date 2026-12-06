@@ -2172,6 +2172,7 @@ function applyChosenEnvironment(env: EnvChoice): void {
   scene.applyEnvironment(resolveLook(env, anchor.lat, new Date()));
   ui.setEnvironmentNow(
     `Choisi : ${WEATHER_LABELS[env.weather]} · ${Math.round(env.hour)} h · ${SEASON_LABELS[env.season]}`,
+    env.weather,
   );
 }
 
@@ -2208,6 +2209,7 @@ async function applyLiveEnvironment(): Promise<void> {
     ui.setEnvironmentNow(
       `Météo actuelle indisponible : ciel dégagé, ${clock} au soleil et ` +
         `${SEASON_LABELS[season].toLowerCase()} du lieu.`,
+      'clear',
     );
     return;
   }
@@ -2215,6 +2217,7 @@ async function applyLiveEnvironment(): Promise<void> {
     `Actuel : ${WEATHER_LABELS[liveWeather.weather]} · ` +
       `${Math.round(liveWeather.temperature)} °C · ${clock} au soleil · ` +
       `${SEASON_LABELS[season]}`,
+    liveWeather.weather,
   );
 }
 
