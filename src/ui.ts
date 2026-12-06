@@ -197,6 +197,8 @@ export interface UiHandlers {
   onGradeOverride(value: number): void;
   onChoose(index: number): void;
   onTurn(side: 'left' | 'straight' | 'right'): void;
+  /** Demi-tour : le cycliste repart dans l'autre sens sur la même route. */
+  onUturn(): void;
   onCamera(settings: Partial<CameraSettings>): void;
   onQuality(id: QualityPreset['id']): void;
   onShadows(on: boolean): void;
@@ -305,6 +307,7 @@ export class Ui {
   private chkTarget = must<HTMLInputElement>('chk-target');
   private slGrade = must<HTMLInputElement>('sl-grade');
   private valGrade = must('val-grade');
+  private turnUturn = must<HTMLButtonElement>('turn-uturn');
   private turnLeft = must<HTMLButtonElement>('turn-left');
   private turnStraight = must<HTMLButtonElement>('turn-straight');
   private turnRight = must<HTMLButtonElement>('turn-right');
@@ -638,6 +641,7 @@ export class Ui {
     this.simMore.addEventListener('click', () => this.toggleSimSettings());
     must('wk-stop').addEventListener('click', () => this.handlers.onWorkoutStop());
 
+    this.turnUturn.addEventListener('click', () => this.handlers.onUturn());
     this.turnLeft.addEventListener('click', () => this.handlers.onTurn('left'));
     this.turnRight.addEventListener('click', () => this.handlers.onTurn('right'));
     this.turnStraight.addEventListener('click', () => this.handlers.onTurn('straight'));

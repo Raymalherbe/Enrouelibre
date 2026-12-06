@@ -260,6 +260,9 @@ function boot(): void {
     },
     onChoose: (index) => ride?.take(index),
     onTurn: (side) => setAutoTurn(side),
+    onUturn: () => {
+      ride?.uTurn();
+    },
     onCamera: (settings) => scene.setCameraSettings(settings),
     onQuality: (id) => applyQuality(id),
     onShadows: (on) => {

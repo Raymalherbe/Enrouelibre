@@ -2,7 +2,7 @@
 // offers the available directions (default: keep going straight) and blends the
 // turn smoothly instead of teleporting onto the new road.
 
-import { bearingXZ, clamp, dampAngle } from './geo';
+import { bearingXZ, clamp, dampAngle, normDeg } from './geo';
 import { DirectionOption, EdgePose, GraphEdge, RoadGraph } from './graph';
 import { HeightField } from './height';
 import { RidePhysics } from './physics';
@@ -41,6 +41,14 @@ interface Transition {
 }
 
 const AUTO_CONTINUE_SECONDS = 2;
+
+/**
+ * A U-turn: how long it takes, the pace it is ridden at and how far the bike
+ * swings across the road (capped on narrow ways so it stays on the blacktop).
+ */
+const UTURN_SECONDS = 1.8;
+const UTURN_SPEED = 2.2; // m/s ≈ 8 km/h
+const UTURN_SWING = 2.2; // m
 
 /**
  * Junction behaviour: the rider eases off and crosses the junction at walking
@@ -100,6 +108,19 @@ export class RideController {
   private turnFactor = 1;
   /** Direction locked with the HUD arrows: followed at every junction. */
   private autoSide: 'left' | 'straight' | 'right' | null = null;
+  /**
+   * A U-turn in progress: the bike swings left across the road and turns
+   * through 180°, then heads back down the way it came. The heading is driven
+   * from the start tangent, so the arc ends facing exactly back along the road
+   * instead of into the bank.
+   */
+  private uturn: {
+    t: number;
+    fromBearing: number;
+    leftX: number;
+    leftZ: number;
+    swing: number;
+  } | null = null;
 
   constructor(
     private graph: RoadGraph,
@@ -127,6 +148,7 @@ export class RideController {
     this.travelSpeed = this.physics.speed;
     this.cruiseSpeed = this.physics.speed;
     this.travelled = 0;
+    this.uturn = null;
     this.slope.clear();
     // A new start is a new altitude: keeping the last one credited the whole
     // difference to the ascent as soon as the ride resumed.
@@ -137,6 +159,36 @@ export class RideController {
 
   setBoundaryHandler(fn: () => void): void {
     this.boundaryHandler = fn;
+  }
+
+  /**
+   * Turn round and ride back the way the rider came. The slope window counted
+   * the road the other way round, so it starts again: the HUD then reads the
+   * same gradient with the opposite sign, measured in the new direction.
+   */
+  uTurn(): boolean {
+    if (this.uturn || this.transition || this.edge.length < 2) return false;
+    const rad = (this.bearing * Math.PI) / 180;
+    this.uturn = {
+      t: 0,
+      fromBearing: this.bearing,
+      leftX: -Math.cos(rad),
+      leftZ: -Math.sin(rad),
+      swing: Math.min(UTURN_SWING, Math.max(0.8, this.edge.width * 0.4)),
+    };
+    // The same point on the road, now travelled from the other end of the edge.
+    this.s = Math.min(this.edge.length, Math.max(0, this.edge.length - this.s));
+    this.dir = this.dir === 1 ? -1 : 1;
+    this.slope.clear();
+    this.lastAlt = null;
+    this.turnFactor = Math.min(this.turnFactor, 0.3);
+    this.travelSpeed = Math.min(this.travelSpeed, UTURN_SPEED);
+    this.clearOptions();
+    this.junctionOptions = null;
+    this.junctionScanned = false;
+    this.requested = null;
+    this.countdown = 0;
+    return true;
   }
 
   get roadLabel(): string {
@@ -189,9 +241,14 @@ export class RideController {
     if (this.physics.running) {
       this.turnFactor = Math.min(1, this.turnFactor + dt * 0.8);
       this.travelSpeed = this.physics.speed * this.turnFactor;
-      this.prepareJunction();
+      if (this.uturn) {
+        // A U-turn is ridden at walking pace; the junction logic waits for it.
+        this.travelSpeed = Math.min(this.travelSpeed, UTURN_SPEED);
+      } else {
+        this.prepareJunction();
+      }
       this.s = Math.min(this.edge.length, this.s + this.travelSpeed * dt);
-      if (this.s >= this.edge.length && !this.awaitingChoice) {
+      if (this.s >= this.edge.length && !this.awaitingChoice && !this.uturn) {
         this.arrive();
       }
     } else {
@@ -231,10 +288,30 @@ export class RideController {
     // The rider faces the direction it actually travels in. Steering the visual
     // heading towards the smoothed road tangent made the bike slide sideways
     // through sharp turns and junction arcs, where the two directions differ.
+    const prevBearing = this.bearing;
+    let turning = 0;
+    if (this.uturn) {
+      this.uturn.t += dt;
+      turning = clamp(this.uturn.t / UTURN_SECONDS, 0, 1);
+      const eased = easeInOut(turning);
+      // Turned by hand, not by the position delta: the bike sweeps a half
+      // circle and ends heading exactly back down the road it came up.
+      this.bearing = normDeg(this.uturn.fromBearing - 180 * eased);
+      // Swing before measuring the step: the arc is part of the distance
+      // ridden, and counting it twice per frame inflated the slope window.
+      const off = Math.sin(Math.PI * eased) * this.uturn.swing;
+      x += this.uturn.leftX * off;
+      z += this.uturn.leftZ * off;
+      if (turning >= 1) {
+        this.uturn = null;
+        // Pick the speed up again instead of jumping back to cruise.
+        this.turnFactor = Math.min(this.turnFactor, 0.45);
+      }
+    }
+
     const dx = x - prevX;
     const dz = z - prevZ;
-    const prevBearing = this.bearing;
-    if (Math.hypot(dx, dz) > 1e-4) {
+    if (!this.uturn && Math.hypot(dx, dz) > 1e-4) {
       this.bearing = dampAngle(this.bearing, bearingXZ(dx, dz), 18, dt);
     }
     // Lean out of the heading change rate.
@@ -258,7 +335,10 @@ export class RideController {
     // difference 6 m ahead and 6 m behind along the heading sampled the other
     // leg of a hairpin (which doubles the gradient) and the DEM's jitter.
     this.grade = this.slope.percent() ?? this.hf.slope(x, z, this.bearing);
-    this.lean = clamp(this.bearingRate * this.travelSpeed * 0.045, -0.42, 0.42);
+    this.lean =
+      turning > 0
+        ? -0.34 * Math.sin(Math.PI * easeInOut(turning))
+        : clamp(this.bearingRate * this.travelSpeed * 0.045, -0.42, 0.42);
 
     return {
       x,

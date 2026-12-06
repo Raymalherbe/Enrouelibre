@@ -576,6 +576,14 @@ button.icon {
   opacity: 0.55;
 }
 
+/* Demi-tour : une action ponctuelle, pas un verrouillage de direction. */
+#turns #turn-uturn {
+  flex: 0 0 46px;
+  font-size: 20px;
+  line-height: 1;
+  padding: 8px 2px;
+}
+
 /* À un carrefour, les flèches s'allument sans imposer de choix. */
 #turns button.live {
   border-color: rgba(182, 242, 74, 0.55);
