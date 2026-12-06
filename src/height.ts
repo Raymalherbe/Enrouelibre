@@ -7,10 +7,40 @@ import { GeoPoint, LocalProjection, bearingXZ } from './geo';
 
 /** Spatial cell of the bridge-deck lookup, in metres. */
 const DECK_CELL = 48;
+/** Spatial cell of the road-shelf lookup, in metres. */
+const SHELF_CELL = 48;
+/**
+ * The terrain blends from the road level to the natural ground over this. Wide
+ * enough for the road level to sit a few metres off the DEM at a hairpin
+ * without leaving a wall along the carriageway.
+ */
+export const SHELF_APRON = 10;
+
+/**
+ * A stretch of road level, cut into the terrain as a flat shelf. A mountain
+ * road is a bench: the hillside above it rises, the one below falls, and the
+ * carriageway itself is level across. Sampling the DEM left and right of the
+ * centreline made the ribbon bank with the hillside instead (up to 40° on the
+ * Alpe d'Huez switchbacks), so the road level is registered here and the
+ * terrain is pulled onto it.
+ */
+export interface RoadShelf {
+  ax: number;
+  az: number;
+  bx: number;
+  bz: number;
+  /** Road level at the first and at the last point of the segment. */
+  y0: number;
+  y1: number;
+  /** Half width of the carriageway plus its kerb. */
+  halfWidth: number;
+}
 
 export class HeightField {
   private decks: BridgeDeck[] = [];
   private deckCells = new Map<string, number[]>();
+  private shelves: RoadShelf[] = [];
+  private shelfCells = new Map<string, number[]>();
 
   constructor(
     private elev: ElevationService,
@@ -51,10 +81,74 @@ export class HeightField {
     this.deckCells.clear();
   }
 
-  /** Raw DEM height: the ground the terrain mesh, the props and the water sit on. */
+  /** Register the road shelves the terrain has to follow. */
+  setShelf(shelves: RoadShelf[]): void {
+    this.shelves = shelves;
+    this.shelfCells.clear();
+    shelves.forEach((shelf, index) => {
+      const pad = shelf.halfWidth + SHELF_APRON;
+      const x0 = Math.floor((Math.min(shelf.ax, shelf.bx) - pad) / SHELF_CELL);
+      const x1 = Math.floor((Math.max(shelf.ax, shelf.bx) + pad) / SHELF_CELL);
+      const z0 = Math.floor((Math.min(shelf.az, shelf.bz) - pad) / SHELF_CELL);
+      const z1 = Math.floor((Math.max(shelf.az, shelf.bz) + pad) / SHELF_CELL);
+      for (let cx = x0; cx <= x1; cx++) {
+        for (let cz = z0; cz <= z1; cz++) {
+          const key = `${cx},${cz}`;
+          const list = this.shelfCells.get(key);
+          if (!list) this.shelfCells.set(key, [index]);
+          else list.push(index);
+        }
+      }
+    });
+  }
+
+  clearShelf(): void {
+    this.shelves = [];
+    this.shelfCells.clear();
+  }
+
+  /**
+   * Ground height: the DEM, except along a road, where it is the road's own
+   * level. The terrain mesh, the props and the water read this, so the hillside
+   * follows the road cut instead of crossing the carriageway.
+   */
   groundAt(x: number, z: number): number | null {
     const geo = this.proj.toGeo(x, z);
+    const h = this.elev.sample(geo.lon, geo.lat);
+    if (h === null || this.shelves.length === 0) return h;
+    const shelf = this.shelfAt(x, z);
+    if (!shelf) return h;
+    return h + (shelf.level - h) * shelf.weight;
+  }
+
+  /** The DEM alone: no deck, no road shelf. Used to plan the shelf itself. */
+  rawGroundAt(x: number, z: number): number | null {
+    const geo = this.proj.toGeo(x, z);
     return this.elev.sample(geo.lon, geo.lat);
+  }
+
+  /** Road level and its weight (1 on the carriageway, 0 off the apron). */
+  private shelfAt(x: number, z: number): { level: number; weight: number } | null {
+    const list = this.shelfCells.get(
+      `${Math.floor(x / SHELF_CELL)},${Math.floor(z / SHELF_CELL)}`,
+    );
+    if (!list) return null;
+    let best: { level: number; weight: number } | null = null;
+    for (const index of list) {
+      const shelf = this.shelves[index];
+      const vx = shelf.bx - shelf.ax;
+      const vz = shelf.bz - shelf.az;
+      const len2 = vx * vx + vz * vz || 1;
+      const t = Math.min(1, Math.max(0, ((x - shelf.ax) * vx + (z - shelf.az) * vz) / len2));
+      const d = Math.hypot(x - (shelf.ax + vx * t), z - (shelf.az + vz * t));
+      if (d > shelf.halfWidth + SHELF_APRON) continue;
+      const raw = d <= shelf.halfWidth ? 1 : 1 - (d - shelf.halfWidth) / SHELF_APRON;
+      const weight = raw * raw * (3 - 2 * raw);
+      if (best === null || weight > best.weight) {
+        best = { level: shelf.y0 + (shelf.y1 - shelf.y0) * t, weight };
+      }
+    }
+    return best;
   }
 
   /**

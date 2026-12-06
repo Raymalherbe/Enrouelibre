@@ -6,6 +6,7 @@ import { bearingXZ, clamp, dampAngle } from './geo';
 import { DirectionOption, EdgePose, GraphEdge, RoadGraph } from './graph';
 import { HeightField } from './height';
 import { RidePhysics } from './physics';
+import { SlopeTrail } from './slope';
 
 export interface RidePose {
   x: number;
@@ -75,6 +76,9 @@ export class RideController {
   private bearingRate = 0;
   private grade = 0;
   private altitude = 0;
+  /** Metres ridden since the start, and the heights collected on the way. */
+  private travelled = 0;
+  private slope = new SlopeTrail();
   private boundaryHandler: (() => void) | null = null;
   /** Options of the junction being approached (null when none offers a choice). */
   private junctionOptions: DirectionOption[] | null = null;
@@ -122,6 +126,11 @@ export class RideController {
     this.turnFactor = 1;
     this.travelSpeed = this.physics.speed;
     this.cruiseSpeed = this.physics.speed;
+    this.travelled = 0;
+    this.slope.clear();
+    // A new start is a new altitude: keeping the last one credited the whole
+    // difference to the ascent as soon as the ride resumed.
+    this.lastAlt = null;
     this.clearOptions();
     this.listener.onRoadChanged(this.roadLabel);
   }
@@ -234,6 +243,7 @@ export class RideController {
 
     this.lastX = x;
     this.lastZ = z;
+    this.travelled += Math.hypot(dx, dz);
 
     const ground = this.hf.at(x, z);
     if (ground !== null) {
@@ -242,8 +252,12 @@ export class RideController {
         Math.max(0, ground - (this.lastAlt ?? ground)),
       );
       this.lastAlt = ground;
+      this.slope.add(this.travelled, ground);
     }
-    this.grade = this.hf.slope(x, z, this.bearing);
+    // Grade of the road actually covered over the last 40 m. A centred
+    // difference 6 m ahead and 6 m behind along the heading sampled the other
+    // leg of a hairpin (which doubles the gradient) and the DEM's jitter.
+    this.grade = this.slope.percent() ?? this.hf.slope(x, z, this.bearing);
     this.lean = clamp(this.bearingRate * this.travelSpeed * 0.045, -0.42, 0.42);
 
     return {

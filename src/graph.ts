@@ -28,6 +28,11 @@ export interface GraphEdge {
   length: number;
   /** OSM `bridge` tag: the edge gets a deck instead of a DEM-draped ribbon. */
   bridge: boolean;
+  /**
+   * OSM `incline` tag in percent, positive when the edge climbs from a to b
+   * (the way's own coordinate order). Null when untagged or unreadable.
+   */
+  incline: number | null;
 }
 
 export interface EdgePose {
@@ -82,6 +87,21 @@ const coordKey = (geo: GeoPoint) => `${geo.lat.toFixed(7)},${geo.lon.toFixed(7)}
 function isBridge(tags: Record<string, string>): boolean {
   const value = tags.bridge;
   return value !== undefined && value !== 'no' && value !== 'false' && value !== '0';
+}
+
+/**
+ * OSM `incline`: "12%", "-10 %", "8" or the unhelpful "up"/"down". Only an
+ * explicit percentage can stand in for a road profile: "up" says which way the
+ * road climbs, not how steep it is. Absurd values are rejected as typos.
+ */
+export function parseIncline(tags: Record<string, string>): number | null {
+  const raw = tags.incline?.trim();
+  if (!raw) return null;
+  const match = /^([+-]?\d+(?:[.,]\d+)?)\s*%?$/.exec(raw);
+  if (!match) return null;
+  const value = Number.parseFloat(match[1].replace(',', '.'));
+  if (!Number.isFinite(value) || Math.abs(value) > 40) return null;
+  return value;
 }
 
 export class RoadGraph {
@@ -156,6 +176,7 @@ export class RoadGraph {
           cum,
           length,
           bridge: isBridge(way.tags),
+          incline: parseIncline(way.tags),
         });
         if (!g.nodes[a].edges.includes(id)) g.nodes[a].edges.push(id);
         if (!g.nodes[b].edges.includes(id)) g.nodes[b].edges.push(id);
