@@ -1770,3 +1770,91 @@ code {
     width: min(460px, calc(100vw - 16px - var(--safe-l) - var(--safe-r)));
   }
 }
+
+/* ------------------ avant de partir : capteurs et ambiance ------------------ */
+
+.preride-sheet {
+  gap: 12px;
+}
+
+.preride-block {
+  padding: 10px 12px;
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.045);
+  border: 1px solid var(--panel-b);
+}
+
+.preride-block h3 {
+  margin: 0 0 6px;
+  font-size: 13px;
+  letter-spacing: 0.02em;
+}
+
+/* Deux lignes par capteur : son nom en entier, puis l'état et le bouton.
+   Sur un téléphone de 344 px, trois colonnes écrasaient le nom. */
+.sensor-row {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: center;
+  gap: 4px 8px;
+  padding: 9px 0;
+  border-top: 1px solid rgba(255, 255, 255, 0.06);
+}
+
+.sensor-row:first-of-type {
+  border-top: 0;
+}
+
+.sensor-name {
+  grid-column: 1 / -1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  line-height: 1.2;
+}
+
+.sensor-name b {
+  font-size: 13px;
+}
+
+.sensor-name small {
+  font-size: 10px;
+  color: var(--dim);
+}
+
+.sensor-state {
+  grid-column: 1;
+  font-size: 11px;
+  line-height: 1.25;
+  color: var(--dim);
+}
+
+.sensor-state.on {
+  color: var(--accent);
+}
+
+.sensor-btn {
+  grid-column: 2;
+  font-size: 11px;
+  padding: 7px 12px;
+  min-height: 34px;
+  min-width: 96px;
+}
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 8px 0;
+  font-size: 11px;
+  color: var(--dim);
+}
+
+.field select {
+  padding: 8px 10px;
+  font-size: 12px;
+  border-radius: 9px;
+  color: var(--fg);
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid var(--panel-b);
+}

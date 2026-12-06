@@ -34,6 +34,11 @@
             <span id="st-cadence">0</span><small>rpm</small>
             <em id="st-cadence-avg">moy. 0</em>
           </div>
+          <!-- Ceinture cardio : la case n'apparaît qu'une fois le capteur connecté. -->
+          <div class="stat hidden" id="stat-hr">
+            <span id="st-hr">—</span><small>bpm</small>
+            <em>cœur</em>
+          </div>
           <div class="stat">
             <span id="st-grade">0,0</span><small>% pente</small>
             <em id="st-grade-avg">moy. 0,0</em>
@@ -457,6 +462,75 @@
             Sortie virtuelle « En roue libre », à importer dans Garmin Connect (Activités →
             Importer une activité). Le FIT est classé tout seul en « Vélo virtuel » ; le TCX
             devient une activité vélo, avec la mention « En roue libre » dans ses notes.
+          </p>
+        </div>
+      </div>
+
+      <!-- ============ Avant de partir : capteurs et ambiance ============ -->
+      <div id="preride" class="sheet-overlay hidden">
+        <div class="sheet panel preride-sheet">
+          <div class="panel-head">
+            <h2>Avant de partir</h2>
+            <button id="preride-close" class="icon" title="Fermer">✕</button>
+          </div>
+
+          <section class="preride-block">
+            <h3>Capteurs</h3>
+            <div class="sensor-row">
+              <div class="sensor-name">
+                <b>Home trainer</b><small>FTMS · puissance et résistance</small>
+              </div>
+              <span class="sensor-state" id="sensor-state-trainer">Non connecté</span>
+              <button class="sensor-btn" id="sensor-btn-trainer">Connecter</button>
+            </div>
+            <div class="sensor-row">
+              <div class="sensor-name">
+                <b>Cardio</b><small>ceinture ou capteur optique</small>
+              </div>
+              <span class="sensor-state" id="sensor-state-hr">Non connecté</span>
+              <button class="sensor-btn" id="sensor-btn-hr">Connecter</button>
+            </div>
+            <div class="sensor-row">
+              <div class="sensor-name">
+                <b>Cadence</b><small>capteur de manivelle</small>
+              </div>
+              <span class="sensor-state" id="sensor-state-cadence">Non connecté</span>
+              <button class="sensor-btn" id="sensor-btn-cadence">Connecter</button>
+            </div>
+            <p class="hint">
+              Bluetooth allumé, depuis Chrome sur Android. Sans capteur, la simulation continue
+              seule ; un capteur branché en cours de route reste actif.
+            </p>
+          </section>
+
+          <section class="preride-block">
+            <h3>Lieu, heure et saison</h3>
+            <p class="hint" id="preride-place">—</p>
+            <div class="seg" id="env-mode">
+              <button data-env="live" class="on">Météo actuelle</button>
+              <button data-env="manual">Choisir</button>
+            </div>
+            <p class="hint" id="env-now">—</p>
+            <div id="env-manual" class="hidden">
+              <label class="field">
+                Météo
+                <select id="env-weather"></select>
+              </label>
+              <label class="field">
+                Saison
+                <select id="env-season"></select>
+              </label>
+              <label class="slider-row">
+                <span>Heure <b id="env-hour-val">14 h</b></span>
+                <input id="env-hour" type="range" min="0" max="23" step="1" value="14" />
+              </label>
+            </div>
+          </section>
+
+          <button id="preride-start" class="wide primary">Démarrer la balade</button>
+          <p class="hint">
+            Le décor suit ce choix — ciel, lumière, brouillard, pluie ou neige, couleurs de
+            saison — sans rien télécharger de plus.
           </p>
         </div>
       </div>

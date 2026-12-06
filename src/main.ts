@@ -78,7 +78,20 @@ import { RidePhysics } from './physics';
 import { RideController, RideListener } from './ride';
 import { Scene3D } from './scene3d';
 import { FtmsTrainer, SimulatedTrainer, TrainerLink } from './trainer';
-import { SummaryData, SummaryStat, SummaryWorkout, Ui, sideOf } from './ui';
+import { CadenceSensor, HeartRateSensor } from './sensors';
+import {
+  EnvChoice,
+  fetchLiveWeather,
+  LiveWeather,
+  resolveLook,
+  SeasonKind,
+  SEASON_LABELS,
+  seasonOf,
+  solarHour,
+  WEATHER_LABELS,
+  WeatherKind,
+} from './environment';
+import { SensorKind, SummaryData, SummaryStat, SummaryWorkout, Ui, sideOf } from './ui';
 import {
   buildWorkout,
   formatStepDuration,
@@ -111,6 +124,26 @@ let voiceEnabled = false;
 const VOICE_STORAGE = 'enrouelibre.voice';
 let trainer: TrainerLink = new SimulatedTrainer();
 let region = { lon: DEFAULT_START.lon, lat: DEFAULT_START.lat, radius: 1200 };
+
+// -- Sensors and environment chosen before leaving ---------------------------
+const heartSensor = new HeartRateSensor();
+const cadenceSensor = new CadenceSensor();
+let heartRate: number | null = null;
+/** Last notification from each belt: a silent sensor is a stopped rider. */
+let lastBeatAt = 0;
+let lastCadenceAt = 0;
+let liveWeather: (LiveWeather & { lat: number; lon: number }) | null = null;
+const ENV_STORAGE = 'enrouelibre.environment';
+let envChoice: EnvChoice = readEnvChoice();
+
+heartSensor.onSample((bpm) => {
+  heartRate = bpm;
+  lastBeatAt = performance.now();
+});
+cadenceSensor.onSample((rpm) => {
+  physics.trainerCadence = rpm;
+  lastCadenceAt = performance.now();
+});
 const rideTrack = new RideTrack();
 /** GPX imported on the start screen: the track the cyclist follows. */
 let route: GpxRoute | null = null;
@@ -263,6 +296,13 @@ function boot(): void {
     onUturn: () => {
       ride?.uTurn();
     },
+    onSensor: (kind) => void toggleSensor(kind),
+    onEnvironment: (env) => {
+      envChoice = env;
+      saveEnvChoice(env);
+      if (env.mode === 'live') void applyLiveEnvironment();
+      else applyChosenEnvironment(env);
+    },
     onCamera: (settings) => scene.setCameraSettings(settings),
     onQuality: (id) => applyQuality(id),
     onShadows: (on) => {
@@ -334,6 +374,9 @@ function boot(): void {
   applyRider(riderProfile);
   voiceEnabled = readVoice();
   ui.setVoiceEnabled(voiceEnabled);
+  ui.setEnvironment(envChoice);
+  if (envChoice.mode === 'live') void applyLiveEnvironment();
+  else applyChosenEnvironment(envChoice);
   void restoreHelmet();
   void restoreGlasses();
   void restoreJersey();
@@ -498,6 +541,9 @@ async function startRide(
       riderGeometryStale = false;
     }
     setupHudMap(center);
+    // The sky, the sun and the season chosen before leaving.
+    if (envChoice.mode === 'live') void applyLiveEnvironment();
+    else applyChosenEnvironment(envChoice);
     started = true;
     ui.showStart(false);
     ui.showHud(true);
@@ -672,6 +718,12 @@ function loop(): void {
     return;
   }
 
+  // A crank sensor only talks while the cranks turn: after a couple of silent
+  // seconds the rider has stopped pedalling, even if the last packet said 85.
+  if (cadenceSensor.connected && performance.now() - lastCadenceAt > 2500) {
+    physics.trainerCadence = 0;
+  }
+
   const pose = ride.update(dt);
   const telemetry = physics.update(dt, pose.grade, pose.altitude);
   telemetry.altitude = pose.altitude;
@@ -692,6 +744,9 @@ function loop(): void {
   if (now - lastUiPaint > 90) {
     lastUiPaint = now;
     ui.updateTelemetry(telemetry);
+    ui.setHeartRate(
+      heartSensor.connected && performance.now() - lastBeatAt < 6000 ? heartRate : null,
+    );
     ui.setTurns(ride.awaitingChoice, autoSide);
     if (ride.awaitingChoice) ui.updateCountdown(ride.countdownRemaining);
     if (ride.awaitingChoice) ui.setRoadName(ride.roadLabel);
@@ -1968,6 +2023,7 @@ async function connectTrainer(): Promise<void> {
     trainer.disconnect();
     trainer = new SimulatedTrainer();
     physics.trainerCadence = null;
+    ui.setSensorState('trainer', 'off', 'Non connecté');
     ui.setTrainerStatus('Home trainer déconnecté. Simulation locale active.');
     ui.toast('Home trainer déconnecté');
     return;
@@ -1984,18 +2040,169 @@ async function connectTrainer(): Promise<void> {
     if (sample.cadence !== undefined) physics.trainerCadence = sample.cadence;
   });
   ui.setTrainerStatus('Recherche de home trainers FTMS à proximité…');
+  ui.setSensorState('trainer', 'busy', 'Recherche…');
   try {
     await ftms.connect();
     trainer = ftms;
+    ui.setSensorState('trainer', 'on', ftms.name);
     ui.setTrainerStatus(
       `Connecté à ${ftms.name}. La résistance peut suivre la pente réelle (FTMS, expérimental).`,
     );
     ui.toast(`Connecté : ${ftms.name}`);
   } catch (error) {
+    ui.setSensorState('trainer', 'off', 'Non connecté');
     const message = error instanceof Error ? error.message : String(error);
     ui.setTrainerStatus(`Connexion impossible : ${message}. La simulation locale reste active.`);
     ui.toast('Connexion home trainer impossible');
   }
+}
+
+// ---------------------------------------------------------------------------
+// Sensors: heart rate and crank cadence, next to the FTMS trainer
+// ---------------------------------------------------------------------------
+
+async function toggleSensor(kind: SensorKind): Promise<void> {
+  if (kind === 'trainer') {
+    await connectTrainer();
+    return;
+  }
+  if (kind === 'hr') {
+    if (heartSensor.connected) {
+      heartSensor.disconnect();
+      heartRate = null;
+      ui.setHeartRate(null);
+      ui.setSensorState('hr', 'off', 'Non connecté');
+      return;
+    }
+    ui.setSensorState('hr', 'busy', 'Recherche…');
+    try {
+      await heartSensor.connect();
+      ui.setSensorState('hr', 'on', heartSensor.name);
+      ui.setHeartRate(heartSensor.value || null);
+      ui.toast(`Cardio connecté : ${heartSensor.name}`);
+    } catch (error) {
+      ui.setSensorState('hr', 'off', 'Non connecté');
+      reportSensorError('Cardio', error);
+    }
+    return;
+  }
+  if (cadenceSensor.connected) {
+    cadenceSensor.disconnect();
+    physics.trainerCadence = null;
+    ui.setSensorState('cadence', 'off', 'Non connecté');
+    return;
+  }
+  ui.setSensorState('cadence', 'busy', 'Recherche…');
+  try {
+    await cadenceSensor.connect();
+    ui.setSensorState('cadence', 'on', cadenceSensor.name);
+    ui.toast(`Cadence connectée : ${cadenceSensor.name}`);
+  } catch (error) {
+    ui.setSensorState('cadence', 'off', 'Non connecté');
+    reportSensorError('Cadence', error);
+  }
+}
+
+function reportSensorError(label: string, error: unknown): void {
+  const message = error instanceof Error ? error.message : String(error);
+  // Closing the Bluetooth chooser is not a failure worth a red toast.
+  if (/cancel|annul/i.test(message)) {
+    ui.toast(`Connexion ${label.toLowerCase()} annulée`);
+    return;
+  }
+  ui.toast(`${label} : ${message}`, 6000);
+}
+
+// ---------------------------------------------------------------------------
+// Environment: the weather, the hour and the season of the place
+// ---------------------------------------------------------------------------
+
+function readEnvChoice(): EnvChoice {
+  const fallback: EnvChoice = { mode: 'live', weather: 'clear', season: 'summer', hour: 14 };
+  try {
+    const raw = localStorage.getItem(ENV_STORAGE);
+    if (!raw) return fallback;
+    const parsed = JSON.parse(raw) as Partial<EnvChoice>;
+    const weather = parsed.weather as WeatherKind | undefined;
+    const season = parsed.season as SeasonKind | undefined;
+    return {
+      mode: parsed.mode === 'manual' ? 'manual' : 'live',
+      weather: weather && WEATHER_LABELS[weather] ? weather : 'clear',
+      season: season && SEASON_LABELS[season] ? season : 'summer',
+      hour:
+        typeof parsed.hour === 'number'
+          ? Math.min(23, Math.max(0, Math.round(parsed.hour)))
+          : 14,
+    };
+  } catch {
+    return fallback;
+  }
+}
+
+function saveEnvChoice(env: EnvChoice): void {
+  try {
+    localStorage.setItem(ENV_STORAGE, JSON.stringify(env));
+  } catch {
+    /* navigation privée : le choix ne vit que le temps de la session */
+  }
+}
+
+/** The place the light is drawn for: the picked start, or the default one. */
+function envAnchor(): { lat: number; lon: number } {
+  return ui.pick
+    ? { lat: ui.pick.lat, lon: ui.pick.lon }
+    : { lat: DEFAULT_START.lat, lon: DEFAULT_START.lon };
+}
+
+function applyChosenEnvironment(env: EnvChoice): void {
+  const anchor = envAnchor();
+  scene.applyEnvironment(resolveLook(env, anchor.lat, new Date()));
+  ui.setEnvironmentNow(
+    `Choisi : ${WEATHER_LABELS[env.weather]} · ${Math.round(env.hour)} h · ${SEASON_LABELS[env.season]}`,
+  );
+}
+
+/** The place's own weather (Open-Meteo), its solar hour and its season. */
+async function applyLiveEnvironment(): Promise<void> {
+  const anchor = envAnchor();
+  const now = new Date();
+  const hour = solarHour(now, anchor.lon);
+  const season = seasonOf(now, anchor.lat);
+  const stale =
+    !liveWeather ||
+    Date.now() - liveWeather.at > 15 * 60_000 ||
+    Math.abs(liveWeather.lat - anchor.lat) > 0.02 ||
+    Math.abs(liveWeather.lon - anchor.lon) > 0.02;
+  if (stale) {
+    try {
+      liveWeather = { ...(await fetchLiveWeather(anchor.lat, anchor.lon)), ...anchor };
+    } catch {
+      liveWeather = null;
+    }
+  }
+  const choice: EnvChoice = {
+    mode: 'live',
+    weather: liveWeather?.weather ?? 'clear',
+    season,
+    hour,
+  };
+  scene.applyEnvironment(resolveLook(choice, anchor.lat, now));
+
+  const wholeHour = Math.floor(hour);
+  const minutes = Math.min(59, Math.round((hour - wholeHour) * 60));
+  const clock = `${wholeHour} h ${String(minutes).padStart(2, '0')}`;
+  if (!liveWeather) {
+    ui.setEnvironmentNow(
+      `Météo actuelle indisponible : ciel dégagé, ${clock} au soleil et ` +
+        `${SEASON_LABELS[season].toLowerCase()} du lieu.`,
+    );
+    return;
+  }
+  ui.setEnvironmentNow(
+    `Actuel : ${WEATHER_LABELS[liveWeather.weather]} · ` +
+      `${Math.round(liveWeather.temperature)} °C · ${clock} au soleil · ` +
+      `${SEASON_LABELS[season]}`,
+  );
 }
 
 function setVoice(on: boolean): void {

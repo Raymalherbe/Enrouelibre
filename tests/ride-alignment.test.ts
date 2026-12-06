@@ -30,6 +30,7 @@ import { runWorkoutChecks } from './workout-check';
 import { runRiderChecks } from './rider-check';
 import { runGradeChecks } from './grade-check';
 import { runUturnChecks } from './uturn-check';
+import { runEnvironmentChecks } from './environment-check';
 
 const PROJ = new LocalProjection(6.0303, 45.0553);
 const DT = 1 / 60;
@@ -920,6 +921,7 @@ runWorkoutChecks();
 runRiderChecks();
 runGradeChecks();
 runUturnChecks();
+runEnvironmentChecks();
 
 // A 90° corner drawn as a single OSM vertex makes the tangent jump in one
 // frame, so a couple of frames of lag is unavoidable there. What must never

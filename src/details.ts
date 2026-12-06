@@ -256,6 +256,17 @@ export class DetailLayer {
   }
 
   /**
+   * Autumn leaves and snow on the trees. The materials are shared by every
+   * tree, so the whole layer changes colour without rebuilding a cell.
+   */
+  setSeason(leaf: number, snow: number): void {
+    const autumn = new THREE.Color(0xb0662a);
+    const snowy = new THREE.Color(0x8f9ea6);
+    this.leafMaterial.color.set(0x2f4a24).lerp(autumn, Math.min(1, leaf));
+    this.coniferMaterial.color.set(0x243c22).lerp(snowy, Math.min(1, snow * 0.45));
+  }
+
+  /**
    * Bucket all OSM details into cells once, at load time.
    *
    * `breathe` is awaited between the sections and every few hundred items, so

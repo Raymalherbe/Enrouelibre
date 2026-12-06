@@ -16,6 +16,8 @@ import { ROAD_LIFT, RoadLayer } from './roads3d';
 import { TerrainLayer } from './terrain';
 import { RawWay, WorldData } from './osm';
 import { RidePose } from './ride';
+import { EnvLook, resolveLook } from './environment';
+import { WeatherFx } from './weatherfx';
 
 /**
  * 0 sitting on the saddle, 1 out of the saddle: the rider stands for the steep
@@ -65,6 +67,13 @@ export class Scene3D {
   private sky: THREE.Mesh;
   private sun: THREE.DirectionalLight;
   private hemi: THREE.HemisphereLight;
+  private weather = new WeatherFx();
+  /** Sky, sun, fog and season the rider chose on the start screen. */
+  private look: EnvLook = resolveLook(
+    { mode: 'manual', weather: 'clear', season: 'summer', hour: 14 },
+    45,
+    new Date(),
+  );
   private signGroup = new THREE.Group();
   private raycaster = new THREE.Raycaster();
   private shadowPlane: THREE.Mesh;
@@ -177,7 +186,7 @@ export class Scene3D {
     this.shadowPlane.rotation.x = -Math.PI / 2;
     this.scene.add(this.shadowPlane);
 
-    this.scene.add(this.cyclist.group, this.signGroup);
+    this.scene.add(this.cyclist.group, this.signGroup, this.weather.group);
     this.resize();
   }
 
@@ -241,6 +250,9 @@ export class Scene3D {
     this.world = { graph, proj, hf, land, quality };
     this.renderer.shadowMap.enabled = quality.shadows;
     this.sun.castShadow = quality.shadows;
+    // The new terrain and trees take the season back: a region change must not
+    // bring the summer colours back under a winter sky.
+    this.applyEnvironment(this.look);
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, quality.maxPixelRatio));
     this.camInitialised = false;
   }
@@ -286,6 +298,34 @@ export class Scene3D {
     return this.world?.hf ?? null;
   }
 
+  /**
+   * Sky, sunlight, fog, rain or snow: everything the place's weather, hour and
+   * season change. All of it is computed, so switching costs no download.
+   */
+  applyEnvironment(look: EnvLook): void {
+    this.look = look;
+    const sky = this.sky.material as THREE.ShaderMaterial;
+    (sky.uniforms.topColor.value as THREE.Color).setHex(look.skyTop);
+    (sky.uniforms.bottomColor.value as THREE.Color).setHex(look.skyBottom);
+
+    this.hemi.color.setHex(look.hemiSky);
+    this.hemi.groundColor.setHex(look.hemiGround);
+    this.hemi.intensity = look.hemiIntensity;
+
+    this.sun.color.setHex(look.sunColor);
+    this.sun.intensity = look.sunIntensity;
+    this.sun.castShadow = this.quality.shadows && look.sunIntensity > 0.5;
+
+    const fog = this.scene.fog as THREE.FogExp2;
+    fog.color.setHex(look.fogColor);
+    fog.density = look.fogDensity;
+
+    this.renderer.toneMappingExposure = look.exposure;
+    this.terrain.setEnvironment(look.snowCover, look.groundTint);
+    this.details.setSeason(look.leafTint, look.snowCover);
+    this.weather.setMode(look.precipitation);
+  }
+
   setQuality(quality: QualityPreset): void {
     this.quality = quality;
     this.terrain.setQuality(quality);
@@ -296,6 +336,7 @@ export class Scene3D {
     this.sun.shadow.mapSize.set(quality.id === 'high' ? 2048 : 1024, quality.id === 'high' ? 2048 : 1024);
     this.sun.shadow.map?.dispose();
     this.sun.shadow.map = null;
+    this.applyEnvironment(this.look);
   }
 
   /** Direction panels floating over the junction, one per option. */
@@ -429,10 +470,15 @@ export class Scene3D {
     this.updateCamera(dt, pose);
     this.sky.position.copy(this.camera.position);
 
-    // Keep the shadow frustum around the rider.
-    this.sun.position.set(pose.x - 130, y + 190, pose.z + 100);
-    this.sun.target.position.set(pose.x, y, pose.z);
-    this.sun.target.updateMatrixWorld();
+    // The sun follows its real bearing and height, and the shadow frustum stays
+    // around the rider.
+    this.placeSun(pose, y);
+    this.weather.update(
+      dt,
+      this.camera.position.x,
+      this.camera.position.y + 6,
+      this.camera.position.z,
+    );
 
     if (this.world) {
       this.terrain.update(pose.x, pose.z);
@@ -443,6 +489,19 @@ export class Scene3D {
       this.lastGroundY = y;
     }
     void this.lastGroundY;
+  }
+
+  private placeSun(pose: RidePose, ground: number): void {
+    const elevation = Math.max(0.14, (this.look.sunElevation * Math.PI) / 180);
+    const azimuth = (this.look.sunAzimuth * Math.PI) / 180;
+    const distance = 210;
+    this.sun.position.set(
+      pose.x + Math.sin(azimuth) * Math.cos(elevation) * distance,
+      ground + Math.sin(elevation) * distance,
+      pose.z - Math.cos(azimuth) * Math.cos(elevation) * distance,
+    );
+    this.sun.target.position.set(pose.x, ground, pose.z);
+    this.sun.target.updateMatrixWorld();
   }
 
   private updateCamera(dt: number, pose: RidePose): void {

@@ -17,8 +17,20 @@ import {
 import { JerseyRecord } from './jersey';
 import { DEFAULT_RIDER, hrZones, RiderProfile } from './rider';
 import { buildWorkout, formatStepDuration, formatStepPower } from './workout';
+import {
+  EnvChoice,
+  SeasonKind,
+  SEASON_LABELS,
+  SEASON_ORDER,
+  WeatherKind,
+  WEATHER_LABELS,
+  WEATHER_ORDER,
+} from './environment';
 
 export type ChoiceSide = 'left' | 'straight' | 'right' | 'uturn';
+
+/** The three Bluetooth sensors offered before the ride. */
+export type SensorKind = 'trainer' | 'hr' | 'cadence';
 
 /** One figure of the ride summary: a label and its value already written. */
 export interface SummaryStat {
@@ -199,6 +211,10 @@ export interface UiHandlers {
   onTurn(side: 'left' | 'straight' | 'right'): void;
   /** Demi-tour : le cycliste repart dans l'autre sens sur la même route. */
   onUturn(): void;
+  /** Connect or release a Bluetooth sensor from the pre-ride window. */
+  onSensor(kind: SensorKind): void;
+  /** Weather, hour and season to draw: the place's own, or the rider's choice. */
+  onEnvironment(env: EnvChoice): void;
   onCamera(settings: Partial<CameraSettings>): void;
   onQuality(id: QualityPreset['id']): void;
   onShadows(on: boolean): void;
@@ -311,6 +327,31 @@ export class Ui {
   private turnLeft = must<HTMLButtonElement>('turn-left');
   private turnStraight = must<HTMLButtonElement>('turn-straight');
   private turnRight = must<HTMLButtonElement>('turn-right');
+
+  private preride = must('preride');
+  private preridePlace = must('preride-place');
+  private envMode = must('env-mode');
+  private envManual = must('env-manual');
+  private envWeather = must<HTMLSelectElement>('env-weather');
+  private envSeason = must<HTMLSelectElement>('env-season');
+  private envHour = must<HTMLInputElement>('env-hour');
+  private envHourVal = must('env-hour-val');
+  private envNow = must('env-now');
+  private statHr = must('stat-hr');
+  private stHr = must('st-hr');
+  private env: EnvChoice = { mode: 'live', weather: 'clear', season: 'summer', hour: 14 };
+  private lastHr: number | null = null;
+  private sensors: Record<SensorKind, { state: HTMLElement; button: HTMLButtonElement }> = {
+    trainer: {
+      state: must('sensor-state-trainer'),
+      button: must<HTMLButtonElement>('sensor-btn-trainer'),
+    },
+    hr: { state: must('sensor-state-hr'), button: must<HTMLButtonElement>('sensor-btn-hr') },
+    cadence: {
+      state: must('sensor-state-cadence'),
+      button: must<HTMLButtonElement>('sensor-btn-cadence'),
+    },
+  };
 
   private sim = must('sim');
   private simMore = must<HTMLButtonElement>('sim-more');
@@ -439,19 +480,17 @@ export class Ui {
     this.bindRiderTabs();
     this.bindRiderForm();
     this.bindChrome();
+    this.bindPreRide();
     this.setTurns(false, null);
   }
 
   // ------------------------------------------------------------------ picker
 
   private bindStartScreen(): void {
+    // The ride does not start straight away: the sensors and the weather of
+    // the place are chosen first, in the pre-ride window.
     this.btnStart.addEventListener('click', () => {
-      if (!this.pick) return;
-      this.handlers.onStart(
-        { lon: this.pick.lon, lat: this.pick.lat },
-        Number(this.slRadius.value),
-        this.chkSense.checked,
-      );
+      if (this.pick) this.openPreride();
     });
 
     const submitSearch = () => {
@@ -931,6 +970,119 @@ export class Ui {
     this.stGradeAvg.textContent = `moy. ${gradeAvg}`;
     this.stAltAvg.textContent = `moy. ${Math.round(t.avgAltitude)}`;
 
+  }
+
+  // --------------------------------------------------------------- avant de partir
+
+  private bindPreRide(): void {
+    for (const kind of WEATHER_ORDER) {
+      const option = document.createElement('option');
+      option.value = kind;
+      option.textContent = WEATHER_LABELS[kind];
+      this.envWeather.append(option);
+    }
+    for (const kind of SEASON_ORDER) {
+      const option = document.createElement('option');
+      option.value = kind;
+      option.textContent = SEASON_LABELS[kind];
+      this.envSeason.append(option);
+    }
+
+    this.envMode.addEventListener('click', (event) => {
+      const button = (event.target as HTMLElement).closest('button');
+      const mode = button?.dataset.env;
+      if (mode !== 'live' && mode !== 'manual') return;
+      this.env.mode = mode;
+      this.renderEnv();
+      this.emitEnvironment();
+    });
+    this.envWeather.addEventListener('change', () => this.emitEnvironment());
+    this.envSeason.addEventListener('change', () => this.emitEnvironment());
+    this.envHour.addEventListener('input', () => {
+      this.env.hour = Number(this.envHour.value);
+      this.envHourVal.textContent = `${this.env.hour} h`;
+      this.emitEnvironment();
+    });
+    must('preride-close').addEventListener('click', () => this.closePreride());
+    must('preride-start').addEventListener('click', () => {
+      const pick = this.pick;
+      if (!pick) return;
+      this.closePreride();
+      this.handlers.onStart(
+        { lon: pick.lon, lat: pick.lat },
+        Number(this.slRadius.value),
+        this.chkSense.checked,
+      );
+    });
+    for (const kind of ['trainer', 'hr', 'cadence'] as const) {
+      this.sensors[kind].button.addEventListener('click', () => this.handlers.onSensor(kind));
+    }
+    this.renderEnv();
+  }
+
+  /** The window opened by « Démarrer la balade », before anything loads. */
+  openPreride(): void {
+    if (!this.pick) return;
+    this.preridePlace.textContent = `Départ : ${this.pick.label}`;
+    this.preride.classList.remove('hidden');
+    this.renderEnv();
+    // The live weather is asked again: the place may have changed since the
+    // last time the window was open.
+    this.emitEnvironment();
+  }
+
+  closePreride(): void {
+    this.preride.classList.add('hidden');
+  }
+
+  setEnvironment(env: EnvChoice): void {
+    this.env = { ...env };
+    this.renderEnv();
+  }
+
+  setEnvironmentNow(text: string): void {
+    this.envNow.textContent = text;
+  }
+
+  setSensorState(kind: SensorKind, state: 'off' | 'busy' | 'on', label: string): void {
+    const row = this.sensors[kind];
+    row.state.textContent = label;
+    row.state.classList.toggle('on', state === 'on');
+    row.button.textContent =
+      state === 'on' ? 'Déconnecter' : state === 'busy' ? 'Connexion…' : 'Connecter';
+    row.button.disabled = state === 'busy';
+  }
+
+  /** Heart rate of the connected belt; null hides the figure again. */
+  setHeartRate(bpm: number | null): void {
+    const shown = bpm !== null && bpm > 0 ? Math.round(bpm) : null;
+    this.statHr.classList.toggle('hidden', shown === null);
+    if (shown !== null && shown !== this.lastHr) this.stHr.textContent = String(shown);
+    this.lastHr = shown;
+  }
+
+  private readEnv(): EnvChoice {
+    return {
+      mode: this.env.mode,
+      weather: this.envWeather.value as WeatherKind,
+      season: this.envSeason.value as SeasonKind,
+      hour: Number(this.envHour.value),
+    };
+  }
+
+  private emitEnvironment(): void {
+    this.handlers.onEnvironment(this.readEnv());
+  }
+
+  private renderEnv(): void {
+    this.envMode.querySelectorAll('button').forEach((button) => {
+      button.classList.toggle('on', button.dataset.env === this.env.mode);
+    });
+    this.envManual.classList.toggle('hidden', this.env.mode !== 'manual');
+    this.envWeather.value = this.env.weather;
+    this.envSeason.value = this.env.season;
+    this.envHour.value = String(Math.round(this.env.hour));
+    this.envHourVal.textContent = `${Math.round(this.env.hour)} h`;
   }
 
   // ---------------------------------------------------------------- réglages

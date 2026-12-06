@@ -42,6 +42,11 @@ export class TerrainLayer {
   private queued = new Set<string>();
   private quality: QualityPreset;
   private material: THREE.MeshStandardMaterial;
+  /** Snow cover and the season's tint, applied in the shader: no rebuild. */
+  private seasonUniforms = {
+    snow: { value: 0 },
+    tint: { value: new THREE.Vector3(1, 1, 1) },
+  };
 
   constructor(
     private hf: HeightField,
@@ -55,6 +60,30 @@ export class TerrainLayer {
       roughness: 0.97,
       metalness: 0,
     });
+    // Season and snow are uniforms rather than new vertex colours: switching
+    // from summer to winter then costs nothing, and no chunk is rebuilt.
+    this.material.onBeforeCompile = (shader) => {
+      shader.uniforms.uSnow = this.seasonUniforms.snow;
+      shader.uniforms.uTint = this.seasonUniforms.tint;
+      shader.fragmentShader = shader.fragmentShader
+        .replace(
+          '#include <common>',
+          '#include <common>\nuniform float uSnow;\nuniform vec3 uTint;',
+        )
+        .replace(
+          '#include <color_fragment>',
+          '#include <color_fragment>\n' +
+            '  diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.93, 0.95, 0.99), uSnow);\n' +
+            '  diffuseColor.rgb *= uTint;',
+        );
+    };
+    this.material.customProgramCacheKey = () => 'terrain-season-v1';
+  }
+
+  /** Snow on the ground and the colours of the season. */
+  setEnvironment(snow: number, tint: [number, number, number]): void {
+    this.seasonUniforms.snow.value = snow;
+    this.seasonUniforms.tint.value.set(tint[0], tint[1], tint[2]);
   }
 
   /** Chunks are rebuilt when the quality (resolution) changes. */
