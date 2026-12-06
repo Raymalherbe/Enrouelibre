@@ -133,7 +133,11 @@ export class HeightField {
       `${Math.floor(x / SHELF_CELL)},${Math.floor(z / SHELF_CELL)}`,
     );
     if (!list) return null;
-    let best: { level: number; weight: number } | null = null;
+    // The segment that actually carries the point wins, not the first one whose
+    // kerb reaches it: on the carriageway every neighbouring segment is at full
+    // weight, and taking the first left the level clamped at that segment's end
+    // — a stair every few metres, 30 cm high on a climb.
+    let best: { level: number; weight: number; distance: number } | null = null;
     for (const index of list) {
       const shelf = this.shelves[index];
       const vx = shelf.bx - shelf.ax;
@@ -144,8 +148,12 @@ export class HeightField {
       if (d > shelf.halfWidth + SHELF_APRON) continue;
       const raw = d <= shelf.halfWidth ? 1 : 1 - (d - shelf.halfWidth) / SHELF_APRON;
       const weight = raw * raw * (3 - 2 * raw);
-      if (best === null || weight > best.weight) {
-        best = { level: shelf.y0 + (shelf.y1 - shelf.y0) * t, weight };
+      if (
+        best === null ||
+        d < best.distance - 1e-6 ||
+        (Math.abs(d - best.distance) <= 1e-6 && weight > best.weight)
+      ) {
+        best = { level: shelf.y0 + (shelf.y1 - shelf.y0) * t, weight, distance: d };
       }
     }
     return best;

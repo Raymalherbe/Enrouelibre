@@ -473,6 +473,46 @@ function checkTagDrop(): void {
   );
 }
 
+/**
+ * Three ways of one climb meet at nodes: the shelf has to be one surface
+ * across each junction. A resampled way ends on a 1 m segment where the rest
+ * are 3 m; averaged station by station, the window at that end reached further
+ * back than forward and lifted the last metre by 20 cm. That is the step the
+ * bike dropped off at every junction of a col.
+ */
+function checkJunctionStep(): void {
+  const dem = (_x: number, z: number) => 300 + 0.1 * z + 1.5 * Math.sin(z / 37);
+  const ways: RawWay[] = [0, 400, 800].map((z0, i) => {
+    const coords = [];
+    for (let z = z0; z <= z0 + 400; z += 40) coords.push(PROJ.toGeo(0, z));
+    return { id: 700 + i, tags: { highway: 'unclassified' }, coords };
+  });
+  const graph = RoadGraph.build(ways, PROJ);
+  const hf = fieldOf(dem);
+  const layer = new RoadLayer();
+  void layer.build(graph, hf);
+  let step = 0;
+  let at = 0;
+  let a = hf.at(0, 0);
+  let b = hf.at(0, 1);
+  for (let z = 2; z <= 1200; z++) {
+    const c = hf.at(0, z);
+    if (a === null || b === null || c === null) throw new Error('raccord : hauteur inconnue');
+    const jump = Math.abs(c - 2 * b + a);
+    if (jump > step) {
+      step = jump;
+      at = z - 1;
+    }
+    a = b;
+    b = c;
+  }
+  layer.destroy();
+  if (step > 0.05) {
+    throw new Error(`raccord : ressaut de ${(step * 100).toFixed(1)} cm à z=${at} m`);
+  }
+  console.log('raccords de chaussée : OK (aucun ressaut de plus de 5 cm sur 1,2 km de côte)');
+}
+
 export function runGradeChecks(): void {
   checkInclineTag();
   checkTrail();
@@ -481,5 +521,6 @@ export function runGradeChecks(): void {
   checkShortSegments();
   checkTagPlausibility();
   checkTagDrop();
+  checkJunctionStep();
   console.log('pente et devers : ok');
 }

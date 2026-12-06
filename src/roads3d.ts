@@ -83,9 +83,12 @@ export class RoadLayer {
     // Ways whose mapper wrote `incline` get a straight profile at that grade:
     // the DEM cannot resolve a switchback (see `planRamps`).
     const ramps = planRamps(graph, profiles);
+    const levels = planLevels(graph, profiles, ramps);
+    stitchLevels(graph, profiles, levels);
     for (const edge of graph.edges) {
       const profile = profiles.get(edge.id);
-      if (profile) planShelf(edge.id, edge, profile, graph, profiles, shelves, ramps.get(edge.id));
+      const level = levels.get(edge.id);
+      if (profile && level) pushShelves(edge, profile, level, shelves);
     }
     hf.setShelf(shelves);
     if (breathe) await breathe();
@@ -254,31 +257,100 @@ function profileOf(edge: GraphEdge, hf: HeightField): EdgeProfile | null {
 }
 
 /**
- * Plan one edge's flat shelf: the road's own level, smoothed along the road it
- * belongs to. Mountain roads are cut into short edges by every driveway and
- * side track, so the smoothing runs on into the edges the road continues into:
- * read edge by edge, a bend shorter than the window got no smoothing at all and
- * kept the 20 % its apex climbs in the DEM.
+ * Plan the flat shelf of every road: its own level, smoothed along the whole
+ * road it belongs to. Mountain roads are cut into short edges by every driveway
+ * and side track. Read edge by edge, a bend shorter than the window got no
+ * smoothing at all and kept the 20 % its apex climbs in the DEM; worse, the two
+ * edges of one road each averaged their own truncated window and met at
+ * different heights. That mismatch is the step felt at every junction of a
+ * col. The chain is built once, smoothed once, and sliced back into the edges.
  */
-function planShelf(
-  index: number,
-  edge: GraphEdge,
-  profile: EdgeProfile,
+function planLevels(
   graph: RoadGraph,
   profiles: Map<number, EdgeProfile>,
-  out: RoadShelf[],
-  ramp?: number[],
-): void {
-  let level: number[];
-  if (ramp) {
-    // Already continuous along the whole way, short segments included.
-    level = ramp;
-  } else {
-    const before = continuation(index, edge, graph, profiles, false);
-    const after = continuation(index, edge, graph, profiles, true);
-    const chain = [...before.reverse(), ...profile.raw, ...after];
-    level = smoothAlong(chain, SHELF_SMOOTHING).slice(before.length, before.length + profile.raw.length);
+  ramps: Map<number, number[]>,
+): Map<number, number[]> {
+  const levels = new Map<number, number[]>(ramps);
+  const taken = new Set<number>(ramps.keys());
+
+  /** The edge continuing past `node` when `from` goes on alone through it. */
+  const linked = (node: number, from: number): number | null => {
+    const ids = graph.nodes[node]?.edges ?? [];
+    if (ids.length !== 2) return null;
+    const next = ids[0] === from ? ids[1] : ids[0];
+    if (next === undefined || next === from || taken.has(next) || !profiles.has(next)) {
+      return null;
+    }
+    return next;
+  };
+
+  for (const seed of graph.edges) {
+    if (taken.has(seed.id) || !profiles.has(seed.id)) continue;
+    const chain: Array<{ id: number; flip: boolean }> = [{ id: seed.id, flip: false }];
+    taken.add(seed.id);
+
+    // Forward from the seed's end, then backward from its start: the chain in
+    // the order the road is travelled, with the direction of each edge in it.
+    let node = seed.b;
+    let from = seed.id;
+    for (let guard = 0; guard < 512; guard++) {
+      const next = linked(node, from);
+      if (next === null) break;
+      const edge = graph.edges[next];
+      chain.push({ id: next, flip: edge.a !== node });
+      taken.add(next);
+      from = next;
+      node = edge.a === node ? edge.b : edge.a;
+    }
+    node = seed.a;
+    from = seed.id;
+    for (let guard = 0; guard < 512; guard++) {
+      const next = linked(node, from);
+      if (next === null) break;
+      const edge = graph.edges[next];
+      chain.unshift({ id: next, flip: edge.b !== node });
+      taken.add(next);
+      from = next;
+      node = edge.a === node ? edge.b : edge.a;
+    }
+
+    const raw: number[] = [];
+    const points: WorldPoint[] = [];
+    const starts: number[] = [];
+    const counts: number[] = [];
+    for (const { id, flip } of chain) {
+      const profile = profiles.get(id)!;
+      const stations = flip ? [...profile.raw].reverse() : profile.raw;
+      const shape = flip ? [...profile.pts].reverse() : profile.pts;
+      // Consecutive edges share their joint station: each one starts on the
+      // last of the one before it.
+      const skip = raw.length === 0 ? 0 : 1;
+      starts.push(raw.length - skip);
+      counts.push(stations.length);
+      raw.push(...stations.slice(skip));
+      points.push(...shape.slice(skip));
+    }
+    const arc: number[] = [0];
+    for (let i = 1; i < points.length; i++) {
+      arc.push(
+        arc[i - 1] + Math.hypot(points[i].x - points[i - 1].x, points[i].z - points[i - 1].z),
+      );
+    }
+    const smooth = smoothAlongArc(raw, arc, SHELF_WINDOW);
+    chain.forEach(({ id, flip }, k) => {
+      const slice = smooth.slice(starts[k], starts[k] + counts[k]);
+      levels.set(id, flip ? slice.reverse() : slice);
+    });
   }
+  return levels;
+}
+
+function pushShelves(
+  edge: GraphEdge,
+  profile: EdgeProfile,
+  level: number[],
+  out: RoadShelf[],
+): void {
   // Kerb included: the shelf is as wide as the blacktop, no wider.
   const halfWidth = edge.width / 2 + 0.3;
   for (let i = 0; i < profile.pts.length - 1; i++) {
@@ -294,35 +366,47 @@ function planShelf(
   }
 }
 
+/** Distance over which a junction pulls its roads onto its own height, in stations. */
+const STITCH_STATIONS = 6;
+
 /**
- * Heights of the road continuing past one end of `edge`, nearest station
- * first, up to the smoothing radius. The walk stops at a junction: past it the
- * road is another road, and the junction disc hides the seam.
+ * A junction is one height. Each way plans its own level, and two plans meet
+ * with a few centimetres between them — a ramp, fitted to the middle of its
+ * way, with metres. The bike dropped off that step at every crossing: the
+ * stairs felt on each climb. Here the ends of every edge meeting a node are
+ * brought to the same height, spread over a few stations so the carriageway
+ * leans onto it instead of breaking.
  */
-function continuation(
-  index: number,
-  edge: GraphEdge,
+function stitchLevels(
   graph: RoadGraph,
   profiles: Map<number, EdgeProfile>,
-  forward: boolean,
-): number[] {
-  const out: number[] = [];
-  let node = forward ? edge.b : edge.a;
-  let from = index;
-  for (let guard = 0; guard < 8 && out.length < SHELF_SMOOTHING; guard++) {
-    const ids = graph.nodes[node]?.edges ?? [];
-    if (ids.length !== 2) break;
-    const nextId = ids[0] === from ? ids[1] : ids[0];
-    const nextEdge = graph.edges[nextId];
-    const nextProfile = profiles.get(nextId);
-    if (nextId === undefined || nextId === from || !nextEdge || !nextProfile) break;
-    const startsHere = nextEdge.a === node;
-    const raw = startsHere ? nextProfile.raw : [...nextProfile.raw].reverse();
-    out.push(...raw.slice(1));
-    node = startsHere ? nextEdge.b : nextEdge.a;
-    from = nextId;
+  levels: Map<number, number[]>,
+): void {
+  for (const node of graph.nodes) {
+    const ends: Array<{ level: number[]; index: number }> = [];
+    for (const id of node.edges) {
+      const profile = profiles.get(id);
+      const level = levels.get(id);
+      if (!profile || !level) continue;
+      const edge = graph.edges[id];
+      const index = edge.a === node.id ? 0 : edge.b === node.id ? profile.pts.length - 1 : -1;
+      if (index >= 0) ends.push({ level, index });
+    }
+    if (ends.length < 2) continue;
+    let sum = 0;
+    for (const end of ends) sum += end.level[end.index];
+    const shared = sum / ends.length;
+    for (const { level, index } of ends) {
+      const delta = shared - level[index];
+      if (Math.abs(delta) < 1e-4) continue;
+      const dir = index === 0 ? 1 : -1;
+      for (let k = 0; k < STITCH_STATIONS; k++) {
+        const at = index + dir * k;
+        if (at < 0 || at >= level.length) break;
+        level[at] += delta * (1 - k / STITCH_STATIONS);
+      }
+    }
   }
-  return out;
 }
 
 /** Gradients below this are not worth imposing on a shelf, in percent. */
@@ -405,7 +489,7 @@ function planRamps(graph: RoadGraph, profiles: Map<number, EdgeProfile>): Map<nu
 
     // The straight ramp is fitted to the smoothed DEM (it sits in the middle of
     // it rather than drifting off one end) and faded back into it at both ends.
-    const level = smoothAlong(raw, SHELF_SMOOTHING);
+    const level = smoothAlongArc(raw, arc, SHELF_WINDOW);
 
     // Only the road the DEM is really climbing: a tag twenty points away, or
     // climbing where the DEM falls, is a mis-tag, and the shelf it would impose
@@ -457,16 +541,78 @@ function demGrade(level: number[], arc: number[]): number {
   return spread > 0 ? (100 * above) / spread : 0;
 }
 
-function smoothAlong(values: readonly number[], radius: number): number[] {
+/** Metres of road the shelf level is averaged over. */
+const SHELF_WINDOW = SHELF_SMOOTHING * 3;
+
+/**
+ * Average the road's own height over `window` metres of road either side of
+ * each station.
+ *
+ * Counted in stations it is not the same average: a resampled road ends on a
+ * short segment (one metre where the rest are three), so the window at that end
+ * reached 43 m back and 45 m forward, and on a 10 % climb that lifted the last
+ * station by 20 cm — the step the bike dropped off at the next way. Measured in
+ * metres, both ends see the same road.
+ */
+function smoothAlongArc(values: readonly number[], arc: readonly number[], window: number): number[] {
+  const n = values.length;
+  if (n === 0) return [];
+  if (n === 1) return [values[0]];
+  const headStep = Math.max(1e-3, arc[1] - arc[0]);
+  const tailStep = Math.max(1e-3, arc[n - 1] - arc[n - 2]);
+  const headSlope = (values[1] - values[0]) / headStep;
+  const tailSlope = (values[n - 1] - values[n - 2]) / tailStep;
+  // The window keeps its full width past both ends, on the line the road is
+  // already following: a window cut short at the foot of a climb averages only
+  // the half that rises and dives by metres there, and the bike drops off that
+  // wall at the next way.
+  const pad = Math.ceil(window / Math.min(headStep, tailStep)) + 1;
+  const a: number[] = [];
+  const v: number[] = [];
+  for (let k = pad; k >= 1; k--) {
+    a.push(arc[0] - k * headStep);
+    v.push(values[0] - headSlope * k * headStep);
+  }
+  for (let i = 0; i < n; i++) {
+    a.push(arc[i]);
+    v.push(values[i]);
+  }
+  for (let k = 1; k <= pad; k++) {
+    a.push(arc[n - 1] + k * tailStep);
+    v.push(values[n - 1] + tailSlope * k * tailStep);
+  }
+  // The average is the road's true mean over the window, the line between two
+  // stations integrated as it is. Counted station by station it is not: the
+  // window bounds fall on the 3 m grid differently from one station to the
+  // next, so a station left one end as another entered the other, and the last
+  // metre before a way's end lifted by 28 cm.
+  const m = v.length;
   const out: number[] = [];
-  for (let i = 0; i < values.length; i++) {
-    let sum = 0;
-    let count = 0;
-    for (let k = Math.max(0, i - radius); k <= Math.min(values.length - 1, i + radius); k++) {
-      sum += values[k];
-      count++;
+  for (let i = pad; i < pad + n; i++) {
+    const from = a[i] - window;
+    const to = a[i] + window;
+    let area = 0;
+    for (let k = i; k > 0; k--) {
+      const za = a[k - 1];
+      const zb = a[k];
+      if (zb <= from) break;
+      const start = Math.max(za, from);
+      const span = zb - za;
+      const t = span > 1e-9 ? (start - za) / span : 1;
+      const va = v[k - 1] + (v[k] - v[k - 1]) * t;
+      area += ((va + v[k]) / 2) * (zb - start);
     }
-    out.push(sum / count);
+    for (let k = i + 1; k < m; k++) {
+      const za = a[k - 1];
+      const zb = a[k];
+      if (za >= to) break;
+      const end = Math.min(zb, to);
+      const span = zb - za;
+      const t = span > 1e-9 ? (end - za) / span : 1;
+      const vb = v[k - 1] + (v[k] - v[k - 1]) * t;
+      area += ((v[k - 1] + vb) / 2) * (end - za);
+    }
+    out.push(area / (2 * window));
   }
   return out;
 }
