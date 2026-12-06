@@ -29,6 +29,15 @@ const RHO = 1.225;
 const DRIVE_EFFICIENCY = 0.97;
 const GEARS = [2.15, 2.45, 2.75, 3.05, 3.4, 3.75, 4.1];
 
+/**
+ * Virtual watts from a crank alone, in W: a fit rider's curve (about 235 W at
+ * 90 rpm, 104 W at 60), so faster legs really do move the bike further.
+ */
+export function cadenceWatts(rpm: number): number {
+  const cadence = clamp(rpm, 0, 200);
+  return clamp(235 * (cadence / 90) ** 2, 0, 650);
+}
+
 export class RidePhysics {
   power = 160;
   targetSpeedKmh = 25;
@@ -47,8 +56,16 @@ export class RidePhysics {
   cadence = 0;
   altitude = 0;
   grade = 0;
-  /** Cadence reported by a connected trainer, in rpm; null when none is linked. */
-  trainerCadence: number | null = null;
+  /**
+   * Cadence reported by the bike's hardware, in rpm: the connected trainer
+   * first, a crank sensor otherwise. Null when neither gives a figure.
+   */
+  cadenceSource: number | null = null;
+  /**
+   * The watts come from the cranks — a crank sensor alone, no trainer — so a
+   * rider without a power meter still moves the bike by pedalling.
+   */
+  cadenceDrives = false;
 
   // Time-weighted averages of the ride, for the HUD.
   avgSpeed = 0;
@@ -68,10 +85,10 @@ export class RidePhysics {
   /**
    * The rider is not turning the pedals: the bike freewheels, with no drive
    * force — only gravity, the rider's weight and the air do the rest. Zero
-   * power, or a trainer reporting zero cadence, both let it roll.
+   * power, or cranks standing still, both let it roll.
    */
   get coasting(): boolean {
-    if (this.trainerCadence !== null && this.trainerCadence < 1) return true;
+    if (this.cadenceSource !== null) return this.cadenceSource < 1;
     return this.power <= 0;
   }
 
@@ -128,6 +145,10 @@ export class RidePhysics {
     let powerUsed = this.power;
     // In target-speed mode the rider holds the speed, so the cranks turn.
     const pedalling = this.targetMode || !this.coasting;
+    const cadence = this.cadenceSource;
+    // A crank sensor alone measures no watts: the drive comes from how fast the
+    // legs turn. A trainer's power reading, when there is one, stays king.
+    if (cadence !== null && this.cadenceDrives) powerUsed = cadenceWatts(cadence);
 
     if (this.targetMode) {
       const target = this.targetSpeedKmh / 3.6;
@@ -143,9 +164,9 @@ export class RidePhysics {
     } else {
       if (this.speed < 0.4) {
         acceleration =
-          (this.power * DRIVE_EFFICIENCY) / (this.mass * 0.6) - (gravityForce + rollForce) / this.mass;
+          (powerUsed * DRIVE_EFFICIENCY) / (this.mass * 0.6) - (gravityForce + rollForce) / this.mass;
       } else {
-        const driveForce = (this.power * DRIVE_EFFICIENCY) / this.speed;
+        const driveForce = (powerUsed * DRIVE_EFFICIENCY) / this.speed;
         acceleration = (driveForce - dragForce - rollForce - gravityForce) / this.mass;
       }
       acceleration = clamp(acceleration, -3.2, 3.2);
@@ -155,14 +176,22 @@ export class RidePhysics {
     this.distance += this.speed * dt;
 
     if (pedalling) {
-      // Gear choice keeps cadence in a plausible range.
-      const cadenceFor = (ratio: number) => (this.speed * 60) / (this.wheelCirc * ratio);
-      let gear = this.gear;
-      if (cadenceFor(GEARS[gear]) > 104 && gear < GEARS.length - 1) gear++;
-      else if (cadenceFor(GEARS[gear]) < 68 && gear > 0) gear--;
-      this.gear = gear;
-      const rawCadence = this.speed < 0.5 ? 0 : cadenceFor(GEARS[gear]);
-      this.cadenceSmooth = this.cadenceSmooth + (rawCadence - this.cadenceSmooth) * Math.min(1, dt * 6);
+      if (cadence !== null) {
+        // The hardware knows the real crank speed: the legs and the HUD follow
+        // it, whatever the wheel is doing.
+        this.cadenceSmooth +=
+          (Math.max(0, cadence) - this.cadenceSmooth) * Math.min(1, dt * 8);
+      } else {
+        // Gear choice keeps cadence in a plausible range.
+        const cadenceFor = (ratio: number) => (this.speed * 60) / (this.wheelCirc * ratio);
+        let gear = this.gear;
+        if (cadenceFor(GEARS[gear]) > 104 && gear < GEARS.length - 1) gear++;
+        else if (cadenceFor(GEARS[gear]) < 68 && gear > 0) gear--;
+        this.gear = gear;
+        const rawCadence = this.speed < 0.5 ? 0 : cadenceFor(GEARS[gear]);
+        this.cadenceSmooth =
+          this.cadenceSmooth + (rawCadence - this.cadenceSmooth) * Math.min(1, dt * 6);
+      }
     } else {
       // The legs stop turning: the freewheel lets the cranks stand still while
       // the wheels keep rolling.

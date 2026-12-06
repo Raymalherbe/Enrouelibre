@@ -17,6 +17,8 @@ export interface RidePose {
   lean: number;
   /** Power being produced, in W: the rider stands up for the hard efforts. */
   power: number;
+  /** Cadence of the cranks, in rpm: from the hardware when it reports one. */
+  cadence: number;
   /** Cranks not turning: the bike freewheels and the legs stand still. */
   coasting: boolean;
 }
@@ -370,6 +372,7 @@ export class RideController {
       grade: this.grade,
       lean: this.lean,
       power: this.physics.power,
+      cadence: this.physics.cadence,
       coasting: this.physics.coasting,
     };
   }
@@ -558,6 +561,7 @@ export class RideController {
       grade: this.grade,
       lean: this.lean,
       power: this.physics.power,
+      cadence: this.physics.cadence,
       coasting: this.physics.coasting,
     };
   }

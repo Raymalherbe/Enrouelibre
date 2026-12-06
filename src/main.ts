@@ -132,6 +132,9 @@ let heartRate: number | null = null;
 /** Last notification from each belt: a silent sensor is a stopped rider. */
 let lastBeatAt = 0;
 let lastCadenceAt = 0;
+/** Latest rpm from each source: a connected trainer wins over a crank sensor. */
+let trainerCadence: number | null = null;
+let sensorCadence: number | null = null;
 let liveWeather: (LiveWeather & { lat: number; lon: number }) | null = null;
 const ENV_STORAGE = 'enrouelibre.environment';
 let envChoice: EnvChoice = readEnvChoice();
@@ -141,7 +144,7 @@ heartSensor.onSample((bpm) => {
   lastBeatAt = performance.now();
 });
 cadenceSensor.onSample((rpm) => {
-  physics.trainerCadence = rpm;
+  sensorCadence = rpm;
   lastCadenceAt = performance.now();
 });
 const rideTrack = new RideTrack();
@@ -710,6 +713,7 @@ function loop(): void {
         grade: 0,
         lean: 0,
         power: 0,
+        cadence: 0,
         coasting: false,
       },
       false,
@@ -721,8 +725,16 @@ function loop(): void {
   // A crank sensor only talks while the cranks turn: after a couple of silent
   // seconds the rider has stopped pedalling, even if the last packet said 85.
   if (cadenceSensor.connected && performance.now() - lastCadenceAt > 2500) {
-    physics.trainerCadence = 0;
+    sensorCadence = 0;
   }
+  // The trainer's own cranks win over a separate sensor. Without a trainer,
+  // the crank sensor drives the ride instead of the power slider; a structured
+  // session keeps its watt targets, so it still wins while one is running.
+  const trainerLive = trainer.kind === 'ftms' && trainer.connected;
+  const trainerRpm = trainerLive ? trainerCadence : null;
+  const sensorRpm = cadenceSensor.connected ? sensorCadence : null;
+  physics.cadenceSource = trainerRpm ?? sensorRpm;
+  physics.cadenceDrives = !trainerLive && sensorRpm !== null && workoutRunner === null;
 
   const pose = ride.update(dt);
   const telemetry = physics.update(dt, pose.grade, pose.altitude);
@@ -2022,13 +2034,14 @@ async function connectTrainer(): Promise<void> {
   if (trainer.kind === 'ftms' && trainer.connected) {
     trainer.disconnect();
     trainer = new SimulatedTrainer();
-    physics.trainerCadence = null;
+    trainerCadence = null;
     ui.setSensorState('trainer', 'off', 'Non connecté');
     ui.setTrainerStatus('Home trainer déconnecté. Simulation locale active.');
     ui.toast('Home trainer déconnecté');
     return;
   }
   const ftms = new FtmsTrainer();
+  trainerCadence = null;
   ftms.onStatus((status) => ui.setTrainerStatus(status));
   ftms.onSample((sample) => {
     if (sample.power !== undefined) {
@@ -2037,7 +2050,7 @@ async function connectTrainer(): Promise<void> {
     }
     // Zero cadence on the trainer means the rider stopped pedalling: the bike
     // freewheels even if the power reading takes a moment to follow.
-    if (sample.cadence !== undefined) physics.trainerCadence = sample.cadence;
+    if (sample.cadence !== undefined) trainerCadence = sample.cadence;
   });
   ui.setTrainerStatus('Recherche de home trainers FTMS à proximité…');
   ui.setSensorState('trainer', 'busy', 'Recherche…');
@@ -2088,7 +2101,7 @@ async function toggleSensor(kind: SensorKind): Promise<void> {
   }
   if (cadenceSensor.connected) {
     cadenceSensor.disconnect();
-    physics.trainerCadence = null;
+    sensorCadence = null;
     ui.setSensorState('cadence', 'off', 'Non connecté');
     return;
   }

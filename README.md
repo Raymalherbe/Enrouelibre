@@ -196,6 +196,14 @@ qui commande la résistance (et, sur un home trainer FTMS, la cible ERG).
 Sans matériel, la **barre de simulation** suffit : puissance → vitesse → distance,
 pente réelle prise en compte, cadence calculée par braquet.
 
+Un **capteur de cadence seul** suffit à faire avancer le vélo : les watts sont
+déduits de la cadence (environ 235 W à 90 rpm, 104 W à 60), puis la pente, le
+poids et l'air font le reste — plus vite on tourne les jambes, plus on avance,
+et la même cadence va moins vite en montée. Un **home trainer connecté** garde
+la priorité : sa cadence est celle affichée au HUD et celle des manivelles 3D,
+même si un capteur de manivelle est appairé en plus ; ce dernier ne sert qu'en
+secours, quand le trainer n'annonce pas de cadence.
+
 Chaque chiffre du HUD porte **sa moyenne** en dessous (`moy.`), pondérée par le
 temps passé : une longue montée compte comme une longue montée, pas comme une
 seconde. Tout repart à zéro au départ de chaque balade.

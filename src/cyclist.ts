@@ -1463,6 +1463,8 @@ export class Cyclist {
    *   wheels keep turning, as a freewheel does
    * @param footDown true when the rider is stopped: a foot comes off the pedal
    *   and stands on the road, the other one stays clipped in
+   * @param cadenceRpm real crank speed (trainer or crank sensor); the legs then
+   *   turn at that speed instead of following the wheel through a fixed gear
    */
   update(
     dt: number,
@@ -1473,6 +1475,7 @@ export class Cyclist {
     standTarget = 0,
     pedalling = true,
     footDown = false,
+    cadenceRpm: number | null = null,
   ): void {
     this.distance = distance;
 
@@ -1485,7 +1488,11 @@ export class Cyclist {
     const previous = this.crankDistance ?? distance;
     this.crankDistance = distance;
     if (pedalling) {
-      this.crankAngle -= (distance - previous) / (this.wheelRadius * GEAR_RATIO);
+      if (cadenceRpm !== null) {
+        this.crankAngle -= (Math.max(0, cadenceRpm) / 60) * Math.PI * 2 * dt;
+      } else {
+        this.crankAngle -= (distance - previous) / (this.wheelRadius * GEAR_RATIO);
+      }
     }
     this.crank.rotation.x = this.crankAngle;
     const crankAngle = this.crankAngle;

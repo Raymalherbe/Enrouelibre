@@ -446,6 +446,7 @@ export class Scene3D {
       standTarget(pose.grade, pose.power),
       !pose.coasting,
       footDown,
+      pose.cadence,
     );
 
     this.shadowPlane.position.set(pose.x, y, pose.z);
