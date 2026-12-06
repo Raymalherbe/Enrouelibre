@@ -13,8 +13,8 @@
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <link rel="manifest" href="/Enrouelibre/manifest.webmanifest" />
     <link rel="icon" href="/Enrouelibre/icon.svg" type="image/svg+xml" />
-    <script type="module" crossorigin src="/Enrouelibre/assets/index-Ccx7iGKF.js"></script>
-    <link rel="stylesheet" crossorigin href="/Enrouelibre/assets/index-BGuU4utt.css">
+    <script type="module" crossorigin src="/Enrouelibre/assets/index-DO4iK1yP.js"></script>
+    <link rel="stylesheet" crossorigin href="/Enrouelibre/assets/index-BkKWTNv9.css">
   </head>
   <body>
     <div id="app">
@@ -511,7 +511,10 @@
               <button data-env="live" class="on">Météo actuelle</button>
               <button data-env="manual">Choisir</button>
             </div>
-            <p class="hint" id="env-now">—</p>
+            <div class="env-now-line">
+              <span id="env-icon" class="env-icon" aria-hidden="true">☀️</span>
+              <p class="hint" id="env-now">—</p>
+            </div>
             <div id="env-manual" class="hidden">
               <label class="field">
                 Météo
@@ -525,6 +528,10 @@
                 <span>Heure <b id="env-hour-val">14 h</b></span>
                 <input id="env-hour" type="range" min="0" max="23" step="1" value="14" />
               </label>
+              <button id="env-hour-now" class="mini" type="button"
+                title="Régler l'heure de départ sur l'heure solaire du lieu, maintenant">
+                Heure actuelle
+              </button>
             </div>
           </section>
 
