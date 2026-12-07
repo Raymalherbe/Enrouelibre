@@ -55,6 +55,7 @@ export class MapView {
   private arrow: HTMLElement | null = null;
   private followUntil = 0;
   private lastFollow = 0;
+  private revealToken = 0;
 
   constructor(
     container: HTMLElement,
@@ -320,6 +321,26 @@ export class MapView {
       } else {
         this.pickMarker.setLngLat([lon, lat]);
       }
+    });
+  }
+
+  /**
+   * Pull the map back, then come down on the place: picked from the search
+   * list, the eye follows the move and sees where the place sits before the
+   * zoom, instead of landing on it out of nowhere.
+   */
+  reveal(lon: number, lat: number, zoom = 16): void {
+    this.onReady(() => {
+      const token = ++this.revealToken;
+      const here = this.map.getCenter();
+      const out = Math.max(8, Math.min(12, this.map.getZoom() - 2));
+      // Back off where we stand first: the eye sees the country, then the road
+      // to the place, instead of a jump into tiles that are not loaded yet.
+      this.map.easeTo({ center: [here.lng, here.lat], zoom: out, duration: 550 });
+      this.map.once('moveend', () => {
+        if (token !== this.revealToken) return;
+        this.map.easeTo({ center: [lon, lat], zoom, duration: 1100 });
+      });
     });
   }
 

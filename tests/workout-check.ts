@@ -9,7 +9,9 @@ import {
   buildWorkout,
   describeStep,
   formatStepDuration,
+  formatStepHeart,
   formatStepPower,
+  formatStepTarget,
   spokenDuration,
   WorkoutRunner,
 } from '../src/workout';
@@ -81,6 +83,39 @@ export function runWorkoutChecks(): void {
   const free = buildWorkout({ name: 'Libre', workout_doc: { steps: [{ duration: 60 }] } });
   if (!free || free.steps[0].power !== null) {
     throw new Error('entraînement : un bloc sans cible ne doit pas imposer de watts');
+  }
+
+  // A session built on the heart: intervals.icu sends the zone and the bpm, and
+  // the zone is what the rider is asked to follow.
+  const hrWorkout = buildWorkout({
+    name: 'Endurance cardiaque',
+    workout_doc: {
+      ftp: 250,
+      steps: [
+        { duration: 600, hr: { value: 3, units: 'hr_zone' }, _hr: { start: 145, end: 160 } },
+        {
+          duration: 300,
+          power: { value: 70, units: '%ftp' },
+          hr: { value: 2, units: 'hr_zone' },
+          _hr: { start: 130, end: 140 },
+        },
+      ],
+    },
+  });
+  if (!hrWorkout) throw new Error('entraînement : la séance cardiaque n’a pas été lue');
+  const hrStep = hrWorkout.steps[0];
+  if (formatStepHeart(hrStep) !== 'Z3 · 145–160 bpm') {
+    throw new Error(`entraînement : zone cardiaque « ${formatStepHeart(hrStep)} »`);
+  }
+  if (formatStepTarget(hrStep) !== 'Z3') {
+    throw new Error(`entraînement : cible cardiaque « ${formatStepTarget(hrStep)} »`);
+  }
+  if (describeStep(hrStep, 0, 2) !== 'Bloc 1 sur 2 : 10 minutes, zone 3, 145 à 160 battements.') {
+    throw new Error(`entraînement : annonce cardiaque « ${describeStep(hrStep, 0, 2)} »`);
+  }
+  const both = hrWorkout.steps[1];
+  if (formatStepTarget(both) !== '175 W' || formatStepHeart(both) !== 'Z2 · 130–140 bpm') {
+    throw new Error('entraînement : watts et zone cardiaque ensemble mal affichés');
   }
 
   // ---- Runner: clock, resistance, announcements ------------------------------

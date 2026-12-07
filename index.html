@@ -62,6 +62,7 @@
             <span id="wk-pos">Bloc 1/1</span>
             <b id="wk-target">—</b>
           </div>
+          <div id="wk-heart" class="wk-heart hidden"></div>
           <div class="wk-bar"><i id="wk-fill"></i></div>
           <p class="wk-sub">
             <span id="wk-time">0:00</span> · <span id="wk-next">dernier bloc</span>
@@ -93,6 +94,14 @@
             <div class="sim-readout">
               <b id="sim-power">160 W</b><span id="sim-mode">puissance libre</span>
             </div>
+          </div>
+          <!-- Changement de vitesse virtuelle : douze braquets, toujours à
+               portée du pouce, même panneau replié. -->
+          <div class="sim-gear">
+            <span class="gear-title">Braquet</span>
+            <button id="gear-down" class="gear-step" title="Braquet plus souple (−)" aria-label="Braquet plus souple">−</button>
+            <b id="gear-value" aria-live="polite">5/12</b>
+            <button id="gear-up" class="gear-step" title="Braquet plus dur (+)" aria-label="Braquet plus dur">＋</button>
           </div>
           <!-- Repliés par défaut : le panneau reste une barre fine, pour laisser
                voir les panneaux de direction posés sur les routes. -->
@@ -153,8 +162,22 @@
       <div id="start">
         <div id="pick-map"></div>
         <div class="picker">
-          <h1>Home Trainer <b>3D</b></h1>
-          <p class="tagline">Pédale sur les vraies routes du monde, avec le vrai relief.</p>
+          <div class="picker-head">
+            <button
+              id="picker-fold"
+              class="picker-fold"
+              type="button"
+              aria-expanded="true"
+              aria-label="Replier le panneau"
+              title="Replier le panneau"
+            >
+              <span aria-hidden="true">▾</span>
+            </button>
+            <div class="picker-title">
+              <h1>Home Trainer <b>3D</b></h1>
+              <p class="tagline">Pédale sur les vraies routes du monde, avec le vrai relief.</p>
+            </div>
+          </div>
           <div id="picker-tabs" class="picker-tabs">
             <button data-tab="ride" class="on">Balade</button>
             <button data-tab="link">Connexions</button>

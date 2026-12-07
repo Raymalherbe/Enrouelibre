@@ -20,6 +20,10 @@ export interface WorkoutStep {
   /** Target watts at the end: a ramp moves the resistance during the block. */
   powerEnd: number | null;
   cadence: number | null;
+  /** Heart-rate target of the block, in bpm; null when it asks for none. */
+  hr: { low: number; high: number } | null;
+  /** Heart-rate zone requested by the block (1–7), when it names one. */
+  hrZone: number | null;
   /** The block's own note from intervals.icu, when it has one. */
   text: string;
 }
@@ -67,6 +71,38 @@ function stepWatts(
   return { start, end };
 }
 
+/**
+ * Heart-rate target of one raw step. A session built on the heart carries its
+ * zones there (`hr` in zone or percent) and intervals.icu resolves them to bpm
+ * in `_hr` when the request asks for it; without that, a zone step still shows
+ * its zone number.
+ */
+function stepHeart(step: IcuWorkoutStep): {
+  hr: { low: number; high: number } | null;
+  hrZone: number | null;
+} {
+  const fixed = step._hr;
+  let hr: { low: number; high: number } | null = null;
+  if (fixed) {
+    const low = Math.round(fixed.start ?? fixed.value ?? fixed.end ?? 0);
+    const high = Math.round(fixed.end ?? fixed.value ?? low);
+    if (low > 0) hr = { low: Math.min(low, high), high: Math.max(low, high) };
+  }
+  const target = step.hr;
+  const units = (target?.units ?? '').trim().toLowerCase();
+  let hrZone: number | null = null;
+  if (units === 'hr_zone' || units === 'zone') {
+    const value = target?.value ?? target?.start;
+    if (value !== undefined) hrZone = clamp(Math.round(value), 1, 7);
+  } else if (!hr && target && !units.includes('%')) {
+    // Already in bpm, with no resolved copy beside it.
+    const low = Math.round(target.start ?? target.value ?? 0);
+    const high = Math.round(target.end ?? target.value ?? low);
+    if (low > 0) hr = { low: Math.min(low, high), high: Math.max(low, high) };
+  }
+  return { hr, hrZone };
+}
+
 function pushSteps(raw: readonly IcuWorkoutStep[], ftp: number | null, out: WorkoutStep[]): void {
   for (const step of raw) {
     if (step.steps && step.steps.length > 0) {
@@ -84,6 +120,7 @@ function pushSteps(raw: readonly IcuWorkoutStep[], ftp: number | null, out: Work
       power: start,
       powerEnd: end,
       cadence,
+      ...stepHeart(step),
       text: (step.text ?? '').trim(),
     });
   }
@@ -122,6 +159,40 @@ export function formatStepPower(step: WorkoutStep): string {
   return `${Math.round(step.power)}–${Math.round(end)} W`;
 }
 
+/** `Z3 · 145–160 bpm`, `Z3`, `145–160 bpm`, or null when the block asks none. */
+export function formatStepHeart(step: WorkoutStep): string | null {
+  const zone = step.hrZone !== null ? `Z${step.hrZone}` : null;
+  if (zone && step.hr) return `${zone} · ${step.hr.low}–${step.hr.high} bpm`;
+  if (zone) return zone;
+  if (!step.hr) return null;
+  return step.hr.low === step.hr.high
+    ? `${step.hr.low} bpm`
+    : `${step.hr.low}–${step.hr.high} bpm`;
+}
+
+/**
+ * The block's target as the ride panel shows it: watts when it asks for power,
+ * the heart-rate zone when it asks only for the heart.
+ */
+export function formatStepTarget(step: WorkoutStep): string {
+  if (step.power !== null) return formatStepPower(step);
+  const heart = formatStepHeart(step);
+  if (!heart) return 'libre';
+  return step.hrZone !== null ? `Z${step.hrZone}` : heart;
+}
+
+/** Spoken heart-rate target: `zone 3, 145 à 160 battements`. */
+export function spokenHeart(step: WorkoutStep): string | null {
+  if (!step.hr && step.hrZone === null) return null;
+  const head = step.hrZone !== null ? `zone ${step.hrZone}` : '';
+  if (!step.hr) return head;
+  const beats =
+    step.hr.low === step.hr.high
+      ? `${step.hr.low} battements`
+      : `${step.hr.low} à ${step.hr.high} battements`;
+  return head ? `${head}, ${beats}` : beats;
+}
+
 /** Spoken lengths: short words the phone's French voice reads naturally. */
 export function spokenDuration(seconds: number): string {
   const total = Math.round(seconds);
@@ -133,7 +204,8 @@ export function spokenDuration(seconds: number): string {
 }
 
 export function spokenPower(step: WorkoutStep): string {
-  if (step.power === null) return 'puissance libre';
+  // A session built on the heart: the zone is the target, and it is said.
+  if (step.power === null) return spokenHeart(step) ?? 'puissance libre';
   const end = step.powerEnd ?? step.power;
   if (Math.abs(end - step.power) < 5) return `${Math.round(step.power)} watts`;
   const mean = Math.round((step.power + end) / 2);

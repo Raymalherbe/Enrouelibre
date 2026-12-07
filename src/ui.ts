@@ -16,7 +16,7 @@ import {
 } from './intervals';
 import { JerseyRecord } from './jersey';
 import { DEFAULT_RIDER, hrZones, RiderProfile } from './rider';
-import { buildWorkout, formatStepDuration, formatStepPower } from './workout';
+import { buildWorkout, formatStepDuration, formatStepHeart, formatStepPower } from './workout';
 import {
   EnvChoice,
   solarHour,
@@ -181,6 +181,8 @@ export interface WorkoutView {
   index: number;
   total: number;
   target: string;
+  /** Heart-rate target of the block, when it asks for one. */
+  heart: string | null;
   remaining: number;
   next: string;
   progress: number;
@@ -206,6 +208,8 @@ export interface UiHandlers {
   onSummaryDownloadFit(): void;
   onPowerDelta(delta: number): void;
   onPower(value: number): void;
+  /** Change de braquet virtuel : +1 plus dur, -1 plus souple. */
+  onGear(delta: number): void;
   onTargetSpeed(value: number): void;
   onTargetMode(on: boolean): void;
   onGradeOverride(value: number): void;
@@ -279,6 +283,7 @@ export class Ui {
   pick: { lon: number; lat: number; label: string } | null = null;
 
   private start = must('start');
+  private picker = document.querySelector('.picker') as HTMLElement;
   private hud = must('hud');
   private bootStatus = must('boot-status');
   private bootBar = must('boot-bar');
@@ -320,6 +325,9 @@ export class Ui {
   private simMode = must('sim-mode');
   private slPower = must<HTMLInputElement>('sl-power');
   private valPower = must('val-power');
+  private gearValue = must('gear-value');
+  private gearDown = must<HTMLButtonElement>('gear-down');
+  private gearUp = must<HTMLButtonElement>('gear-up');
   private slSpeed = must<HTMLInputElement>('sl-speed');
   private valSpeed = must('val-speed');
   private chkTarget = must<HTMLInputElement>('chk-target');
@@ -359,6 +367,7 @@ export class Ui {
   private sim = must('sim');
   private simMore = must<HTMLButtonElement>('sim-more');
   private workoutPanel = must('workout');
+  private wkHeart = must('wk-heart');
   private wkName = must('wk-name');
   private wkPos = must('wk-pos');
   private wkTarget = must('wk-target');
@@ -506,6 +515,11 @@ export class Ui {
       if (event.key === 'Enter') submitSearch();
     });
 
+    // Fold the whole panel down to its title: the map is left alone on screen.
+    must('picker-fold').addEventListener('click', () => {
+      this.setPickerPacked(!this.picker.classList.contains('packed'));
+    });
+
     must('btn-geoloc').addEventListener('click', () => this.handlers.onGeolocate());
     must('btn-default').addEventListener('click', () => this.handlers.onDefaultPlace());
 
@@ -525,6 +539,16 @@ export class Ui {
     };
     this.slRadius.addEventListener('input', updateRadius);
     updateRadius();
+  }
+
+  /** Fold the start panel to its title, or unfold it again. */
+  setPickerPacked(packed: boolean): void {
+    this.picker.classList.toggle('packed', packed);
+    const fold = must<HTMLButtonElement>('picker-fold');
+    fold.setAttribute('aria-expanded', String(!packed));
+    const label = packed ? 'Déplier le panneau' : 'Replier le panneau';
+    fold.setAttribute('aria-label', label);
+    fold.title = label;
   }
 
   setPick(lon: number, lat: number, label: string): void {
@@ -657,6 +681,8 @@ export class Ui {
     must('sim-stop').addEventListener('click', () => this.handlers.onStop());
     must('sim-faster').addEventListener('click', () => this.handlers.onPowerDelta(15));
     must('sim-slower').addEventListener('click', () => this.handlers.onPowerDelta(-15));
+    this.gearDown.addEventListener('click', () => this.handlers.onGear(-1));
+    this.gearUp.addEventListener('click', () => this.handlers.onGear(1));
 
     this.slPower.addEventListener('input', () => {
       const value = Number(this.slPower.value);
@@ -724,6 +750,13 @@ export class Ui {
     this.simPower.textContent = `${Math.round(value)} W`;
   }
 
+  /** Le braquet choisi, et les deux boutons bornés au plus souple / plus dur. */
+  setGear(gear: number, count: number): void {
+    this.gearValue.textContent = `${gear}/${count}`;
+    this.gearDown.disabled = gear <= 1;
+    this.gearUp.disabled = gear >= count;
+  }
+
   setTargetMode(on: boolean): void {
     this.chkTarget.checked = on;
     this.simMode.textContent = on ? 'vitesse imposée' : 'puissance libre';
@@ -753,6 +786,8 @@ export class Ui {
     this.wkName.textContent = view.name;
     this.wkPos.textContent = `Bloc ${view.index}/${view.total}`;
     this.wkTarget.textContent = view.target;
+    this.wkHeart.textContent = view.heart ?? '';
+    this.wkHeart.classList.toggle('hidden', !view.heart);
     this.wkTime.textContent = formatDuration(view.remaining);
     this.wkNext.textContent = view.next;
     const progress = Math.max(0, Math.min(1, view.progress));
@@ -927,8 +962,16 @@ export class Ui {
         const time = document.createElement('span');
         time.textContent = formatStepDuration(step.duration);
         const power = document.createElement('b');
-        power.textContent = formatStepPower(step);
+        // A session built on the heart has no watts to show: its zone is the target.
+        const heart = formatStepHeart(step);
+        power.textContent = step.power !== null ? formatStepPower(step) : (heart ?? 'libre');
         item.append(time, power);
+        if (heart && step.power !== null) {
+          const zone = document.createElement('small');
+          zone.className = 'icu-heart';
+          zone.textContent = heart;
+          item.append(zone);
+        }
         if (step.text) {
           const note = document.createElement('small');
           note.textContent = step.text;

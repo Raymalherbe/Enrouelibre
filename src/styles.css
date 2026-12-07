@@ -367,6 +367,15 @@ button.icon {
   font-variant-numeric: tabular-nums;
 }
 
+/* Zone cardiaque demandée par le bloc, sous la cible en watts. */
+.wk-heart {
+  margin: 2px 0 0;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: var(--accent);
+}
+
 .wk-bar {
   height: 4px;
   margin: 4px 0 5px;
@@ -450,6 +459,42 @@ button.icon {
   color: var(--dim);
   text-transform: uppercase;
   letter-spacing: 0.06em;
+}
+
+/* Braquet virtuel : une ligne à part, visible même quand le panneau est replié. */
+.sim-gear {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 6px 0 0;
+}
+
+.sim-gear .gear-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: 9px;
+  color: var(--dim);
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.sim-gear .gear-step {
+  flex: 0 0 40px;
+  width: 40px;
+  height: 40px;
+  min-height: 40px;
+  padding: 0;
+  font-size: 18px;
+}
+
+.sim-gear b {
+  flex: 0 0 44px;
+  text-align: center;
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
 }
 
 /* Panneau de simulation replié : une barre fine en bas à gauche, pour que les
@@ -935,6 +980,61 @@ code {
   border: 1px solid var(--panel-b);
   backdrop-filter: blur(18px);
   box-shadow: 0 20px 60px rgba(0, 0, 0, 0.55);
+}
+
+/* En-tête du panneau : le titre, et la flèche qui replie tout le reste. */
+.picker-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.picker-title {
+  flex: 1;
+  min-width: 0;
+}
+
+.picker-fold {
+  flex: none;
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  display: grid;
+  place-items: center;
+  font-size: 14px;
+  line-height: 1;
+  border-radius: 50%;
+  color: var(--fg);
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid var(--panel-b);
+  cursor: pointer;
+}
+
+.picker-fold span {
+  display: block;
+  transition: transform 0.25s ease;
+}
+
+/* Panneau replié : une pastille posée sur la carte, que la flèche rouvre. */
+.picker.packed {
+  padding: 10px 12px;
+}
+
+.picker.packed > *:not(.picker-head) {
+  display: none;
+}
+
+.picker.packed .tagline {
+  display: none;
+}
+
+.picker.packed .picker-title h1 {
+  margin: 0;
+  font-size: 18px;
+}
+
+.picker.packed .picker-fold span {
+  transform: rotate(180deg);
 }
 
 .picker h1 {

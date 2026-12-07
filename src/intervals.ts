@@ -14,6 +14,15 @@ export interface IcuWorkoutPower {
   units?: string;
 }
 
+/** A heart-rate target of one workout block, as intervals.icu writes it. */
+export interface IcuWorkoutHr {
+  value?: number;
+  start?: number;
+  end?: number;
+  /** `hr_zone`, `%lthr`, `%hr`, `bpm`… */
+  units?: string;
+}
+
 export interface IcuWorkoutCadence {
   value?: number;
   start?: number;
@@ -28,6 +37,9 @@ export interface IcuWorkoutStep {
   power?: IcuWorkoutPower;
   /** The same target resolved in watts (`resolve=true`). */
   _power?: IcuWorkoutPower;
+  hr?: IcuWorkoutHr;
+  /** The same target resolved in bpm (`resolve=true`). */
+  _hr?: IcuWorkoutHr;
   cadence?: IcuWorkoutCadence;
   reps?: number;
   steps?: IcuWorkoutStep[];

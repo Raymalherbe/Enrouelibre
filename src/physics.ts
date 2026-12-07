@@ -1,4 +1,4 @@
-// Rider physics: power / gravity / drag model, gear-driven cadence.
+// Rider physics: power / gravity / drag model, virtual-gear cadence.
 // Designed so a real BLE FTMS trainer can feed power and cadence later while
 // keeping the same telemetry surface.
 
@@ -27,7 +27,13 @@ const CRR = 0.0058;
 const CDA = 0.4;
 const RHO = 1.225;
 const DRIVE_EFFICIENCY = 0.97;
-const GEARS = [2.15, 2.45, 2.75, 3.05, 3.4, 3.75, 4.1];
+/**
+ * Virtual drivetrain: twelve ratios from the easiest gear to the hardest.
+ * The middle one is the reference, so a ride that never shifts keeps the same
+ * felt effort as before.
+ */
+const GEAR_RATIOS = [1.9, 2.04, 2.2, 2.36, 2.54, 2.73, 2.93, 3.15, 3.39, 3.64, 3.91, 4.2];
+const DEFAULT_GEAR = 4;
 
 /**
  * Virtual watts from a crank alone, in W: a fit rider's curve (about 235 W at
@@ -78,7 +84,7 @@ export class RidePhysics {
   maxPower = 0;
   maxCadence = 0;
   private sampled = 0;
-  private gear = 3;
+  private gearIndex = DEFAULT_GEAR;
   private cadenceSmooth = 0;
   private powerSmooth = 160;
 
@@ -95,6 +101,7 @@ export class RidePhysics {
   reset(): void {
     this.speed = 0;
     this.distance = 0;
+    this.gearIndex = DEFAULT_GEAR;
     this.time = 0;
     this.elevationGain = 0;
     this.cadence = 0;
@@ -116,6 +123,34 @@ export class RidePhysics {
   adjustPower(delta: number): void {
     this.power = clamp(this.power + delta, 0, 600);
     this.powerSmooth = this.power;
+  }
+
+  /** Braquet virtuel choisi, de 1 (le plus souple) à `gearCount`. */
+  get gear(): number {
+    return this.gearIndex + 1;
+  }
+
+  get gearCount(): number {
+    return GEAR_RATIOS.length;
+  }
+
+  /** Rapport du braquet : tours de roue par tour de manivelle. */
+  get gearRatio(): number {
+    return GEAR_RATIOS[this.gearIndex];
+  }
+
+  /**
+   * Change de braquet virtuel : `+1` durcit, `-1` assouplit. Le braquet reste
+   * borné à la cassette ; la méthode renvoie le nouveau numéro (à partir de 1).
+   */
+  shiftGear(delta: number): number {
+    this.gearIndex = Math.round(clamp(this.gearIndex + delta, 0, GEAR_RATIOS.length - 1));
+    return this.gear;
+  }
+
+  /** Le braquet de référence ne change pas l'effort d'une sortie sans braquet. */
+  private get gearFactor(): number {
+    return this.gearRatio / GEAR_RATIOS[DEFAULT_GEAR];
   }
 
   /** `gradePercent` is the real slope under the wheels; simulation adds an offset. */
@@ -148,7 +183,9 @@ export class RidePhysics {
     const cadence = this.cadenceSource;
     // A crank sensor alone measures no watts: the drive comes from how fast the
     // legs turn. A trainer's power reading, when there is one, stays king.
-    if (cadence !== null && this.cadenceDrives) powerUsed = cadenceWatts(cadence);
+    if (cadence !== null && this.cadenceDrives) {
+      powerUsed = Math.min(650, cadenceWatts(cadence) * this.gearFactor);
+    }
 
     if (this.targetMode) {
       const target = this.targetSpeedKmh / 3.6;
@@ -182,13 +219,10 @@ export class RidePhysics {
         this.cadenceSmooth +=
           (Math.max(0, cadence) - this.cadenceSmooth) * Math.min(1, dt * 8);
       } else {
-        // Gear choice keeps cadence in a plausible range.
-        const cadenceFor = (ratio: number) => (this.speed * 60) / (this.wheelCirc * ratio);
-        let gear = this.gear;
-        if (cadenceFor(GEARS[gear]) > 104 && gear < GEARS.length - 1) gear++;
-        else if (cadenceFor(GEARS[gear]) < 68 && gear > 0) gear--;
-        this.gear = gear;
-        const rawCadence = this.speed < 0.5 ? 0 : cadenceFor(GEARS[gear]);
+        // The chosen gear sets how fast the legs turn for a given speed:
+        // shift up and they slow down, shift down and they spin.
+        const rawCadence =
+          this.speed < 0.5 ? 0 : (this.speed * 60) / (this.wheelCirc * this.gearRatio);
         this.cadenceSmooth =
           this.cadenceSmooth + (rawCadence - this.cadenceSmooth) * Math.min(1, dt * 6);
       }

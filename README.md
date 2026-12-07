@@ -169,7 +169,8 @@ En arrivant à 60 % du rayon, la zone suivante est automatiquement rechargée
 | ⏸ / ▶ | démarre / met en pause la simulation |
 | ⏹ | arrête (vitesse à zéro, compteurs conservés) |
 | ＋ / − | ajuste la puissance (±15 W) |
-| ⚙ (barre du bas) | déplie / replie Puissance, Vitesse cible et Pente simulée — replié, le panneau ne fait plus qu'une barre de 58 px pour laisser voir les panneaux de direction |
+| Braquet − / ＋ | change de **vitesse virtuelle** : 12 braquets, du plus souple au plus dur (aussi avec les touches + et −) |
+| ⚙ (barre du bas) | déplie / replie Puissance, Vitesse cible et Pente simulée — replié, le panneau reste une barre fine d'environ 100 px pour laisser voir les panneaux de direction |
 | Puissance / Vitesse cible | pilotage libre en watts ou vitesse imposée |
 | Pente simulée | ajoute −12 % … +15 % à la pente réelle (test des montées) |
 | Panneau de direction | toucher le panneau flottant posé sur la route voulue choisit cette direction (compteur « tout droit dans 2 s » au-dessus des flèches) |
@@ -194,7 +195,7 @@ séance, le mode « vitesse imposée » est désactivé : c'est la puissance du 
 qui commande la résistance (et, sur un home trainer FTMS, la cible ERG).
 
 Sans matériel, la **barre de simulation** suffit : puissance → vitesse → distance,
-pente réelle prise en compte, cadence calculée par braquet.
+pente réelle prise en compte, cadence calculée par le **braquet virtuel** choisi.
 
 Un **capteur de cadence seul** suffit à faire avancer le vélo : les watts sont
 déduits de la cadence (environ 235 W à 90 rpm, 104 W à 60), puis la pente, le
@@ -203,6 +204,15 @@ et la même cadence va moins vite en montée. Un **home trainer connecté** gard
 la priorité : sa cadence est celle affichée au HUD et celle des manivelles 3D,
 même si un capteur de manivelle est appairé en plus ; ce dernier ne sert qu'en
 secours, quand le trainer n'annonce pas de cadence.
+
+Le **braquet virtuel** (12 vitesses, affichées `5/12` dans la barre de
+simulation) se change avec **− / ＋** ou les **touches + et −**. Sans capteur de
+cadence, il règle la cadence à la vitesse du moment : un grand braquet fait
+tourner les jambes plus lentement. Avec un **capteur de cadence seul**, il règle
+l'effort demandé à cadence donnée — monter de braquet pousse plus fort à la même
+cadence, donc plus vite. Un **home trainer** qui mesure puissance et cadence
+garde la main : ses chiffres restent ceux du vélo. Chaque balade repart au
+braquet du milieu.
 
 Chaque chiffre du HUD porte **sa moyenne** en dessous (`moy.`), pondérée par le
 temps passé : une longue montée compte comme une longue montée, pas comme une

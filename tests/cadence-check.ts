@@ -88,7 +88,64 @@ export function runCadenceChecks(): void {
     `cadence du trainer ignorée (${trainer.cadence.toFixed(0)} rpm)`,
   );
 
+  // Virtual shifting: twelve gears, calibrated on the middle one. Shifting up
+  // turns the legs slower at the same speed; with a crank sensor alone it asks
+  // for more watts at the same cadence, so the bike goes further.
+  const geared = fresh();
+  const neutral = geared.gear;
+  expect(
+    neutral > 1 && neutral < geared.gearCount,
+    `braquet de départ ${neutral}/${geared.gearCount}`,
+  );
+  geared.cadenceSource = 80;
+  geared.cadenceDrives = true;
+  ride(geared, 20);
+  const neutralPower = geared.telemetry().power;
+  const neutralDistance = geared.distance;
+
+  const hard = fresh();
+  expect(hard.shiftGear(99) === hard.gearCount, `braquet max ${hard.gear}/${hard.gearCount}`);
+  hard.cadenceSource = 80;
+  hard.cadenceDrives = true;
+  ride(hard, 20);
+  expect(
+    hard.telemetry().power > neutralPower + 20,
+    `le grand braquet ne demande pas plus de watts (${Math.round(hard.telemetry().power)} vs ${Math.round(neutralPower)})`,
+  );
+  expect(
+    hard.distance > neutralDistance + 10,
+    `le grand braquet ne va pas plus loin (${hard.distance.toFixed(0)} vs ${neutralDistance.toFixed(0)} m)`,
+  );
+
+  const easy = fresh();
+  expect(easy.shiftGear(-99) === 1, `braquet min ${easy.gear}/${easy.gearCount}`);
+  easy.cadenceSource = 80;
+  easy.cadenceDrives = true;
+  ride(easy, 20);
+  expect(
+    easy.telemetry().power < neutralPower - 20,
+    `le petit braquet demande autant de watts (${Math.round(easy.telemetry().power)} vs ${Math.round(neutralPower)})`,
+  );
+
+  // Without any cadence sensor, the chosen gear is what turns the legs.
+  const cadence = fresh();
+  cadence.targetMode = true;
+  cadence.targetSpeedKmh = 25;
+  ride(cadence, 6);
+  const midCadence = cadence.cadence;
+  cadence.shiftGear(3);
+  ride(cadence, 4);
+  expect(
+    cadence.cadence < midCadence - 8,
+    `la cadence ne baisse pas en montant de braquet (${cadence.cadence.toFixed(0)} vs ${midCadence.toFixed(0)} rpm)`,
+  );
+  cadence.reset();
+  expect(
+    cadence.gear === neutral,
+    `le braquet ne revient pas au départ après remise à zéro (${cadence.gear})`,
+  );
+
   console.log(
-    'cadence : OK (trainer prioritaire à l’affichage, capteur seul fait avancer, plus vite à 110 qu’à 80 rpm, plus lent en côte, arrêt en roue libre)',
+    'cadence : OK (trainer prioritaire à l’affichage, capteur seul fait avancer, plus vite à 110 qu’à 80 rpm, plus lent en côte, arrêt en roue libre, 12 braquets virtuels)',
   );
 }

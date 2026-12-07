@@ -95,7 +95,8 @@ import { SensorKind, SummaryData, SummaryStat, SummaryWorkout, Ui, sideOf } from
 import {
   buildWorkout,
   formatStepDuration,
-  formatStepPower,
+  formatStepHeart,
+  formatStepTarget,
   Workout,
   WorkoutRunner,
 } from './workout';
@@ -236,6 +237,12 @@ const BOCAGE_OFF = `Désactivé. OSM reste prioritaire : rien n'est ajouté là 
 // Boot
 // ---------------------------------------------------------------------------
 
+/** Applique le braquet au modèle et au panneau, boutons comme clavier. */
+function shiftGear(delta: number): void {
+  physics.shiftGear(delta);
+  ui.setGear(physics.gear, physics.gearCount);
+}
+
 function boot(): void {
   ui = new Ui({
     onStart: (center, radius, inverted) => {
@@ -250,7 +257,10 @@ function boot(): void {
     },
     onPickPlace: (hit) => {
       pickPlace(hit.lon, hit.lat, hit.name.split(',').slice(0, 3).join(','));
-      pickerMap?.centerOn(hit.lon, hit.lat, 15);
+      // The place chosen, the panel folds away and the map shows it from afar
+      // before coming down on it.
+      ui.setPickerPacked(true);
+      pickerMap?.reveal(hit.lon, hit.lat);
     },
     onGeolocate: () => geolocate(),
     onDefaultPlace: () => {
@@ -283,6 +293,7 @@ function boot(): void {
       physics.power = value;
       ui.setPower(value);
     },
+    onGear: (delta) => shiftGear(delta),
     onTargetSpeed: (value) => {
       physics.targetSpeedKmh = value;
       ui.setPower(physics.power);
@@ -371,6 +382,7 @@ function boot(): void {
   });
 
   ui.showHud(false);
+  ui.setGear(physics.gear, physics.gearCount);
   ui.setStartBusy('Chargement de la carte…');
   icuKey = readIcuKey();
   ui.setIcuKey(icuKey);
@@ -409,6 +421,28 @@ function boot(): void {
       pickerMap?.resize();
       riderPreview?.resize();
     }, 220);
+  });
+
+  // Le braquet se change aussi au clavier sur ordinateur ; les champs de
+  // saisie et les curseurs gardent leurs touches.
+  document.addEventListener('keydown', (event) => {
+    if (!started || event.ctrlKey || event.metaKey || event.altKey) return;
+    const target = event.target as HTMLElement | null;
+    if (
+      target &&
+      (target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName))
+    ) {
+      return;
+    }
+    const delta =
+      event.key === '+' || event.key === 'PageUp'
+        ? 1
+        : event.key === '-' || event.key === 'PageDown'
+          ? -1
+          : 0;
+    if (delta === 0) return;
+    event.preventDefault();
+    shiftGear(delta);
   });
 
   document.addEventListener('visibilitychange', () => {
@@ -478,7 +512,10 @@ function geolocate(): void {
       ui.setStartBusy(null);
       const { longitude, latitude } = position.coords;
       pickPlace(longitude, latitude, 'Ma position');
-      pickerMap?.centerOn(longitude, latitude, 16);
+      // Same as a searched place: the panel folds away and the map shows where
+      // we stand from afar before coming down on it.
+      ui.setPickerPacked(true);
+      pickerMap?.reveal(longitude, latitude);
     },
     (error) => {
       ui.setStartBusy(null);
@@ -532,6 +569,7 @@ async function startRide(
     physics.running = true;
     ui.setPower(physics.power);
     ui.setTargetMode(physics.targetMode);
+    ui.setGear(physics.gear, physics.gearCount);
     ui.setRunning(true);
     rideTrack.clear();
 
@@ -1252,10 +1290,11 @@ function paintWorkout(): void {
     name: runner.workout.name,
     index: runner.index + 1,
     total: runner.workout.steps.length,
-    target: formatStepPower(step),
+    target: formatStepTarget(step),
+    heart: formatStepHeart(step),
     remaining: runner.remaining,
     next: next
-      ? `ensuite ${formatStepDuration(next.duration)} · ${formatStepPower(next)}`
+      ? `ensuite ${formatStepDuration(next.duration)} · ${formatStepTarget(next)}`
       : 'dernier bloc',
     progress: runner.progress,
   });
