@@ -976,6 +976,16 @@ code {
   inset: 0;
 }
 
+/* MapLibre leaves its canvas see-through wherever the tiles have not arrived
+   yet: a move across the country used to show the page's black until they
+   landed. The paper tone of the basemap keeps the screen readable, and the
+   low-zoom backdrop layer paints a blurred map over it as soon as it can. */
+#pick-map,
+#map,
+#summary-map {
+  background: #e9e5da;
+}
+
 .picker {
   position: absolute;
   top: calc(12px + var(--safe-t));

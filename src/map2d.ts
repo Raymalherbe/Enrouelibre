@@ -25,6 +25,17 @@ function rasterStyle(): maplibregl.StyleSpecification {
   return {
     version: 8,
     sources: {
+      // The same tiles, but stopped at a low zoom: MapLibre stretches them
+      // under the sharp basemap. A move towards a place whose tiles are still
+      // downloading then shows a blurred map sliding in, instead of the black
+      // of an empty canvas. One low-zoom tile covers a whole region, so it
+      // arrives long before the zoomed-in tiles it backs.
+      backdrop: {
+        type: 'raster',
+        tiles: [MAP_RASTER_TILES],
+        tileSize: 256,
+        maxzoom: 7,
+      },
       basemap: {
         type: 'raster',
         tiles: [MAP_RASTER_TILES],
@@ -34,6 +45,12 @@ function rasterStyle(): maplibregl.StyleSpecification {
       },
     },
     layers: [
+      {
+        id: 'backdrop',
+        type: 'raster',
+        source: 'backdrop',
+        paint: { 'raster-saturation': -0.1 },
+      },
       {
         id: 'basemap',
         type: 'raster',
@@ -81,6 +98,8 @@ export class MapView {
     }
     this.map.on('dragstart', () => {
       this.followUntil = performance.now() + 12_000;
+      // The rider has the map in hand: stop any reveal still travelling.
+      this.revealToken++;
     });
 
     this.map.on('load', () => {
@@ -325,22 +344,61 @@ export class MapView {
   }
 
   /**
-   * Pull the map back, then come down on the place: picked from the search
-   * list, the eye follows the move and sees where the place sits before the
-   * zoom, instead of landing on it out of nowhere.
+   * Show a place picked on the start screen (searched address, current
+   * position), in three legs: the map pulls back where it stands, glides
+   * across to the place at that scale, then comes down on it. The eye follows
+   * the route instead of landing on the place out of nowhere, and the pull-back
+   * follows the length of the jump: a far place is crossed at the scale of a
+   * region, not over hundreds of kilometres of street-level tiles.
    */
   reveal(lon: number, lat: number, zoom = 16): void {
     this.onReady(() => {
       const token = ++this.revealToken;
       const here = this.map.getCenter();
-      const out = Math.max(8, Math.min(12, this.map.getZoom() - 2));
-      // Back off where we stand first: the eye sees the country, then the road
-      // to the place, instead of a jump into tiles that are not loaded yet.
-      this.map.easeTo({ center: [here.lng, here.lat], zoom: out, duration: 550 });
-      this.map.once('moveend', () => {
-        if (token !== this.revealToken) return;
-        this.map.easeTo({ center: [lon, lat], zoom, duration: 1100 });
-      });
+      // Zoom that frames both ends of the jump: the gap measured in Mercator
+      // pixels at zoom 0, against the room the map gives it. Worked out here
+      // rather than through `cameraForBounds`, so the answer holds even before
+      // the map has been laid out, and so a jump across the country pulls back
+      // to the country's scale instead of dragging a street-level view over
+      // hundreds of kilometres of tiles it has to fetch on the way.
+      const world = (value: number): number => ((value + 180) / 360) * 256;
+      const mercatorY = (value: number): number => {
+        const rad = (value * Math.PI) / 180;
+        return ((1 - Math.log(Math.tan(rad) + 1 / Math.cos(rad)) / Math.PI) / 2) * 256;
+      };
+      const canvas = this.map.getCanvas();
+      const gapX = Math.abs(world(lon) - world(here.lng));
+      const gapY = Math.abs(mercatorY(lat) - mercatorY(here.lat));
+      const fitX = gapX > 1e-9 ? Math.log2((canvas.clientWidth * 0.72) / gapX) : Infinity;
+      const fitY = gapY > 1e-9 ? Math.log2((canvas.clientHeight * 0.72) / gapY) : Infinity;
+      // Always a little more country than the current view, never the whole
+      // globe to move a few streets away.
+      const zoomNow = this.map.getZoom();
+      const widest = zoomNow - 1.5;
+      const out = Math.max(2.5, Math.min(12.5, widest, Math.min(fitX, fitY)));
+      // A crossing of a few hundred metres and a crossing of the country do not
+      // read at the same speed: the glide lasts longer when the gap is wide.
+      const km = Math.hypot(
+        (lon - here.lng) * 111.32 * Math.cos((lat * Math.PI) / 180),
+        (lat - here.lat) * 110.57,
+      );
+      const pull = 650;
+      const glide = Math.round(Math.max(800, Math.min(1800, 700 + km * 0.6)));
+      const land = 900;
+      // The legs are timed rather than chained on `moveend`: a camera move that
+      // interrupts another one (the centring of a tap) ends the interrupted
+      // animation straight away, which used to skip the pull-back and land on
+      // the place in one jump.
+      const legs: Array<maplibregl.EaseToOptions & { at: number }> = [
+        { at: 0, center: [here.lng, here.lat], zoom: out, duration: pull },
+        { at: pull, center: [lon, lat], zoom: out, duration: glide },
+        { at: pull + glide, center: [lon, lat], zoom, duration: land },
+      ];
+      for (const { at, ...to } of legs) {
+        window.setTimeout(() => {
+          if (token === this.revealToken) this.map.easeTo({ ...to, essential: true });
+        }, at);
+      }
     });
   }
 
