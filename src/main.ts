@@ -74,7 +74,7 @@ import {
   wheelRadiusM,
 } from './rider';
 import { fetchWorldData, searchPlace, WorldData } from './osm';
-import { RidePhysics } from './physics';
+import { cadenceDrivesRide, RidePhysics } from './physics';
 import { RideController, RideListener } from './ride';
 import { Scene3D } from './scene3d';
 import { FtmsTrainer, SimulatedTrainer, TrainerLink } from './trainer';
@@ -783,7 +783,14 @@ function loop(): void {
   const trainerRpm = trainerLive ? trainerCadence : null;
   const sensorRpm = cadenceSensor.connected ? sensorCadence : null;
   physics.cadenceSource = trainerRpm ?? sensorRpm;
-  physics.cadenceDrives = !trainerLive && sensorRpm !== null && workoutRunner === null;
+  // A block in watts keeps the program in charge of the effort; a block built
+  // on the heart asks for none, so the crank sensor drives the bike there as
+  // in free ride, instead of leaving the last virtual power on the brake.
+  physics.cadenceDrives = cadenceDrivesRide(
+    trainerLive,
+    sensorRpm,
+    workoutRunner?.targetPower ?? null,
+  );
 
   const pose = ride.update(dt);
   const telemetry = physics.update(dt, pose.grade, pose.altitude);

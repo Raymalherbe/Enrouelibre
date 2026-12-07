@@ -2,7 +2,8 @@
 // legs follow, and a crank sensor alone is enough to move the bike. Pure
 // physics, no browser and no Bluetooth.
 
-import { cadenceWatts, RidePhysics } from '../src/physics';
+import { cadenceDrivesRide, cadenceWatts, RidePhysics } from '../src/physics';
+import { Workout, WorkoutRunner, WorkoutStep } from '../src/workout';
 
 const DT = 1 / 60;
 
@@ -157,7 +158,74 @@ export function runCadenceChecks(): void {
     `le braquet ne revient pas au départ après remise à zéro (${cadence.gear})`,
   );
 
+  // A session built on the heart asks for no watts: the crank sensor then
+  // drives the bike as in free ride, instead of leaving the last virtual power
+  // on the brake. A block in watts keeps the program in charge.
+  const bpmStep: WorkoutStep = {
+    duration: 300,
+    power: null,
+    powerEnd: null,
+    cadence: null,
+    hr: { low: 130, high: 140 },
+    hrZone: 2,
+    text: '',
+  };
+  const bpmWorkout: Workout = {
+    name: 'Séance au bpm',
+    steps: [bpmStep],
+    duration: bpmStep.duration,
+    ftp: 250,
+  };
+  const bpm = fresh();
+  const bpmRunner = new WorkoutRunner(bpmWorkout, bpm, { announce: () => {} });
+  bpmRunner.start();
+  bpm.cadenceSource = 80;
+  for (let i = 0; i < Math.round(12 / DT); i++) {
+    bpm.cadenceDrives = cadenceDrivesRide(false, 80, bpmRunner.targetPower);
+    bpm.update(DT, 0, 100);
+    bpmRunner.update(DT, true);
+  }
+  expect(bpmRunner.targetPower === null, 'un bloc au bpm demande des watts');
+  expect(
+    Math.abs(bpm.telemetry().power - cadenceWatts(80)) < 20,
+    `bloc au bpm : le capteur n’entraîne pas le vélo (${Math.round(bpm.telemetry().power)} W au lieu de ${cadenceWatts(80)})`,
+  );
+  expect(
+    bpm.distance > 20,
+    `bloc au bpm : le vélo n’avance pas (${bpm.distance.toFixed(0)} m)`,
+  );
+
+  const wattStep: WorkoutStep = {
+    ...bpmStep,
+    power: 220,
+    powerEnd: 220,
+    hr: null,
+    hrZone: null,
+  };
+  const wattWorkout: Workout = { ...bpmWorkout, steps: [wattStep] };
+  const watt = fresh();
+  const wattRunner = new WorkoutRunner(wattWorkout, watt, { announce: () => {} });
+  wattRunner.start();
+  watt.cadenceSource = 80;
+  for (let i = 0; i < Math.round(12 / DT); i++) {
+    watt.cadenceDrives = cadenceDrivesRide(false, 80, wattRunner.targetPower);
+    watt.update(DT, 0, 100);
+    wattRunner.update(DT, true);
+  }
+  expect(
+    !cadenceDrivesRide(false, 80, wattRunner.targetPower),
+    'un bloc en watts laisse le capteur entraîner le vélo',
+  );
+  expect(
+    Math.abs(watt.telemetry().power - 220) < 20,
+    `bloc en watts : ${Math.round(watt.telemetry().power)} W au lieu de 220`,
+  );
+
+  // A trainer keeps the brake, and no sensor means no crank drive.
+  expect(!cadenceDrivesRide(true, 80, null), 'le trainer laisse le capteur entraîner le vélo');
+  expect(!cadenceDrivesRide(false, null, null), 'sans capteur, les manivelles entraînent le vélo');
+
   console.log(
-    'cadence : OK (trainer prioritaire à l’affichage, capteur seul fait avancer, plus vite à 110 qu’à 80 rpm, plus lent en côte, arrêt en roue libre, 12 braquets virtuels de 1,0 à 4,5)',
+    'cadence : OK (trainer prioritaire à l’affichage, capteur seul fait avancer, plus vite à 110 qu’à 80 rpm, plus lent en côte, arrêt en roue libre, capteur qui entraîne un bloc au bpm mais pas un bloc en watts, 12 braquets virtuels de 1,0 à 4,5)',
   );
 }

@@ -206,7 +206,9 @@ peuvent décaler.
 Un **capteur de cadence seul** suffit à faire avancer le vélo : les watts sont
 déduits de la cadence (environ 235 W à 90 rpm, 104 W à 60), puis la pente, le
 poids et l'air font le reste — plus vite on tourne les jambes, plus on avance,
-et la même cadence va moins vite en montée. Un **home trainer connecté** garde
+et la même cadence va moins vite en montée. Sur un bloc **sans cible en
+watts** (séance construite sur le cœur, au bpm), le capteur entraîne le vélo
+comme en balade libre ; seuls les blocs en watts gardent la main. Un **home trainer connecté** garde
 la priorité : sa cadence est celle affichée au HUD et celle des manivelles 3D,
 même si un capteur de manivelle est appairé en plus ; ce dernier ne sert qu'en
 secours, quand le trainer n'annonce pas de cadence. Le **braquet virtuel**

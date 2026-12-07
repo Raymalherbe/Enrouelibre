@@ -44,6 +44,20 @@ export function cadenceWatts(rpm: number): number {
   return clamp(235 * (cadence / 90) ** 2, 0, 650);
 }
 
+/**
+ * Whether the cranks alone turn the ride: a crank sensor is connected, no
+ * trainer holds the brake, and nothing else asks for a given power. A block
+ * built on the heart asks for no watts, so the sensor drives there too, as in
+ * free ride; a block in watts keeps the program in charge.
+ */
+export function cadenceDrivesRide(
+  trainerLive: boolean,
+  sensorRpm: number | null,
+  workoutPower: number | null,
+): boolean {
+  return !trainerLive && sensorRpm !== null && workoutPower === null;
+}
+
 export class RidePhysics {
   power = 160;
   targetSpeedKmh = 25;
