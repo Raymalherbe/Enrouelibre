@@ -13,8 +13,8 @@
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <link rel="manifest" href="/Enrouelibre/manifest.webmanifest" />
     <link rel="icon" href="/Enrouelibre/icon.svg" type="image/svg+xml" />
-    <script type="module" crossorigin src="/Enrouelibre/assets/index-CLC3wTiO.js"></script>
-    <link rel="stylesheet" crossorigin href="/Enrouelibre/assets/index-D5_1RRS0.css">
+    <script type="module" crossorigin src="/Enrouelibre/assets/index-AhOfc_5N.js"></script>
+    <link rel="stylesheet" crossorigin href="/Enrouelibre/assets/index-BHlBFrH6.css">
   </head>
   <body>
     <div id="app">
@@ -57,6 +57,7 @@
         <div id="workout" class="panel hidden">
           <div class="wk-head">
             <b id="wk-name">—</b>
+            <button id="wk-skip" class="icon" title="Passer au bloc suivant" aria-label="Passer au bloc suivant">⏭</button>
             <button id="wk-stop" class="icon" title="Arrêter l’entraînement">✕</button>
           </div>
           <div class="wk-now">
@@ -96,14 +97,6 @@
               <b id="sim-power">160 W</b><span id="sim-mode">puissance libre</span>
             </div>
           </div>
-          <!-- Changement de vitesse virtuelle : douze braquets, toujours à
-               portée du pouce, même panneau replié. -->
-          <div class="sim-gear">
-            <span class="gear-title">Braquet</span>
-            <button id="gear-down" class="gear-step" title="Braquet plus souple (−)" aria-label="Braquet plus souple">−</button>
-            <b id="gear-value" aria-live="polite">5/12</b>
-            <button id="gear-up" class="gear-step" title="Braquet plus dur (+)" aria-label="Braquet plus dur">＋</button>
-          </div>
           <!-- Repliés par défaut : le panneau reste une barre fine, pour laisser
                voir les panneaux de direction posés sur les routes. -->
           <div class="sim-sliders">
@@ -121,6 +114,16 @@
               <input id="sl-grade" type="range" min="-12" max="15" step="0.5" value="0" />
             </div>
           </div>
+        </div>
+
+        <!-- Changement de vitesse virtuelle : hors du panneau de simulation,
+             pour rester en bas à gauche quand un home trainer ou un capteur de
+             cadence prend la main. Douze braquets, à portée du pouce. -->
+        <div id="gear" class="panel sim-gear">
+          <span class="gear-title">Braquet</span>
+          <button id="gear-down" class="gear-step" title="Braquet plus souple (−)" aria-label="Braquet plus souple">−</button>
+          <b id="gear-value" aria-live="polite">8/12</b>
+          <button id="gear-up" class="gear-step" title="Braquet plus dur (+)" aria-label="Braquet plus dur">＋</button>
         </div>
 
         <!-- Flèches de direction : disponibles pendant tout le roulage, hors
@@ -172,7 +175,7 @@
               aria-label="Replier le panneau"
               title="Replier le panneau"
             >
-              <span aria-hidden="true">▾</span>
+              <span aria-hidden="true">▴</span>
             </button>
             <div class="picker-title">
               <h1>Home Trainer <b>3D</b></h1>
