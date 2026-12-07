@@ -11,6 +11,7 @@ import {
   barrierStyleOf,
   buildRoadIndex,
   clampToRoadside,
+  cutAtRoadCrossings,
   ROAD_CLEARANCE,
   treeOverRoad,
   wallGeometry,
@@ -805,6 +806,70 @@ function runBarrierChecks(): void {
     throw new Error('clôture : un arbre est mal écarté de l’apron du carrefour');
   }
 
+  // A hedge carried across the carriageway must be cut at the kerbs instead of
+  // being pushed point by point into a green wall over the blacktop.
+  const junctionRoads = buildRoadIndex(
+    ways([
+      { id: 80, pts: [[-80, 0], [80, 0]], tags: { highway: 'tertiary' } },
+      { id: 81, pts: [[0, 0], [0, 80]], tags: { highway: 'unclassified' } },
+    ]),
+    PROJ,
+  );
+  const alongLine: { x: number; z: number }[] = [];
+  for (let x = -30; x <= 30; x += 3) alongLine.push({ x, z: 3 });
+  const mouth = cutAtRoadCrossings(clampToRoadside(alongLine, junctionRoads), junctionRoads);
+  if (mouth.length !== 2) {
+    throw new Error(`clôture : haie de rue coupée en ${mouth.length} morceaux, attendu 2`);
+  }
+  for (const piece of mouth) {
+    if (piece.some((p) => p.x < 0) && piece.some((p) => p.x > 0)) {
+      throw new Error('clôture : une haie barre encore l’entrée de la rue');
+    }
+  }
+
+  const acrossLine: { x: number; z: number }[] = [];
+  for (let z = -20; z <= 20; z += 3) acrossLine.push({ x: 10, z });
+  const acrossPieces = cutAtRoadCrossings(clampToRoadside(acrossLine, junctionRoads), junctionRoads);
+  if (acrossPieces.length !== 2) {
+    throw new Error(`clôture : haie en travers coupée en ${acrossPieces.length} morceaux, attendu 2`);
+  }
+  for (const piece of acrossPieces) {
+    const above = piece.every((p) => p.z > 3);
+    const below = piece.every((p) => p.z < -3);
+    if (!above && !below) throw new Error('clôture : une haie en travers reste sur la chaussée');
+  }
+
+  // A narrow track is only 3,4 m wide: the cut must not rely on the road width.
+  const trackRoads = buildRoadIndex(
+    ways([{ id: 83, pts: [[-80, 0], [80, 0]], tags: { highway: 'track' } }]),
+    PROJ,
+  );
+  const trackPieces = cutAtRoadCrossings(
+    clampToRoadside(
+      [{ x: 10, z: -8 }, { x: 10, z: -2 }, { x: 10, z: 1 }, { x: 10, z: 7 }],
+      trackRoads,
+    ),
+    trackRoads,
+  );
+  if (trackPieces.length !== 2) {
+    throw new Error(`clôture : haie en travers d’un chemin coupée en ${trackPieces.length} morceaux`);
+  }
+  for (const piece of trackPieces) {
+    if (piece.some((p) => Math.abs(p.z) < 1.7)) {
+      throw new Error('clôture : une haie reste sur un chemin de 3,4 m');
+    }
+  }
+
+  // A hedge that runs beside the road must stay in one piece: no false cut.
+  const straight = buildRoadIndex(
+    ways([{ id: 82, pts: [[-80, 0], [80, 0]], tags: { highway: 'tertiary' } }]),
+    PROJ,
+  );
+  const besideLine = cutAtRoadCrossings(clampToRoadside(alongLine, straight), straight);
+  if (besideLine.length !== 1) {
+    throw new Error(`clôture : une haie le long de la route est coupée en ${besideLine.length} morceaux`);
+  }
+
   // On a slope the wall must still hug the ground at both of its ends.
   const slope = (x: number) => 100 + x * 0.2;
   const sloped = wallGeometry([{ x: 0, z: 0 }, { x: 10, z: 0 }], wall, slope);
@@ -818,7 +883,7 @@ function runBarrierChecks(): void {
   }
 
   console.log(
-    `clôtures : OK (haie, muret 2,6 m, barrière, alignement d’arbres en haie basse, portails ignorés, haie et muret hors chaussée à ${limit.toFixed(2)} m de l’axe, arbre et façade écartés, apron de carrefour dégagé, volume enterré et collé à la pente)`,
+    `clôtures : OK (haie, muret 2,6 m, barrière, alignement d’arbres en haie basse, portails ignorés, haie et muret hors chaussée à ${limit.toFixed(2)} m de l’axe, arbre et façade écartés, apron de carrefour dégagé, haies en travers coupées aux trottoirs, volume enterré et collé à la pente)`,
   );
 }
 

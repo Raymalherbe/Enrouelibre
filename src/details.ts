@@ -8,6 +8,7 @@ import {
   barrierStyleOf,
   buildRoadIndex,
   clampToRoadside,
+  cutAtRoadCrossings,
   JunctionDisc,
   treeOverRoad,
   wallGeometry,
@@ -456,35 +457,38 @@ export class DetailLayer {
       const line = clampToRoadside(resamplePolyline(raw, 3), roads);
       if (line.length < 2) continue;
 
-      let start = 0;
-      let run = 0;
-      for (let i = 1; i < line.length; i++) {
-        run += Math.hypot(line[i].x - line[i - 1].x, line[i].z - line[i - 1].z);
-        const last = i === line.length - 1;
-        if (run < BARRIER_CHUNK && !last) continue;
-        const chunk = line.slice(start, i + 1);
-        if (chunk.length >= 2) {
-          const mid = chunk[Math.floor(chunk.length / 2)];
-          const key = `${Math.floor(mid.x / CELL)},${Math.floor(mid.z / CELL)}`;
-          const data = this.cellData(key);
-          // A re-scan covers part of the previous one: do not double a hedge
-          // that is already there.
-          const duplicate =
-            photo &&
-            data.barriers.some((item) => {
-              if (!item.photo) return false;
-              const other = item.pts[Math.floor(item.pts.length / 2)];
-              return Math.hypot(other.x - mid.x, other.z - mid.z) < 3;
-            });
-          if (!duplicate) {
-            const item: BarrierItem = { pts: chunk, style };
-            if (photo) item.photo = true;
-            data.barriers.push(item);
-            touched.add(key);
+      // A hedge that crosses the road is cut at the kerbs: one run per side.
+      for (const piece of cutAtRoadCrossings(line, roads)) {
+        let start = 0;
+        let run = 0;
+        for (let i = 1; i < piece.length; i++) {
+          run += Math.hypot(piece[i].x - piece[i - 1].x, piece[i].z - piece[i - 1].z);
+          const last = i === piece.length - 1;
+          if (run < BARRIER_CHUNK && !last) continue;
+          const chunk = piece.slice(start, i + 1);
+          if (chunk.length >= 2) {
+            const mid = chunk[Math.floor(chunk.length / 2)];
+            const key = `${Math.floor(mid.x / CELL)},${Math.floor(mid.z / CELL)}`;
+            const data = this.cellData(key);
+            // A re-scan covers part of the previous one: do not double a hedge
+            // that is already there.
+            const duplicate =
+              photo &&
+              data.barriers.some((item) => {
+                if (!item.photo) return false;
+                const other = item.pts[Math.floor(item.pts.length / 2)];
+                return Math.hypot(other.x - mid.x, other.z - mid.z) < 3;
+              });
+            if (!duplicate) {
+              const item: BarrierItem = { pts: chunk, style };
+              if (photo) item.photo = true;
+              data.barriers.push(item);
+              touched.add(key);
+            }
           }
+          start = i;
+          run = 0;
         }
-        start = i;
-        run = 0;
       }
     }
     return touched;

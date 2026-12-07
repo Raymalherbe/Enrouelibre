@@ -371,6 +371,44 @@ export function clampToRoadside(
   });
 }
 
+/**
+ * Split a barrier line where it crosses the carriageway.
+ *
+ * A hedge that crosses a road — a field boundary the road cuts through, or the
+ * hedge of one street carried over the mouth of the next — has its samples
+ * pushed to opposite kerbs by `clampToRoadside`. The segment between those two
+ * kerbs would draw a green wall straight over the blacktop: the line is cut
+ * there, so the hedge stops at both kerbs and the road stays clear.
+ *
+ * The cut happens when the middle of a segment lies on a painted road, any
+ * width from a lane to a footpath. A hedge that only runs beside the road
+ * keeps its samples at the kerb, so its segments never reach the blacktop and
+ * it is left in one piece.
+ */
+export function cutAtRoadCrossings(line: WorldPoint[], roads: RoadIndex): WorldPoint[][] {
+  const runs: WorldPoint[][] = [];
+  let run: WorldPoint[] = [];
+  const onBlacktop = (x: number, z: number): boolean => {
+    const hit = roads.nearest(x, z);
+    return hit !== null && hit.dist < hit.half + ROAD_EDGE - 0.02;
+  };
+  for (const p of line) {
+    const prev = run[run.length - 1];
+    if (prev) {
+      const jump = Math.hypot(p.x - prev.x, p.z - prev.z);
+      // Several samples pushed to the same kerb: keep one, not a stack.
+      if (jump < 0.05) continue;
+      if (onBlacktop((p.x + prev.x) / 2, (p.z + prev.z) / 2)) {
+        if (run.length >= 2) runs.push(run);
+        run = [];
+      }
+    }
+    run.push(p);
+  }
+  if (run.length >= 2) runs.push(run);
+  return runs;
+}
+
 // ---------------------------------------------------------------------------
 // Volume geometry
 // ---------------------------------------------------------------------------
