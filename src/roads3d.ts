@@ -3,7 +3,7 @@
 
 import * as THREE from 'three';
 import { HeightField, RoadShelf } from './height';
-import { RoadGraph, GraphEdge } from './graph';
+import { ROAD_EDGE, RoadGraph, GraphEdge } from './graph';
 import { WorldPoint } from './geo';
 import { resamplePolyline } from './polyline';
 
@@ -352,7 +352,7 @@ function pushShelves(
   out: RoadShelf[],
 ): void {
   // Kerb included: the shelf is as wide as the blacktop, no wider.
-  const halfWidth = edge.width / 2 + 0.3;
+  const halfWidth = edge.width / 2 + ROAD_EDGE;
   for (let i = 0; i < profile.pts.length - 1; i++) {
     out.push({
       ax: profile.pts[i].x,

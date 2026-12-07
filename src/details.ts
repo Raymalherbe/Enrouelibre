@@ -8,9 +8,12 @@ import {
   barrierStyleOf,
   buildRoadIndex,
   clampToRoadside,
+  JunctionDisc,
+  treeOverRoad,
   wallGeometry,
 } from './barriers';
 import { QualityPreset } from './config';
+import { ROAD_EDGE } from './graph';
 import { HeightField } from './height';
 import { AreaPoly, LandCover, SURFACE } from './landcover';
 import { LocalProjection, WorldPoint } from './geo';
@@ -217,6 +220,8 @@ export class DetailLayer {
   private boxCache: BuildingBox[] | null = null;
   private quality: QualityPreset;
   private roads: RawWay[] = [];
+  /** Painted aprons of the crossings, to keep details off them too. */
+  private junctions: JunctionDisc[] = [];
   private proj: LocalProjection | null = null;
   /** Cells that received at least one hedge read from the orthophoto. */
   private photoCells = new Set<string>();
@@ -276,7 +281,9 @@ export class DetailLayer {
     world: WorldData,
     proj: LocalProjection,
     breathe?: () => Promise<void>,
+    junctions: JunctionDisc[] = [],
   ): Promise<void> {
+    this.junctions = junctions;
     this.data.clear();
     this.boxesByCell.clear();
     this.boxCache = null;
@@ -291,6 +298,10 @@ export class DetailLayer {
       return d;
     };
 
+    // One road index for the whole load: buildings, hedges and trees all have
+    // to clear the blacktop, and rebuilding it per section is wasted work.
+    const roads = buildRoadIndex(world.roads, proj, junctions);
+
     // --- Buildings -------------------------------------------------------
     let built = 0;
     for (const way of world.buildings) {
@@ -300,14 +311,21 @@ export class DetailLayer {
       if (isClosed(ring)) ring.pop();
       if (ring.length < 3) continue;
 
+      // A façade mapped onto the blacktop (narrow old street, or a building
+      // drawn over the axis) would stand in the lane: push its corners back to
+      // the kerb, and drop the footprint when it still spans the road.
+      const safe = clampToRoadside(ring, roads, 0.1);
+
       let cx = 0;
       let cz = 0;
-      for (const p of ring) {
+      for (const p of safe) {
         cx += p.x;
         cz += p.z;
       }
-      cx /= ring.length;
-      cz /= ring.length;
+      cx /= safe.length;
+      cz /= safe.length;
+      const road = roads.nearest(cx, cz);
+      if (road && road.dist < road.half + ROAD_EDGE) continue;
 
       const seed = hash(Math.round(cx), Math.round(cz), way.id);
       const levels = Number.parseFloat(way.tags['building:levels'] ?? '');
@@ -319,7 +337,7 @@ export class DetailLayer {
       const roof = ROOF_COLORS[Math.floor(hash(cx, cz, 7) * ROOF_COLORS.length) % ROOF_COLORS.length];
 
       ensure(cellOf(cx, cz)).buildings.push({
-        ring,
+        ring: safe,
         height,
         wall: [wall[0] * (0.95 + seed * 0.1), wall[1] * (0.95 + seed * 0.1), wall[2] * (0.95 + seed * 0.1)],
         roof,
@@ -347,7 +365,7 @@ export class DetailLayer {
     this.roads = world.roads;
     this.proj = proj;
     this.photoCells.clear();
-    this.bucketBarriers(world.barriers ?? [], proj, false);
+    this.bucketBarriers(world.barriers ?? [], proj, false, roads);
     if (breathe) await breathe();
 
     // --- Trees: OSM nodes + procedural forests ---------------------------
@@ -356,10 +374,12 @@ export class DetailLayer {
       if (breathe && ++planted % 400 === 0) await breathe();
       const p = proj.toWorld(tree.lon, tree.lat);
       const seed = hash(p.x, p.z, 3);
+      const scale = 0.8 + seed * 0.7;
+      if (treeOverRoad(roads, p.x, p.z, scale)) continue;
       ensure(cellOf(p.x, p.z)).trees.push({
         x: p.x,
         z: p.z,
-        scale: 0.8 + seed * 0.7,
+        scale,
         conifer: seed > 0.55,
       });
     }
@@ -388,11 +408,14 @@ export class DetailLayer {
           const chance = area.surface === SURFACE.Forest ? 0.72 : 0.08;
           if (seed > chance) continue;
           if (!insideRing(jx, jz, area.ring)) continue;
+          const scale = 0.75 + seed * 0.9;
+          // A forest edge stops at the kerb: no crown over the lane.
+          if (treeOverRoad(roads, jx, jz, scale)) continue;
           const cell = ensure(cellOf(jx, jz));
           cell.trees.push({
             x: jx,
             z: jz,
-            scale: 0.75 + seed * 0.9,
+            scale,
             conifer: hash(jx, jz, 29) > 0.45,
           });
           budget--;
@@ -420,10 +443,10 @@ export class DetailLayer {
     ways: RawWay[],
     proj: LocalProjection,
     photo: boolean,
+    roads = buildRoadIndex(this.roads, proj, this.junctions),
   ): Set<string> {
     const touched = new Set<string>();
     if (ways.length === 0) return touched;
-    const roads = buildRoadIndex(this.roads, proj);
 
     for (const way of ways) {
       const style = barrierStyleOf(way.tags);

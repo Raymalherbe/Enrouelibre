@@ -53,6 +53,13 @@ export interface DirectionOption {
   width: number;
 }
 
+/**
+ * Blacktop painted beyond the nominal half width: the kerb strip of the road
+ * shelf (`pushShelves`). Anything standing beside the road must clear this
+ * edge, not the nominal width, or its volume ends up on the asphalt.
+ */
+export const ROAD_EDGE = 0.3;
+
 const ROAD_WIDTH: Record<string, number> = {
   motorway: 11,
   motorway_link: 7,

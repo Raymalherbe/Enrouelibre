@@ -9,7 +9,7 @@
 //      depend on the barrier type (hedge, stone wall, fence).
 
 import { LocalProjection, WorldPoint } from './geo';
-import { roadWidth } from './graph';
+import { ROAD_EDGE, roadWidth } from './graph';
 import { RawWay } from './osm';
 import { tangentAt } from './polyline';
 
@@ -28,8 +28,17 @@ export interface BarrierStyle {
   color: RGB;
 }
 
-/** Distance kept between the barrier volume and the edge of the carriageway. */
+/** Distance kept between the barrier volume and the painted edge of the road. */
 export const ROAD_CLEARANCE = 0.45;
+
+/** How many roads a single sample may be pushed off (crossings, corners). */
+const CLAMP_PASSES = 4;
+
+/**
+ * Canopy radius of a tree for a given scale, in metres: `details.ts` draws the
+ * leaf ball (and the conifer cone base) at 2.1 × scale.
+ */
+export const TREE_CANOPY = 2.1;
 
 /** Base pushed this far into the ground, so a slope never opens a gap. */
 export const BARRIER_BURY = 0.5;
@@ -172,17 +181,29 @@ export interface RoadHit {
   tz: number;
 }
 
+/** The painted apron of a crossing, wider than the ribbons that meet there. */
+export interface JunctionDisc {
+  x: number;
+  z: number;
+  radius: number;
+}
+
 const ROAD_CELL = 24;
 /** Segments reach their cells this far beyond their bounding box. */
 const SEG_PAD = 14;
 
 export class RoadIndex {
   private cells = new Map<string, Segment[]>();
+  private discs = new Map<string, JunctionDisc[]>();
 
   private constructor() {}
 
   /** Index the carriageway axes of the loaded roads, with their real widths. */
-  static build(ways: RawWay[], proj: LocalProjection): RoadIndex {
+  static build(
+    ways: RawWay[],
+    proj: LocalProjection,
+    junctions: JunctionDisc[] = [],
+  ): RoadIndex {
     const index = new RoadIndex();
     for (const way of ways) {
       const half = roadWidth(way.tags) / 2;
@@ -194,7 +215,24 @@ export class RoadIndex {
         prev = next;
       }
     }
+    for (const disc of junctions) index.addDisc(disc);
     return index;
+  }
+
+  private addDisc(disc: JunctionDisc): void {
+    const pad = disc.radius + SEG_PAD;
+    const x0 = Math.floor((disc.x - pad) / ROAD_CELL);
+    const x1 = Math.floor((disc.x + pad) / ROAD_CELL);
+    const z0 = Math.floor((disc.z - pad) / ROAD_CELL);
+    const z1 = Math.floor((disc.z + pad) / ROAD_CELL);
+    for (let cx = x0; cx <= x1; cx++) {
+      for (let cz = z0; cz <= z1; cz++) {
+        const key = `${cx},${cz}`;
+        const list = this.discs.get(key);
+        if (list) list.push(disc);
+        else this.discs.set(key, [disc]);
+      }
+    }
   }
 
   private add(seg: Segment): void {
@@ -217,6 +255,30 @@ export class RoadIndex {
   nearest(x: number, z: number): RoadHit | null {
     const cx = Math.floor(x / ROAD_CELL);
     const cz = Math.floor(z / ROAD_CELL);
+    // A junction apron is blacktop too: inside one, the point is on the road
+    // whatever the ribbons say. The disc is returned as a hit centred on the
+    // junction, so the caller pushes outwards from its middle.
+    for (let dx = -1; dx <= 1; dx++) {
+      for (let dz = -1; dz <= 1; dz++) {
+        const list = this.discs.get(`${cx + dx},${cz + dz}`);
+        if (!list) continue;
+        for (const disc of list) {
+          const rx = x - disc.x;
+          const rz = z - disc.z;
+          const dist = Math.hypot(rx, rz);
+          if (dist >= disc.radius) continue;
+          const len = dist || 1;
+          return {
+            x: disc.x,
+            z: disc.z,
+            half: disc.radius - ROAD_EDGE,
+            dist,
+            tx: rx / len,
+            tz: rz / len,
+          };
+        }
+      }
+    }
     let best: RoadHit | null = null;
     for (let dx = -1; dx <= 1; dx++) {
       for (let dz = -1; dz <= 1; dz++) {
@@ -243,18 +305,40 @@ export class RoadIndex {
   }
 }
 
-export function buildRoadIndex(ways: RawWay[], proj: LocalProjection): RoadIndex {
-  return RoadIndex.build(ways, proj);
+export function buildRoadIndex(
+  ways: RawWay[],
+  proj: LocalProjection,
+  junctions: JunctionDisc[] = [],
+): RoadIndex {
+  return RoadIndex.build(ways, proj, junctions);
 }
 
-/** Minimum distance from a road axis at which a barrier may stand. */
+/**
+ * Minimum distance from a road axis at which a barrier may stand. The road is
+ * painted `ROAD_EDGE` wider than its nominal half width (the kerb strip), so
+ * the clearance starts at the blacktop edge, not at the lane edge.
+ */
 export function roadOffset(half: number, clearance = ROAD_CLEARANCE): number {
-  return half + clearance;
+  return half + ROAD_EDGE + clearance;
+}
+
+/**
+ * True when a tree of this scale would stand on the blacktop or hang its crown
+ * over it. Trees mapped on the verge are dropped by the caller rather than
+ * moved: a trunk pushed aside would be a tree OSM never mapped there.
+ */
+export function treeOverRoad(roads: RoadIndex, x: number, z: number, scale: number): boolean {
+  const hit = roads.nearest(x, z);
+  if (!hit) return false;
+  return hit.dist < roadOffset(hit.half) + TREE_CANOPY * scale;
 }
 
 /**
  * Push barrier samples that would stand on the carriageway out to the kerb.
  * A sample already outside stays exactly where OSM put it.
+ *
+ * The pass is repeated: at a crossing, a point pushed off one road can land on
+ * the other one, so it is pushed again until it clears every road it touches.
  */
 export function clampToRoadside(
   pts: WorldPoint[],
@@ -262,16 +346,28 @@ export function clampToRoadside(
   clearance = ROAD_CLEARANCE,
 ): WorldPoint[] {
   return pts.map((p) => {
-    const hit = roads.nearest(p.x, p.z);
-    if (!hit) return p;
-    const limit = roadOffset(hit.half, clearance);
-    if (hit.dist >= limit - 1e-3) return p;
-    // Normal of the axis: which side of the road are we on?
-    const nx = -hit.tz;
-    const nz = hit.tx;
-    let side = (p.x - hit.x) * nx + (p.z - hit.z) * nz >= 0 ? 1 : -1;
-    if (Math.abs((p.x - hit.x) * nx + (p.z - hit.z) * nz) < 1e-3) side = 1;
-    return { x: hit.x + nx * limit * side, z: hit.z + nz * limit * side };
+    let x = p.x;
+    let z = p.z;
+    for (let pass = 0; pass < CLAMP_PASSES; pass++) {
+      const hit = roads.nearest(x, z);
+      if (!hit) break;
+      const limit = roadOffset(hit.half, clearance);
+      if (hit.dist >= limit - 1e-3) break;
+      // Direction from the closest point of the axis to the sample: the side of
+      // the road it must stay on.
+      const dx = x - hit.x;
+      const dz = z - hit.z;
+      const len = Math.hypot(dx, dz);
+      if (len < 1e-3) {
+        // Mapped right on the axis: any side will do, use the axis normal.
+        x = hit.x - hit.tz * limit;
+        z = hit.z + hit.tx * limit;
+        continue;
+      }
+      x = hit.x + (dx / len) * limit;
+      z = hit.z + (dz / len) * limit;
+    }
+    return x === p.x && z === p.z ? p : { x, z };
   });
 }
 

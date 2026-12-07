@@ -224,7 +224,16 @@ export class Scene3D {
     await this.breathe();
 
     await roads.build(graph, hf, () => this.breathe());
-    await details.prepare(world, proj, () => this.breathe());
+    // The junction discs are painted wider than the ribbons that meet there:
+    // hand them to the details so hedges, trees and façades clear the apron.
+    const junctions = graph.nodes
+      .filter((node) => node.edges.length >= 3)
+      .map((node) => ({
+        x: node.x,
+        z: node.z,
+        radius: Math.max(2.4, ...node.edges.map((id) => graph.edges[id].width * 0.62)),
+      }));
+    await details.prepare(world, proj, () => this.breathe(), junctions);
     await this.breathe();
 
     // Swap once everything is ready: the old world is disposed here, not

@@ -12,12 +12,13 @@ import {
   buildRoadIndex,
   clampToRoadside,
   ROAD_CLEARANCE,
+  treeOverRoad,
   wallGeometry,
 } from '../src/barriers';
 import { deckFor } from '../src/decks';
 import { angleDiffDeg, bearingXZ, LocalProjection } from '../src/geo';
 import { gpxFileName, RideTrack, toGpx } from '../src/gpx';
-import { RoadGraph } from '../src/graph';
+import { RoadGraph, ROAD_EDGE } from '../src/graph';
 import { HeightField } from '../src/height';
 import { RidePhysics } from '../src/physics';
 import { RideController } from '../src/ride';
@@ -690,7 +691,7 @@ function runBarrierChecks(): void {
   );
   const hit = roads.nearest(0, 0);
   if (!hit) throw new Error('clôture : aucune route indexée');
-  const limit = hit.half + ROAD_CLEARANCE;
+  const limit = hit.half + ROAD_EDGE + ROAD_CLEARANCE;
   const onAxis = clampToRoadside(
     [{ x: -20, z: 0 }, { x: 0, z: 0 }, { x: 20, z: 0 }],
     roads,
@@ -709,10 +710,40 @@ function runBarrierChecks(): void {
     throw new Error(`clôture : un mur déjà hors chaussée a bougé (z=${kept[0].z})`);
   }
 
+  // At a crossing, a sample pushed off one road must not stay on the other.
+  const cross = buildRoadIndex(
+    ways([
+      { id: 60, pts: [[-80, 0], [80, 0]], tags: { highway: 'residential' } },
+      { id: 61, pts: [[0, -80], [0, 80]], tags: { highway: 'residential' } },
+    ]),
+    PROJ,
+  );
+  const corner = clampToRoadside([{ x: 1, z: 1 }], cross)[0];
+  for (const value of [corner.x, corner.z]) {
+    if (Math.abs(value) < limit - 1e-3) {
+      throw new Error(
+        `clôture : au carrefour, un point reste à ${Math.abs(value).toFixed(2)} m d’un axe (minimum ${limit.toFixed(2)})`,
+      );
+    }
+  }
+
   // The extruded volume must start under the ground, stop at the style height
-  // and never reach the carriageway.
+  // and never reach the carriageway. The blacktop reaches `half + ROAD_EDGE`:
+  // a volume clamped to the nominal width would sit on the painted kerb.
   const flat = () => 100;
   const line = onAxis;
+  const blacktop = hit.half + ROAD_EDGE;
+  for (const style of [wall, hedge]) {
+    const built = wallGeometry(line, style, flat);
+    for (let i = 0; i < built.positions.length; i += 3) {
+      const z = Math.abs(built.positions[i + 2]);
+      if (z < blacktop - 1e-3) {
+        throw new Error(
+          `clôture : ${style.kind} à ${z.toFixed(2)} m de l’axe, sur la chaussée (${blacktop.toFixed(2)} m de demi-largeur)`,
+        );
+      }
+    }
+  }
   const mesh = wallGeometry(line, wall, flat);
   if (mesh.positions.length === 0 || mesh.positions.length % 9 !== 0) {
     throw new Error('clôture : géométrie vide ou incomplète');
@@ -724,13 +755,54 @@ function runBarrierChecks(): void {
     const y = mesh.positions[i + 1];
     const z = mesh.positions[i + 2];
     if (!Number.isFinite(y) || !Number.isFinite(z)) throw new Error('clôture : NaN dans la géométrie');
-    if (Math.abs(z) < hit.half) {
-      throw new Error(`clôture : un sommet empiète sur la chaussée (z=${Math.abs(z).toFixed(2)} m)`);
+    if (Math.abs(z) < blacktop - 1e-3) {
+      throw new Error(
+        `clôture : un sommet empiète sur la chaussée (z=${Math.abs(z).toFixed(2)} m, bord à ${blacktop.toFixed(2)} m)`,
+      );
     }
     if (y < 100 - 0.55) throw new Error(`clôture : base à ${y.toFixed(2)} m, non enterrée`);
     if (y > 100 + wall.height + 0.05) {
       throw new Error(`clôture : sommet à ${y.toFixed(2)} m, au-dessus de la hauteur du muret`);
     }
+  }
+
+  // Trees and buildings follow the same edge: a crown over the lane and a
+  // façade left on the blacktop are both refused.
+  const treeAt = (z: number) => treeOverRoad(roads, 0, z, 1);
+  if (!treeAt(blacktop + 0.5)) {
+    throw new Error('clôture : un arbre dont le houppier déborde sur la chaussée est accepté');
+  }
+  const farTree = blacktop + ROAD_CLEARANCE + 2.1 + 0.5;
+  if (treeAt(farTree)) {
+    throw new Error(`clôture : un arbre à ${farTree.toFixed(2)} m de l’axe est refusé`);
+  }
+  const house = clampToRoadside(
+    [{ x: -6, z: 2 }, { x: 6, z: 2 }, { x: 6, z: 5 }, { x: -6, z: 5 }],
+    roads,
+    0.1,
+  );
+  for (const p of house) {
+    if (Math.abs(p.z) < blacktop - 1e-3) {
+      throw new Error(`habitation : une façade reste à ${p.z.toFixed(2)} m de l’axe, sur la chaussée`);
+    }
+  }
+
+  // A junction apron is painted wider than the ribbons: a hedge crossing it
+  // must be pushed out of the apron, not only off the two axes.
+  const apronRadius = 8 * 0.62;
+  const apron = buildRoadIndex(
+    ways([{ id: 70, pts: [[-80, 0], [80, 0]], tags: { highway: 'primary' } }]),
+    PROJ,
+    [{ x: 0, z: 0, radius: apronRadius }],
+  );
+  const beside = clampToRoadside([{ x: 0, z: 1 }], apron)[0];
+  if (Math.hypot(beside.x, beside.z) < apronRadius + ROAD_CLEARANCE - 1e-3) {
+    throw new Error(
+      `clôture : une haie reste sur l’apron du carrefour (${Math.hypot(beside.x, beside.z).toFixed(2)} m du centre, minimum ${(apronRadius + ROAD_CLEARANCE).toFixed(2)})`,
+    );
+  }
+  if (!treeOverRoad(apron, 0, 3, 1) || treeOverRoad(apron, 0, apronRadius + ROAD_CLEARANCE + 2.1 + 0.5, 1)) {
+    throw new Error('clôture : un arbre est mal écarté de l’apron du carrefour');
   }
 
   // On a slope the wall must still hug the ground at both of its ends.
@@ -746,7 +818,7 @@ function runBarrierChecks(): void {
   }
 
   console.log(
-    `clôtures : OK (haie, muret 2,6 m, barrière, alignement d’arbres en haie basse, portails ignorés, muret à ${limit.toFixed(2)} m de l’axe, volume enterré et collé à la pente)`,
+    `clôtures : OK (haie, muret 2,6 m, barrière, alignement d’arbres en haie basse, portails ignorés, haie et muret hors chaussée à ${limit.toFixed(2)} m de l’axe, arbre et façade écartés, apron de carrefour dégagé, volume enterré et collé à la pente)`,
   );
 }
 
