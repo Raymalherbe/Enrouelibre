@@ -80,6 +80,7 @@ import { Scene3D } from './scene3d';
 import { FtmsTrainer, SimulatedTrainer, TrainerLink } from './trainer';
 import { CadenceSensor, HeartRateSensor } from './sensors';
 import {
+  deviceHour,
   EnvChoice,
   fetchLiveWeather,
   LiveWeather,
@@ -87,7 +88,6 @@ import {
   SeasonKind,
   SEASON_LABELS,
   seasonOf,
-  solarHour,
   WEATHER_LABELS,
   WeatherKind,
 } from './environment';
@@ -822,7 +822,9 @@ function loop(): void {
   }
 
   // The structured session drives the resistance and the voice, block by block.
-  workoutRunner?.update(dt, physics.running);
+  // Its clock follows the app: it keeps counting at 0 rpm or 0 W, and only the
+  // pause stops it, so a block lasts exactly the time it announced.
+  workoutRunner?.update(dt);
   logWorkout(dt);
   if (workoutRunner?.finished) {
     workoutRunner = null;
@@ -2228,21 +2230,26 @@ function reportSensorError(label: string, error: unknown): void {
 // ---------------------------------------------------------------------------
 
 function readEnvChoice(): EnvChoice {
-  const fallback: EnvChoice = { mode: 'live', weather: 'clear', season: 'summer', hour: 14 };
+  // Without a saved choice, the ride starts at the hour the device shows.
+  const nowHour = Math.round(deviceHour(new Date())) % 24;
+  const fallback: EnvChoice = { mode: 'live', weather: 'clear', season: 'summer', hour: nowHour };
   try {
     const raw = localStorage.getItem(ENV_STORAGE);
     if (!raw) return fallback;
     const parsed = JSON.parse(raw) as Partial<EnvChoice>;
     const weather = parsed.weather as WeatherKind | undefined;
     const season = parsed.season as SeasonKind | undefined;
+    const mode = parsed.mode === 'manual' ? 'manual' : 'live';
     return {
-      mode: parsed.mode === 'manual' ? 'manual' : 'live',
+      mode,
       weather: weather && WEATHER_LABELS[weather] ? weather : 'clear',
       season: season && SEASON_LABELS[season] ? season : 'summer',
+      // In live mode the hour is always the device's, even if an old choice
+      // left 14 in the settings. A chosen manual hour is kept.
       hour:
-        typeof parsed.hour === 'number'
+        mode === 'manual' && typeof parsed.hour === 'number'
           ? Math.min(23, Math.max(0, Math.round(parsed.hour)))
-          : 14,
+          : nowHour,
     };
   } catch {
     return fallback;
@@ -2273,11 +2280,11 @@ function applyChosenEnvironment(env: EnvChoice): void {
   );
 }
 
-/** The place's own weather (Open-Meteo), its solar hour and its season. */
+/** The place's own weather (Open-Meteo), the hour of the device and the season. */
 async function applyLiveEnvironment(): Promise<void> {
   const anchor = envAnchor();
   const now = new Date();
-  const hour = solarHour(now, anchor.lon);
+  const hour = deviceHour(now);
   const season = seasonOf(now, anchor.lat);
   const stale =
     !liveWeather ||
@@ -2304,7 +2311,7 @@ async function applyLiveEnvironment(): Promise<void> {
   const clock = `${wholeHour} h ${String(minutes).padStart(2, '0')}`;
   if (!liveWeather) {
     ui.setEnvironmentNow(
-      `Météo actuelle indisponible : ciel dégagé, ${clock} au soleil et ` +
+      `Météo actuelle indisponible : ciel dégagé, ${clock} à l’appareil et ` +
         `${SEASON_LABELS[season].toLowerCase()} du lieu.`,
       'clear',
     );
@@ -2312,7 +2319,7 @@ async function applyLiveEnvironment(): Promise<void> {
   }
   ui.setEnvironmentNow(
     `Actuel : ${WEATHER_LABELS[liveWeather.weather]} · ` +
-      `${Math.round(liveWeather.temperature)} °C · ${clock} au soleil · ` +
+      `${Math.round(liveWeather.temperature)} °C · ${clock} à l’appareil · ` +
       `${SEASON_LABELS[season]}`,
     liveWeather.weather,
   );

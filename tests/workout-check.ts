@@ -147,20 +147,27 @@ export function runWorkoutChecks(): void {
     throw new Error(`entraînement : résistance à ${physics.power} W au lieu de 138 W`);
   }
 
-  // Pedals stopped: the program clock waits.
-  runner.update(5, false);
-  if (Math.abs(runner.remaining - 600) > 1e-6) {
-    throw new Error('entraînement : le programme avance alors que le vélo est arrêté');
+  // No watts: the block keeps counting; only the ride's pause stops it.
+  physics.power = 0;
+  runner.update(5);
+  if (Math.abs(runner.remaining - 595) > 1e-6) {
+    throw new Error(`entraînement : le programme s’arrête à 0 W (${runner.remaining} s restantes au lieu de 595)`);
   }
+  physics.running = false;
+  runner.update(5);
+  if (Math.abs(runner.remaining - 595) > 1e-6) {
+    throw new Error('entraînement : le programme compte pendant la pause');
+  }
+  physics.running = true;
 
   // Ride the first block down to its last seconds.
-  for (let t = 0; t < 595; t += 0.5) runner.update(0.5, true);
+  for (let t = 0; t < 590; t += 0.5) runner.update(0.5);
   const warnIndex = said.findIndex((line) => line.startsWith('Dans 10 secondes, bloc 2 sur 9'));
   if (warnIndex < 0) {
     throw new Error(`entraînement : bloc suivant non annoncé à 10 s (${said.slice(-3).join(' | ')})`);
   }
 
-  for (let t = 0; t < 6; t += 0.5) runner.update(0.5, true);
+  for (let t = 0; t < 6; t += 0.5) runner.update(0.5);
   if (runner.index !== 1) {
     throw new Error(`entraînement : bloc ${runner.index + 1} au lieu du 2 après la fin du premier`);
   }
@@ -173,7 +180,7 @@ export function runWorkoutChecks(): void {
   }
 
   // A ramp moves the target during the block.
-  for (let t = 0; t < 240; t += 1) runner.update(1, true);
+  for (let t = 0; t < 240; t += 1) runner.update(1);
   const midRamp = runner.targetPower;
   if (midRamp === null || midRamp < 241 || midRamp > 248) {
     throw new Error(`entraînement : rampe à ${midRamp} W au milieu du bloc`);
@@ -182,7 +189,7 @@ export function runWorkoutChecks(): void {
     throw new Error('entraînement : la résistance ne suit pas la rampe');
   }
 
-  for (let i = 0; i < 20_000 && !runner.finished; i++) runner.update(1, true);
+  for (let i = 0; i < 20_000 && !runner.finished; i++) runner.update(1);
   if (!runner.finished) throw new Error('entraînement : la séance ne se termine jamais');
   if (said[said.length - 1] !== 'Entraînement terminé. Bravo.') {
     throw new Error(`entraînement : fin annoncée « ${said[said.length - 1]} »`);
@@ -215,6 +222,6 @@ export function runWorkoutChecks(): void {
   }
 
   console.log(
-    'entraînement : OK (blocs, reps, %FTP et watts résolus, rampes, pause, résistance, annonce à 10 s, décompte 3-2-1, fin)',
+    'entraînement : OK (blocs, reps, %FTP et watts résolus, rampes, temps qui court à 0 W et s’arrête à la pause, résistance, annonce à 10 s, décompte 3-2-1, fin)',
   );
 }

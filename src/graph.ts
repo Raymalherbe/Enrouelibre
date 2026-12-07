@@ -4,7 +4,7 @@
 // so a single edge can be a long curved polyline. That keeps 3D geometry smooth
 // and lets the rider roll through bends instead of straight segments.
 
-import { angleDiffDeg, bearingXZ, GeoPoint, LocalProjection, WorldPoint } from './geo';
+import { angleDiffDeg, bearingXZ, GeoPoint, LocalProjection, normDeg, WorldPoint } from './geo';
 import { RawWay } from './osm';
 
 export interface GraphNode {
@@ -39,6 +39,53 @@ export interface EdgePose {
   x: number;
   z: number;
   bearing: number;
+}
+
+/** A bend inside an edge is rounded over this length either side of its vertex. */
+const CORNER_HANDLE = 3; // m
+/** Bends sharper than this are rounded; below it the line is already smooth. */
+const CORNER_MIN_TURN = 12; // degrees
+
+/**
+ * A rounded corner around vertex j: a quadratic from the incoming line to the
+ * outgoing one, both tangents meeting at the vertex. Position and heading are
+ * continuous with the straight segments at both ends, and the curve stays
+ * inside the carriageway, so a sharp OSM corner is ridden as a curve instead
+ * of pivoting on the point in a single frame.
+ */
+function cornerPose(
+  edge: GraphEdge,
+  j: number,
+  target: number,
+): { x: number; z: number; bearing: number } | null {
+  const pts = edge.pts;
+  const cum = edge.cum;
+  if (j <= 0 || j >= pts.length - 1) return null;
+  const before = cum[j] - cum[j - 1];
+  const after = cum[j + 1] - cum[j];
+  const handle = Math.min(CORNER_HANDLE, before / 2, after / 2);
+  if (handle < 0.6) return null;
+  const along = target - cum[j];
+  if (Math.abs(along) >= handle) return null;
+  const a = pts[j - 1];
+  const v = pts[j];
+  const b = pts[j + 1];
+  const turn = Math.abs(
+    angleDiffDeg(bearingXZ(b.x - v.x, b.z - v.z), bearingXZ(v.x - a.x, v.z - a.z)),
+  );
+  if (turn < CORNER_MIN_TURN) return null;
+  const startX = v.x + ((a.x - v.x) * handle) / before;
+  const startZ = v.z + ((a.z - v.z) * handle) / before;
+  const endX = v.x + ((b.x - v.x) * handle) / after;
+  const endZ = v.z + ((b.z - v.z) * handle) / after;
+  const u = Math.min(1, Math.max(0, (along + handle) / (2 * handle)));
+  const w = 1 - u;
+  const x = w * w * startX + 2 * w * u * v.x + u * u * endX;
+  const z = w * w * startZ + 2 * w * u * v.z + u * u * endZ;
+  const tx = 2 * w * (v.x - startX) + 2 * u * (endX - v.x);
+  const tz = 2 * w * (v.z - startZ) + 2 * u * (endZ - v.z);
+  if (Math.hypot(tx, tz) < 1e-6) return null;
+  return { x, z, bearing: bearingXZ(tx, tz) };
 }
 
 export interface DirectionOption {
@@ -213,10 +260,21 @@ export class RoadGraph {
     const f = t1 > t0 ? (target - t0) / (t1 - t0) : 0;
     const p0 = pts[i];
     const p1 = pts[i + 1];
-    const x = p0.x + (p1.x - p0.x) * f;
-    const z = p0.z + (p1.z - p0.z) * f;
-    const bearing =
-      dir === 1 ? bearingXZ(p1.x - p0.x, p1.z - p0.z) : bearingXZ(p0.x - p1.x, p0.z - p1.z);
+    let x = p0.x + (p1.x - p0.x) * f;
+    let z = p0.z + (p1.z - p0.z) * f;
+    let forward = bearingXZ(p1.x - p0.x, p1.z - p0.z);
+    // Interior vertices only: the two ends of an edge are junctions, and their
+    // exact node position is shared with the junction logic and the ribbons.
+    for (const j of [i, i + 1]) {
+      const corner = cornerPose(edge, j, target);
+      if (corner) {
+        x = corner.x;
+        z = corner.z;
+        forward = corner.bearing;
+        break;
+      }
+    }
+    const bearing = dir === 1 ? forward : normDeg(forward + 180);
     return { x, z, bearing };
   }
 

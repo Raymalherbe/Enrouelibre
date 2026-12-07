@@ -2,7 +2,7 @@
 // offers the available directions (default: keep going straight) and blends the
 // turn smoothly instead of teleporting onto the new road.
 
-import { angleDiffDeg, bearingXZ, clamp, dampAngle, normDeg } from './geo';
+import { angleDiffDeg, bearingXZ, clamp, damp, dampAngle, normDeg } from './geo';
 import { DirectionOption, EdgePose, GraphEdge, RoadGraph } from './graph';
 import { HeightField } from './height';
 import { RidePhysics } from './physics';
@@ -35,8 +35,7 @@ export interface RideListener {
 interface Transition {
   fromX: number;
   fromZ: number;
-  nodeX: number;
-  nodeZ: number;
+  /** Heading of the road being left: the curve leaves along it. */
   fromBearing: number;
   t: number;
   duration: number;
@@ -79,6 +78,23 @@ const JUNCTION_APPROACH_END = 9; // m
 /** The choice window opens this early: it is exactly the walking-pace roll-through. */
 const JUNCTION_WINDOW = JUNCTION_WALK_SPEED * AUTO_CONTINUE_SECONDS; // ≈ 5.4 m
 
+/**
+ * Lean: a bicycle banks by atan(v·ω/g), so a gentle bend leans a few degrees
+ * and only a fast, tight turn reaches the stop. Measuring the heading rate on
+ * its own and multiplying it by the speed (the old model) put the bike on its
+ * 24° stop for the smallest wrinkle of the centreline.
+ */
+const GRAVITY = 9.81; // m/s²
+/** A heading change slower than this does not bank the bike: ≈ 1,2°/s. */
+const LEAN_DEADBAND = 0.02; // rad/s
+/** Hard limit on the visual lean: 23°, a fast bend, never a fall. */
+const MAX_LEAN = 0.4; // rad
+/** The bank's heading follows the road this fast; slower than the visible one,
+ *  which steps with every polyline vertex. */
+const LEAN_HEADING_RATE = 3.5; // 1/s
+/** The measured yaw rate is filtered again before it becomes a bank. */
+const LEAN_YAW_RATE = 6; // 1/s
+
 export class RideController {
   edge: GraphEdge;
   dir: 1 | -1 = 1;
@@ -91,7 +107,10 @@ export class RideController {
   private countdown = 0;
   private lastX = 0;
   private lastZ = 0;
-  private bearingRate = 0;
+  /** Heading used only to measure the lean, smoother than the visible one. */
+  private leanBearing = 0;
+  /** Filtered yaw rate, rad/s, positive to the right. */
+  private leanRate = 0;
   private grade = 0;
   private altitude = 0;
   /** Height carried from the grade, the correction being absorbed, and the
@@ -155,6 +174,9 @@ export class RideController {
     this.s = clamp(s, 0.5, Math.max(1, this.edge.length - 0.5));
     const pose = this.graph.pose(this.edge, this.s, this.dir);
     this.bearing = pose.bearing;
+    this.leanBearing = this.bearing;
+    this.leanRate = 0;
+    this.lean = 0;
     this.lastX = pose.x;
     this.lastZ = pose.z;
     this.transition = null;
@@ -199,6 +221,8 @@ export class RideController {
     this.dir = this.dir === 1 ? -1 : 1;
     this.slope.clear();
     this.lastAlt = null;
+    this.leanBearing = this.bearing;
+    this.leanRate = 0;
     this.turnFactor = Math.min(this.turnFactor, 0.3);
     this.travelSpeed = Math.min(this.travelSpeed, UTURN_SPEED);
     this.clearOptions();
@@ -311,22 +335,32 @@ export class RideController {
       const tr = this.transition;
       tr.t = Math.min(1, tr.t + dt / tr.duration);
       const u = easeInOut(tr.t);
-      // Quadratic Bézier through the junction node: a real curved turn.
+      // Cubic Hermite from the road being left to the one being taken: the
+      // curve starts along the old heading and ends along the new one, so the
+      // bike sweeps the junction instead of aiming at the node from the first
+      // frame and pivoting on it.
       const p0x = tr.fromX;
       const p0z = tr.fromZ;
-      const p1x = tr.nodeX;
-      const p1z = tr.nodeZ;
       const p2x = logical.x;
       const p2z = logical.z;
-      x = (1 - u) * (1 - u) * p0x + 2 * (1 - u) * u * p1x + u * u * p2x;
-      z = (1 - u) * (1 - u) * p0z + 2 * (1 - u) * u * p1z + u * u * p2z;
+      const chord = Math.hypot(p2x - p0x, p2z - p0z);
+      const handle = Math.max(0.4, Math.min(6, chord * 0.5));
+      // Bearings are compass angles: 0 is north (−Z), 90 east (+X).
+      const a0 = (tr.fromBearing * Math.PI) / 180;
+      const a1 = (logical.bearing * Math.PI) / 180;
+      const c1x = p0x + Math.sin(a0) * handle;
+      const c1z = p0z - Math.cos(a0) * handle;
+      const c2x = p2x - Math.sin(a1) * handle;
+      const c2z = p2z + Math.cos(a1) * handle;
+      const v = 1 - u;
+      x = v * v * v * p0x + 3 * v * v * u * c1x + 3 * v * u * u * c2x + u * u * u * p2x;
+      z = v * v * v * p0z + 3 * v * v * u * c1z + 3 * v * u * u * c2z + u * u * u * p2z;
       if (tr.t >= 1) this.transition = null;
     }
 
     // The rider faces the direction it actually travels in. Steering the visual
     // heading towards the smoothed road tangent made the bike slide sideways
     // through sharp turns and junction arcs, where the two directions differ.
-    const prevBearing = this.bearing;
     let turning = 0;
     if (this.uturn) {
       this.uturn.t += dt;
@@ -352,9 +386,15 @@ export class RideController {
     if (!this.uturn && Math.hypot(dx, dz) > 1e-4) {
       this.bearing = dampAngle(this.bearing, bearingXZ(dx, dz), 18, dt);
     }
-    // Lean out of the heading change rate.
-    this.bearingRate +=
-      ((this.bearing - prevBearing) / Math.max(dt, 1e-3) - this.bearingRate) * Math.min(1, dt * 5);
+    // The bank reads its own heading, much slower than the visible one: the
+    // visible heading follows the centreline point by point, and its rate
+    // spikes on the smallest lateral offset. Filtered twice, a wrinkle of the
+    // road never reaches the bike as a lean.
+    const prevLean = this.leanBearing;
+    this.leanBearing = dampAngle(this.leanBearing, this.bearing, LEAN_HEADING_RATE, dt);
+    const yaw =
+      (angleDiffDeg(this.leanBearing, prevLean) * Math.PI) / (180 * Math.max(dt, 1e-3));
+    this.leanRate = damp(this.leanRate, yaw, LEAN_YAW_RATE, dt);
 
     this.lastX = x;
     this.lastZ = z;
@@ -389,10 +429,17 @@ export class RideController {
     this.grade =
       this.slope.percent() ??
       (this.uturn ? this.roadGradeAlong() : this.hf.slope(x, z, this.bearing));
-    this.lean =
-      turning > 0
-        ? -0.34 * Math.sin(Math.PI * easeInOut(turning))
-        : clamp(this.bearingRate * this.travelSpeed * 0.045, -0.42, 0.42);
+    if (turning > 0) {
+      // A U-turn is a tight half-circle: keep its own progressive bank.
+      this.lean = -0.34 * Math.sin(Math.PI * easeInOut(turning));
+    } else {
+      const rate =
+        Math.abs(this.leanRate) > LEAN_DEADBAND
+          ? this.leanRate - Math.sign(this.leanRate) * LEAN_DEADBAND
+          : 0;
+      const speed = Math.max(0, this.travelSpeed);
+      this.lean = clamp(Math.atan((speed * rate) / GRAVITY), -MAX_LEAN, MAX_LEAN);
+    }
 
     return {
       x,
@@ -416,7 +463,6 @@ export class RideController {
       this.clearOptions();
       return;
     }
-    const nodePose = this.graph.pose(this.edge, this.edge.length, this.dir);
     const fromX = this.lastX;
     const fromZ = this.lastZ;
 
@@ -435,8 +481,6 @@ export class RideController {
     this.transition = {
       fromX,
       fromZ,
-      nodeX: nodePose.x,
-      nodeZ: nodePose.z,
       fromBearing: this.bearing,
       t: 0,
       duration: 0.45 + 0.5 * sharp,

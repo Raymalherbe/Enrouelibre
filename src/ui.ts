@@ -18,8 +18,8 @@ import { JerseyRecord } from './jersey';
 import { DEFAULT_RIDER, hrZones, RiderProfile } from './rider';
 import { buildWorkout, formatStepDuration, formatStepHeart, formatStepPower } from './workout';
 import {
+  deviceHour,
   EnvChoice,
-  solarHour,
   SeasonKind,
   SEASON_LABELS,
   SEASON_ORDER,
@@ -352,7 +352,12 @@ export class Ui {
   private envIcon = must('env-icon');
   private statHr = must('stat-hr');
   private stHr = must('st-hr');
-  private env: EnvChoice = { mode: 'live', weather: 'clear', season: 'summer', hour: 14 };
+  private env: EnvChoice = {
+    mode: 'live',
+    weather: 'clear',
+    season: 'summer',
+    hour: Math.round(deviceHour(new Date())) % 24,
+  };
   private lastHr: number | null = null;
   private sensors: Record<SensorKind, { state: HTMLElement; button: HTMLButtonElement }> = {
     trainer: {
@@ -1066,8 +1071,8 @@ export class Ui {
       this.emitEnvironment();
     });
     must('env-hour-now').addEventListener('click', () => {
-      // One tap: the hour of the ride becomes the solar hour of the place now.
-      this.env.hour = Math.round(solarHour(new Date(), this.pick?.lon ?? 0)) % 24;
+      // One tap: the ride takes the hour the device shows right now.
+      this.env.hour = Math.round(deviceHour(new Date())) % 24;
       this.renderEnv();
       this.emitEnvironment();
     });

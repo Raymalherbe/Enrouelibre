@@ -77,6 +77,52 @@ export function runCadenceChecks(): void {
   );
   expect(Math.abs(sensor.cadence) < 2, `les jambes tournent encore à l’arrêt (${sensor.cadence.toFixed(0)} rpm)`);
 
+  // A structured session counts with the app, not the pedals: a block keeps
+  // counting down at 0 rpm or 0 W, and only the pause stops it, so the minutes
+  // announced at the start are the minutes that really pass.
+  const clockStep: WorkoutStep = {
+    duration: 60,
+    power: null,
+    powerEnd: null,
+    cadence: null,
+    hr: null,
+    hrZone: null,
+    text: '',
+  };
+  const clockWorkout: Workout = {
+    name: 'Séance au repos',
+    steps: [clockStep],
+    duration: clockStep.duration,
+    ftp: null,
+  };
+  const clock = fresh();
+  const clockRunner = new WorkoutRunner(clockWorkout, clock, { announce: () => {} });
+  clockRunner.start();
+  clock.cadenceSource = 0;
+  clock.power = 0;
+  for (let i = 0; i < Math.round(10 / DT); i++) clockRunner.update(DT);
+  expect(
+    Math.abs(clockRunner.remaining - 50) < 0.2,
+    `le programme ne compte pas à 0 rpm / 0 W (${clockRunner.remaining.toFixed(1)} s restantes au lieu de 50)`,
+  );
+  clock.running = false;
+  for (let i = 0; i < Math.round(10 / DT); i++) clockRunner.update(DT);
+  expect(
+    Math.abs(clockRunner.remaining - 50) < 0.2,
+    `le programme compte pendant la pause (${clockRunner.remaining.toFixed(1)} s restantes au lieu de 50)`,
+  );
+  clock.running = true;
+  // The resume must restart from the frozen value: no second lost, no jump.
+  expect(
+    Math.abs(clockRunner.remaining - 50) < 0.2,
+    `le programme ne reprend pas à 50 s (${clockRunner.remaining.toFixed(1)} s restantes)`,
+  );
+  for (let i = 0; i < Math.round(5 / DT); i++) clockRunner.update(DT);
+  expect(
+    Math.abs(clockRunner.remaining - 45) < 0.2,
+    `après 5 s de reprise le programme devrait être à 45 s, pas à ${clockRunner.remaining.toFixed(1)} s`,
+  );
+
   // A trainer reporting cadence but no watts: the cranks turn, the bike does
   // not move, and that cadence is still the one shown.
   const trainer = fresh();
@@ -183,7 +229,7 @@ export function runCadenceChecks(): void {
   for (let i = 0; i < Math.round(12 / DT); i++) {
     bpm.cadenceDrives = cadenceDrivesRide(false, 80, bpmRunner.targetPower);
     bpm.update(DT, 0, 100);
-    bpmRunner.update(DT, true);
+    bpmRunner.update(DT);
   }
   expect(bpmRunner.targetPower === null, 'un bloc au bpm demande des watts');
   expect(
@@ -210,7 +256,7 @@ export function runCadenceChecks(): void {
   for (let i = 0; i < Math.round(12 / DT); i++) {
     watt.cadenceDrives = cadenceDrivesRide(false, 80, wattRunner.targetPower);
     watt.update(DT, 0, 100);
-    wattRunner.update(DT, true);
+    wattRunner.update(DT);
   }
   expect(
     !cadenceDrivesRide(false, 80, wattRunner.targetPower),
@@ -226,6 +272,6 @@ export function runCadenceChecks(): void {
   expect(!cadenceDrivesRide(false, null, null), 'sans capteur, les manivelles entraînent le vélo');
 
   console.log(
-    'cadence : OK (trainer prioritaire à l’affichage, capteur seul fait avancer, plus vite à 110 qu’à 80 rpm, plus lent en côte, arrêt en roue libre, capteur qui entraîne un bloc au bpm mais pas un bloc en watts, 12 braquets virtuels de 1,0 à 4,5)',
+    'cadence : OK (trainer prioritaire à l’affichage, capteur seul fait avancer, plus vite à 110 qu’à 80 rpm, plus lent en côte, arrêt en roue libre, programme qui compte à 0 rpm / 0 W et s’arrête à la pause, capteur qui entraîne un bloc au bpm mais pas un bloc en watts, 12 braquets virtuels de 1,0 à 4,5)',
   );
 }

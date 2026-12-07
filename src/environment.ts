@@ -45,11 +45,11 @@ export const SEASON_LABELS: Record<SeasonKind, string> = {
 };
 
 export interface EnvChoice {
-  /** `live` follows the real weather and the real hour at the place. */
+  /** `live` follows the real weather and the hour of the rider's device. */
   mode: 'live' | 'manual';
   weather: WeatherKind;
   season: SeasonKind;
-  /** Hour at the place, in solar time (0–24). */
+  /** Hour of the rider's device, in hours (0–24). */
   hour: number;
 }
 
@@ -134,12 +134,12 @@ export function dayOfYear(date: Date): number {
 }
 
 /**
- * Solar time at the place, in hours: the sun is at its highest at 12. It is
- * the hour the light follows, without asking a time-zone service.
+ * The hour on the rider's own clock, minutes included: what the phone or the
+ * watch says. The light follows it, so a 19:30 ride is the evening the rider
+ * actually lives in — not a solar hour an hour off in winter.
  */
-export function solarHour(date: Date, longitude: number): number {
-  const utc = date.getUTCHours() + date.getUTCMinutes() / 60 + date.getUTCSeconds() / 3600;
-  return (((utc + longitude / 15) % 24) + 24) % 24;
+export function deviceHour(date: Date): number {
+  return date.getHours() + date.getMinutes() / 60 + date.getSeconds() / 3600;
 }
 
 /** The season at that latitude: the southern hemisphere has it the other way. */

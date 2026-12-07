@@ -247,9 +247,10 @@ export interface WorkoutListener {
 }
 
 /**
- * Plays a workout against the ride: the clock runs with the pedals, the target
- * power of the current block drives the resistance, and the next block is
- * announced 10 seconds before the change, with a 3-2-1 countdown.
+ * Plays a workout against the ride: the clock runs with the ride and only a
+ * pause stops it, even at 0 rpm or 0 W; the target power of the current block
+ * drives the resistance, and the next block is announced 10 seconds before the
+ * change, with a 3-2-1 countdown.
  */
 export class WorkoutRunner {
   index = -1;
@@ -314,13 +315,13 @@ export class WorkoutRunner {
     else this.finish();
   }
 
-  /** Called every frame: paused pedals pause the program. */
-  update(dt: number, pedalling: boolean): void {
+  /** Called every frame: the clock runs with the ride, and a pause stops it. */
+  update(dt: number): void {
     if (!this.active || this.finished) return;
     const step = this.step;
     if (!step) return;
 
-    if (pedalling) {
+    if (this.physics.running) {
       this.remaining -= dt;
       this.applyTarget();
       // The next block is announced 10 s ahead; a very short block would only

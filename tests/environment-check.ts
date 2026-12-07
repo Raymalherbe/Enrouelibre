@@ -1,12 +1,12 @@
 // Checks for the environment chosen before leaving: the sun, the seasons, the
-// solar hour and the light each weather gives. Pure maths, no browser.
+// hour of the device and the light each weather gives. Pure maths, no browser.
 
 import {
   dayOfYear,
+  deviceHour,
   EnvChoice,
   resolveLook,
   seasonOf,
-  solarHour,
   sunPosition,
   weatherFromCode,
 } from '../src/environment';
@@ -50,10 +50,18 @@ export function runEnvironmentChecks(): void {
   expect(seasonOf(new Date(Date.UTC(2026, 9, 15)), 45) === 'autumn', 'octobre au nord');
   expect(seasonOf(new Date(Date.UTC(2026, 3, 15)), 45) === 'spring', 'avril au nord');
 
-  // The hour follows the place's longitude, not the phone's clock.
-  expect(Math.abs(solarHour(june, 0) - 12) < 0.01, `méridien : ${solarHour(june, 0)}`);
-  expect(Math.abs(solarHour(june, 15) - 13) < 0.01, `15° est : ${solarHour(june, 15)}`);
-  expect(Math.abs(solarHour(june, -75) - 7) < 0.01, `75° ouest : ${solarHour(june, -75)}`);
+  // The hour is the one on the rider's device, minutes included — not a solar
+  // hour that would disagree with the phone's clock.
+  const evening = new Date(2026, 5, 15, 19, 30, 0);
+  expect(
+    Math.abs(deviceHour(evening) - 19.5) < 1e-9,
+    `heure de l’appareil ${deviceHour(evening)} au lieu de 19,5`,
+  );
+  const afterMidnight = new Date(2026, 5, 16, 0, 15, 0);
+  expect(
+    Math.abs(deviceHour(afterMidnight) - 0.25) < 1e-9,
+    `heure de l’appareil ${deviceHour(afterMidnight)} au lieu de 0,25`,
+  );
 
   // Daylight, night and the weather actually change the sky and the light.
   const day = look('clear', 'summer', 12, june);
@@ -93,5 +101,5 @@ export function runEnvironmentChecks(): void {
   expect(weatherFromCode(95) === 'rain', 'code 95');
   expect(weatherFromCode(1) === 'clear', 'code 1');
 
-  console.log('ambiance : OK (soleil, saisons, heure du lieu, ciel et codes météo)');
+  console.log('ambiance : OK (soleil, saisons, heure de l’appareil, ciel et codes météo)');
 }
