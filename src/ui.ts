@@ -263,6 +263,8 @@ export interface UiHandlers {
   onIcuWeek(delta: number): void;
   onIcuToday(): void;
   onIcuLoad(event: IcuEvent): void;
+  /** Passer au bloc suivant, ou terminer la séance sur le dernier. */
+  onWorkoutSkip(): void;
   onWorkoutStop(): void;
 }
 
@@ -369,6 +371,7 @@ export class Ui {
   private workoutPanel = must('workout');
   private wkHeart = must('wk-heart');
   private wkName = must('wk-name');
+  private wkSkip = must<HTMLButtonElement>('wk-skip');
   private wkPos = must('wk-pos');
   private wkTarget = must('wk-target');
   private wkFill = must('wk-fill');
@@ -707,6 +710,7 @@ export class Ui {
     // Le panneau de simulation se replie : les panneaux de direction posés sur
     // les routes restent visibles, les réglages reviennent en touchant ⚙.
     this.simMore.addEventListener('click', () => this.toggleSimSettings());
+    this.wkSkip.addEventListener('click', () => this.handlers.onWorkoutSkip());
     must('wk-stop').addEventListener('click', () => this.handlers.onWorkoutStop());
 
     this.turnUturn.addEventListener('click', () => this.handlers.onUturn());
@@ -757,6 +761,14 @@ export class Ui {
     this.gearUp.disabled = gear >= count;
   }
 
+  /**
+   * La barre de simulation s'efface quand le matériel pilote le vélo : le
+   * braquet, lui, a son propre panneau et reste en place.
+   */
+  setSimVisible(visible: boolean): void {
+    this.sim.classList.toggle('hidden', !visible);
+  }
+
   setTargetMode(on: boolean): void {
     this.chkTarget.checked = on;
     this.simMode.textContent = on ? 'vitesse imposée' : 'puissance libre';
@@ -790,6 +802,10 @@ export class Ui {
     this.wkHeart.classList.toggle('hidden', !view.heart);
     this.wkTime.textContent = formatDuration(view.remaining);
     this.wkNext.textContent = view.next;
+    const last = view.index >= view.total;
+    const skipLabel = last ? 'Terminer l’entraînement' : 'Passer au bloc suivant';
+    this.wkSkip.title = skipLabel;
+    this.wkSkip.setAttribute('aria-label', skipLabel);
     const progress = Math.max(0, Math.min(1, view.progress));
     this.wkFill.style.width = `${Math.round(progress * 100)}%`;
   }

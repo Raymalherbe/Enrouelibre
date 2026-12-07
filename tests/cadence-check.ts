@@ -88,9 +88,9 @@ export function runCadenceChecks(): void {
     `cadence du trainer ignorée (${trainer.cadence.toFixed(0)} rpm)`,
   );
 
-  // Virtual shifting: twelve gears, calibrated on the middle one. Shifting up
-  // turns the legs slower at the same speed; with a crank sensor alone it asks
-  // for more watts at the same cadence, so the bike goes further.
+  // Virtual shifting: twelve gears, calibrated on the reference gear. Shifting
+  // up turns the legs slower at the same speed; with a crank sensor alone it
+  // asks for more watts at the same cadence, so the bike goes further.
   const geared = fresh();
   const neutral = geared.gear;
   expect(
@@ -127,6 +127,18 @@ export function runCadenceChecks(): void {
     `le petit braquet demande autant de watts (${Math.round(easy.telemetry().power)} vs ${Math.round(neutralPower)})`,
   );
 
+  // The same gear scales the brake of a connected home trainer: the middle
+  // ratio is neutral, the hardest resists more at the same speed.
+  expect(
+    Math.abs(geared.trainerResistanceFactor - 1) < 1e-9,
+    `braquet de référence : frein ×${geared.trainerResistanceFactor.toFixed(2)}`,
+  );
+  expect(
+    hard.trainerResistanceFactor > geared.trainerResistanceFactor &&
+      geared.trainerResistanceFactor > easy.trainerResistanceFactor,
+    `résistance du trainer : ${easy.trainerResistanceFactor.toFixed(2)} / ${geared.trainerResistanceFactor.toFixed(2)} / ${hard.trainerResistanceFactor.toFixed(2)}`,
+  );
+
   // Without any cadence sensor, the chosen gear is what turns the legs.
   const cadence = fresh();
   cadence.targetMode = true;
@@ -146,6 +158,6 @@ export function runCadenceChecks(): void {
   );
 
   console.log(
-    'cadence : OK (trainer prioritaire à l’affichage, capteur seul fait avancer, plus vite à 110 qu’à 80 rpm, plus lent en côte, arrêt en roue libre, 12 braquets virtuels)',
+    'cadence : OK (trainer prioritaire à l’affichage, capteur seul fait avancer, plus vite à 110 qu’à 80 rpm, plus lent en côte, arrêt en roue libre, 12 braquets virtuels de 1,0 à 4,5)',
   );
 }

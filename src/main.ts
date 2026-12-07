@@ -94,6 +94,7 @@ import {
 import { SensorKind, SummaryData, SummaryStat, SummaryWorkout, Ui, sideOf } from './ui';
 import {
   buildWorkout,
+  estimatedHeart,
   formatStepDuration,
   formatStepHeart,
   formatStepTarget,
@@ -243,6 +244,15 @@ function shiftGear(delta: number): void {
   ui.setGear(physics.gear, physics.gearCount);
 }
 
+/**
+ * La simulation s'efface dès qu'un home trainer ou un capteur de cadence pilote
+ * le vélo ; le braquet a son propre panneau et reste en bas à gauche.
+ */
+function syncSimPanel(): void {
+  const trainerLive = trainer.kind === 'ftms' && trainer.connected;
+  ui.setSimVisible(!(trainerLive || cadenceSensor.connected));
+}
+
 function boot(): void {
   ui = new Ui({
     onStart: (center, radius, inverted) => {
@@ -378,6 +388,7 @@ function boot(): void {
       void refreshIcu();
     },
     onIcuLoad: (event) => loadIcuWorkout(event),
+    onWorkoutSkip: () => skipWorkoutBlock(),
     onWorkoutStop: () => stopWorkout(),
   });
 
@@ -860,10 +871,20 @@ function loop(): void {
   if (trainer.kind === 'ftms' && trainer.connected) {
     const ftms = trainer as FtmsTrainer;
     // A workout block asks for a power: the trainer holds it (ERG) instead of
-    // following the slope, or it would fight the program.
+    // following the slope, or it would fight the program. Shifting does not
+    // change an ERG resistance: the trainer keeps the block's watts.
     const erg = workoutRunner?.targetPower ?? null;
     if (erg !== null) trainer.setTargetPower?.(erg);
-    else void ftms.setSimulation(pose.grade + physics.gradeOverride);
+    else {
+      // Free ride: the virtual gear scales the whole brake — slope, rolling and
+      // air — so a low gear really lightens a col and a high gear hardens it.
+      const resistance = physics.trainerResistanceFactor;
+      void ftms.setSimulation(
+        (pose.grade + physics.gradeOverride) * resistance,
+        0.004 * resistance,
+        0.51 * resistance,
+      );
+    }
   }
 
   // The photo hedge layer follows the rider: each scan covers the ground the
@@ -1280,18 +1301,44 @@ function stopWorkout(): void {
   ui.toast('Entraînement retiré : puissance libre.', 3000);
 }
 
+/** Le bouton ⏭ du panneau : bloc suivant, ou fin de la séance sur le dernier. */
+function skipWorkoutBlock(): void {
+  const runner = workoutRunner;
+  if (!runner || runner.finished) return;
+  runner.skip();
+  if (runner.finished) {
+    workoutRunner = null;
+    lastWorkoutPower = -1;
+    ui.showWorkout(false);
+    ui.toast('Entraînement terminé.', 3000);
+    return;
+  }
+  paintWorkout();
+  const step = runner.step;
+  ui.toast(
+    `Bloc ${runner.index + 1}/${runner.workout.steps.length}` +
+      (step ? ` · ${formatStepTarget(step)}` : ''),
+    1800,
+  );
+}
+
 /** Paint the current block, its target, the time left and the next block. */
 function paintWorkout(): void {
   const runner = workoutRunner;
   const step = runner?.step;
   if (!runner || !step) return;
   const next = runner.nextStep;
+  // La zone de FC à tenir est estimée pour chaque bloc en watts : le chiffre
+  // est marqué « ≈ », la montre suit la FC réelle à côté.
+  const heart =
+    formatStepHeart(step) ??
+    estimatedHeart(step, runner.workout.ftp ?? riderProfile.ftpW, riderProfile.fcMax);
   ui.paintWorkout({
     name: runner.workout.name,
     index: runner.index + 1,
     total: runner.workout.steps.length,
     target: formatStepTarget(step),
-    heart: formatStepHeart(step),
+    heart,
     remaining: runner.remaining,
     next: next
       ? `ensuite ${formatStepDuration(next.duration)} · ${formatStepTarget(next)}`
@@ -2077,6 +2124,7 @@ async function connectTrainer(): Promise<void> {
     ui.setSensorState('trainer', 'off', 'Non connecté');
     ui.setTrainerStatus('Home trainer déconnecté. Simulation locale active.');
     ui.toast('Home trainer déconnecté');
+    syncSimPanel();
     return;
   }
   const ftms = new FtmsTrainer();
@@ -2107,6 +2155,7 @@ async function connectTrainer(): Promise<void> {
     ui.setTrainerStatus(`Connexion impossible : ${message}. La simulation locale reste active.`);
     ui.toast('Connexion home trainer impossible');
   }
+  syncSimPanel();
 }
 
 // ---------------------------------------------------------------------------
@@ -2142,6 +2191,7 @@ async function toggleSensor(kind: SensorKind): Promise<void> {
     cadenceSensor.disconnect();
     sensorCadence = null;
     ui.setSensorState('cadence', 'off', 'Non connecté');
+    syncSimPanel();
     return;
   }
   ui.setSensorState('cadence', 'busy', 'Recherche…');
@@ -2153,6 +2203,7 @@ async function toggleSensor(kind: SensorKind): Promise<void> {
     ui.setSensorState('cadence', 'off', 'Non connecté');
     reportSensorError('Cadence', error);
   }
+  syncSimPanel();
 }
 
 function reportSensorError(label: string, error: unknown): void {

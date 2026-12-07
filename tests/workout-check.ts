@@ -8,6 +8,7 @@ import { RidePhysics } from '../src/physics';
 import {
   buildWorkout,
   describeStep,
+  estimatedHeart,
   formatStepDuration,
   formatStepHeart,
   formatStepPower,
@@ -118,6 +119,20 @@ export function runWorkoutChecks(): void {
     throw new Error('entraînement : watts et zone cardiaque ensemble mal affichés');
   }
 
+  // A power block, with no belt: its watts become an estimated heart band
+  // (80 % of 250 W = power zone 3 = 70–80 % of a 190 bpm max).
+  if (estimatedHeart(resolved, 250, 190) !== '≈ Z3 · 133–152 bpm estimé') {
+    throw new Error(
+      `entraînement : zone de FC estimée « ${estimatedHeart(resolved, 250, 190)} »`,
+    );
+  }
+  if (estimatedHeart(hrStep, 250, 190) !== null) {
+    throw new Error('entraînement : un bloc sans watts ne doit pas inventer de zone de FC');
+  }
+  if (estimatedHeart(warmup, null, 190) !== null || estimatedHeart(warmup, 250, null) !== null) {
+    throw new Error('entraînement : la zone de FC estimée exige FTP et FC max');
+  }
+
   // ---- Runner: clock, resistance, announcements ------------------------------
   const physics = new RidePhysics();
   physics.running = true;
@@ -171,6 +186,32 @@ export function runWorkoutChecks(): void {
   if (!runner.finished) throw new Error('entraînement : la séance ne se termine jamais');
   if (said[said.length - 1] !== 'Entraînement terminé. Bravo.') {
     throw new Error(`entraînement : fin annoncée « ${said[said.length - 1]} »`);
+  }
+
+  // Skipping: the next block starts at once, its resistance is applied, and
+  // skipping the last block ends the session.
+  const skipPhysics = new RidePhysics();
+  skipPhysics.running = true;
+  const skipSaid: string[] = [];
+  const skipper = new WorkoutRunner(workout, skipPhysics, {
+    announce: (text) => skipSaid.push(text),
+  });
+  skipper.start();
+  skipper.skip();
+  if (skipper.index !== 1 || skipper.remaining !== workout.steps[1].duration) {
+    throw new Error(
+      `entraînement : saut au bloc ${skipper.index + 1} (${skipper.remaining} s restantes)`,
+    );
+  }
+  if (skipPhysics.power !== 238) {
+    throw new Error(`entraînement : résistance ${skipPhysics.power} W après le saut`);
+  }
+  if (!skipSaid.some((line) => line.startsWith('Bloc 2 sur 9'))) {
+    throw new Error(`entraînement : bloc sauté non annoncé (${skipSaid.join(' | ')})`);
+  }
+  for (let i = 0; i < workout.steps.length && !skipper.finished; i++) skipper.skip();
+  if (!skipper.finished || !skipSaid.includes('Entraînement terminé. Bravo.')) {
+    throw new Error('entraînement : le dernier bloc sauté ne termine pas la séance');
   }
 
   console.log(

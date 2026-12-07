@@ -99,7 +99,7 @@ export class FtmsTrainer implements TrainerLink {
   private gatt: { disconnect(): void } | null = null;
   private listeners: Array<(s: TrainerSample) => void> = [];
   private status: Array<(s: string) => void> = [];
-  private lastSimulation = { grade: 0, at: 0 };
+  private lastSimulation = { grade: 0, crr: 0.004, cw: 0.51, at: 0 };
   private lastTarget = { watts: 0, at: 0 };
 
   private get bluetooth(): BluetoothLike | null {
@@ -161,10 +161,14 @@ export class FtmsTrainer implements TrainerLink {
   async setSimulation(gradePercent: number, crr = 0.004, cw = 0.51): Promise<void> {
     if (!this.controlPoint || !this.connected) return;
     const now = performance.now();
-    if (now - this.lastSimulation.at < 1000 && Math.abs(gradePercent - this.lastSimulation.grade) < 0.3) {
-      return;
-    }
-    this.lastSimulation = { grade: gradePercent, at: now };
+    // The grade is sent at most once a second unless it really moved; a gear
+    // change moves the brake coefficients at once, so a shift is felt now.
+    const sameBrake =
+      Math.abs(gradePercent - this.lastSimulation.grade) < 0.3 &&
+      Math.abs(crr - this.lastSimulation.crr) < 0.0002 &&
+      Math.abs(cw - this.lastSimulation.cw) < 0.01;
+    if (now - this.lastSimulation.at < 1000 && sameBrake) return;
+    this.lastSimulation = { grade: gradePercent, crr, cw, at: now };
     const buffer = new ArrayBuffer(7);
     const view = new DataView(buffer);
     view.setUint8(0, 0x11); // opcode

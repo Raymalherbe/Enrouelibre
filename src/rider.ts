@@ -130,8 +130,8 @@ export function bodyScale(profile: RiderProfile): number {
 
 /**
  * The five heart-rate zones, cut from the max heart rate on the usual 50 to
- * 100 % bands. They are shown in the Utilisateur tab; nothing else uses them
- * yet, so a stored max HR is enough.
+ * 100 % bands. They are shown in the Utilisateur tab and give the estimated
+ * heart target of a power block when no belt measures the real one.
  */
 export interface HrZone {
   name: string;

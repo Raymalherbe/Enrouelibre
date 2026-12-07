@@ -28,12 +28,12 @@ const CDA = 0.4;
 const RHO = 1.225;
 const DRIVE_EFFICIENCY = 0.97;
 /**
- * Virtual drivetrain: twelve ratios from the easiest gear to the hardest.
- * The middle one is the reference, so a ride that never shifts keeps the same
- * felt effort as before.
+ * Virtual drivetrain: twelve ratios from a 1:1 climbing gear to a 4.5 top gear.
+ * The eighth (2.54) is the reference, so a ride that never shifts keeps the same
+ * felt effort as before while the seven lower gears open the cols.
  */
-const GEAR_RATIOS = [1.9, 2.04, 2.2, 2.36, 2.54, 2.73, 2.93, 3.15, 3.39, 3.64, 3.91, 4.2];
-const DEFAULT_GEAR = 4;
+const GEAR_RATIOS = [1, 1.14, 1.31, 1.49, 1.7, 1.95, 2.22, 2.54, 2.93, 3.38, 3.9, 4.5];
+const DEFAULT_GEAR = 7;
 
 /**
  * Virtual watts from a crank alone, in W: a fit rider's curve (about 235 W at
@@ -151,6 +151,15 @@ export class RidePhysics {
   /** Le braquet de référence ne change pas l'effort d'une sortie sans braquet. */
   private get gearFactor(): number {
     return this.gearRatio / GEAR_RATIOS[DEFAULT_GEAR];
+  }
+
+  /**
+   * Facteur appliqué au frein du home trainer : 1 au braquet de référence,
+   * 0,39 au plus souple et 1,77 au plus dur. La pente simulée et les résistances
+   * de roulement et d'air suivent ce facteur : monter de braquet durcit le frein.
+   */
+  get trainerResistanceFactor(): number {
+    return this.gearFactor;
   }
 
   /** `gradePercent` is the real slope under the wheels; simulation adds an offset. */

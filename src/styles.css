@@ -416,7 +416,8 @@ button.icon {
 #sim {
   position: absolute;
   left: calc(10px + var(--safe-l));
-  bottom: calc(10px + var(--safe-b));
+  /* Le braquet occupe le bas à gauche : le panneau se pose juste au-dessus. */
+  bottom: calc(70px + var(--safe-b));
   width: min(320px, 46vw);
   padding: 10px 12px 12px;
 }
@@ -461,12 +462,24 @@ button.icon {
   letter-spacing: 0.06em;
 }
 
-/* Braquet virtuel : une ligne à part, visible même quand le panneau est replié. */
+/* Braquet virtuel : son propre panneau, en bas à gauche, hors de la barre de
+   simulation — il reste là quand un home trainer ou un capteur de cadence
+   remplace la simulation. */
+#gear {
+  position: absolute;
+  left: calc(10px + var(--safe-l));
+  bottom: calc(10px + var(--safe-b));
+  z-index: 26;
+  width: max-content;
+  max-width: calc(100vw - 20px - var(--safe-l) - var(--safe-r));
+  padding: 6px;
+}
+
 .sim-gear {
   display: flex;
   align-items: center;
   gap: 6px;
-  margin: 6px 0 0;
+  margin: 0;
 }
 
 .sim-gear .gear-title {
@@ -937,7 +950,10 @@ code {
   position: absolute;
   top: 50%;
   left: 50%;
-  transform: translate(-50%, -50%) rotate(-90deg);
+  /* Le message se lit droit dans le sens du téléphone tenu en portrait. */
+  transform: translate(-50%, -50%);
+  max-width: 82vw;
+  text-align: center;
   font-size: 12px;
   color: var(--dim);
   background: rgba(0, 0, 0, 0.6);
@@ -1888,9 +1904,13 @@ code {
 /* Écran étroit : une bande est réservée en bas pour les flèches, les panneaux
    de simulation et de carte remontent au-dessus. */
 @media (max-width: 1100px) {
-  #sim,
-  #map-panel {
+  #map-panel,
+  #gear {
     bottom: calc(78px + var(--safe-b));
+  }
+
+  #sim {
+    bottom: calc(138px + var(--safe-b));
   }
 
   #turns {

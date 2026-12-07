@@ -10,6 +10,7 @@
 import { clamp } from './geo';
 import { eventTitle, IcuEvent, IcuWorkoutStep } from './intervals';
 import { RidePhysics } from './physics';
+import { hrZones } from './rider';
 
 /** One block of the session, ready to ride. */
 export interface WorkoutStep {
@@ -171,6 +172,27 @@ export function formatStepHeart(step: WorkoutStep): string | null {
 }
 
 /**
+ * Heart-rate band estimated from a block's power, for a rider without a heart
+ * belt: the block's power zone (Coggan) is mapped onto the five 50–100 % FC max
+ * bands. Heat, fatigue and cadence move the real heart, so this is an estimate
+ * and the panel says so.
+ */
+export function estimatedHeart(
+  step: WorkoutStep,
+  ftp: number | null,
+  fcMax: number | null,
+): string | null {
+  if (step.power === null || ftp === null || fcMax === null || ftp <= 0) return null;
+  const end = step.powerEnd ?? step.power;
+  const percent = (((step.power + end) / 2) / ftp) * 100;
+  const zone =
+    percent <= 55 ? 1 : percent <= 75 ? 2 : percent <= 90 ? 3 : percent <= 105 ? 4 : 5;
+  const band = hrZones(fcMax)[zone - 1];
+  if (!band) return null;
+  return `≈ Z${zone} · ${band.low}–${band.high} bpm estimé`;
+}
+
+/**
  * The block's target as the ride panel shows it: watts when it asks for power,
  * the heart-rate zone when it asks only for the heart.
  */
@@ -279,6 +301,17 @@ export class WorkoutRunner {
 
   stop(): void {
     this.active = false;
+  }
+
+  /**
+   * Passer tout de suite au bloc suivant ; sur le dernier bloc, la séance se
+   * termine. Le bloc sauté reste dans le journal avec le temps réellement
+   * roulé, que le résumé affichera comme incomplet.
+   */
+  skip(): void {
+    if (!this.active || this.finished) return;
+    if (this.index + 1 < this.workout.steps.length) this.begin(this.index + 1);
+    else this.finish();
   }
 
   /** Called every frame: paused pedals pause the program. */

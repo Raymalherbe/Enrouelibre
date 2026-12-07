@@ -192,10 +192,16 @@ le changement. Pendant un entraînement, **la séance a la voix** : les annonces
 de carrefour, de parcours GPX et le rappel de vitesse se taisent tant que le
 programme est chargé, pour ne pas couper une consigne d'entraînement. Le programme est mis en pause avec les pédales. Pendant une
 séance, le mode « vitesse imposée » est désactivé : c'est la puissance du bloc
-qui commande la résistance (et, sur un home trainer FTMS, la cible ERG).
+qui commande la résistance (et, sur un home trainer FTMS, la cible ERG). Un
+bouton **⏭** passe immédiatement au bloc suivant, et termine la séance sur le
+dernier bloc ; le bloc écourté reste marqué comme incomplet dans le résumé.
 
 Sans matériel, la **barre de simulation** suffit : puissance → vitesse → distance,
 pente réelle prise en compte, cadence calculée par le **braquet virtuel** choisi.
+Un bloc en watts affiche aussi sa **zone de FC estimée** (`≈ Z3 · 133–152 bpm`),
+tirée du FTP et de la FC max : de quoi tenir la zone avec une montre, même sans
+ceinture connectée à l'app. C'est une estimation, que la chaleur et la fatigue
+peuvent décaler.
 
 Un **capteur de cadence seul** suffit à faire avancer le vélo : les watts sont
 déduits de la cadence (environ 235 W à 90 rpm, 104 W à 60), puis la pente, le
@@ -203,16 +209,23 @@ poids et l'air font le reste — plus vite on tourne les jambes, plus on avance,
 et la même cadence va moins vite en montée. Un **home trainer connecté** garde
 la priorité : sa cadence est celle affichée au HUD et celle des manivelles 3D,
 même si un capteur de manivelle est appairé en plus ; ce dernier ne sert qu'en
-secours, quand le trainer n'annonce pas de cadence.
+secours, quand le trainer n'annonce pas de cadence. Le **braquet virtuel**
+module le frein du home trainer : un braquet plus dur augmente la pente simulée
+et les résistances de roulement et d'air, un braquet plus souple les réduit.
+Pendant une séance en **ERG**, c'est la puissance cible du bloc qui tient la
+résistance, et le braquet ne la change pas.
 
-Le **braquet virtuel** (12 vitesses, affichées `5/12` dans la barre de
-simulation) se change avec **− / ＋** ou les **touches + et −**. Sans capteur de
+Le **braquet virtuel** (12 vitesses, de **1,0 à 4,5**, affichées `8/12` dans son
+panneau en bas à gauche) se change avec **− / ＋** ou les **touches + et −**. La barre de
+simulation s'efface dès qu'un home trainer ou un capteur de cadence est
+connecté ; le braquet, lui, reste en place. Sans capteur de
 cadence, il règle la cadence à la vitesse du moment : un grand braquet fait
 tourner les jambes plus lentement. Avec un **capteur de cadence seul**, il règle
 l'effort demandé à cadence donnée — monter de braquet pousse plus fort à la même
 cadence, donc plus vite. Un **home trainer** qui mesure puissance et cadence
 garde la main : ses chiffres restent ceux du vélo. Chaque balade repart au
-braquet du milieu.
+**braquet de référence (8/12, 2,54)** : le même effort qu'avant, avec sept
+braquets plus souples pour les cols et quatre plus durs pour la descente.
 
 Chaque chiffre du HUD porte **sa moyenne** en dessous (`moy.`), pondérée par le
 temps passé : une longue montée compte comme une longue montée, pas comme une
