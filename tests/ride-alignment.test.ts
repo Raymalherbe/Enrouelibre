@@ -36,6 +36,7 @@ import { runEnvironmentChecks } from './environment-check';
 import { runCadenceChecks } from './cadence-check';
 import { runAltitudeChecks } from './altitude-check';
 import { runLeanChecks } from './lean-check';
+import { runHedgeChecks } from './hedge-check';
 
 const PROJ = new LocalProjection(6.0303, 45.0553);
 const DT = 1 / 60;
@@ -1065,6 +1066,7 @@ runEnvironmentChecks();
 runCadenceChecks();
 runAltitudeChecks();
 runLeanChecks();
+runHedgeChecks();
 
 // A 90° corner drawn as a single OSM vertex makes the tangent jump in one
 // frame, so a couple of frames of lag is unavoidable there. What must never

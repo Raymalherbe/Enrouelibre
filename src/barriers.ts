@@ -23,6 +23,12 @@ export interface BarrierStyle {
   height: number;
   /** True for a `natural=tree_row` line, drawn as a lower hedge. */
   treeRow?: boolean;
+  /**
+   * Forces the untrimmed form (woody shoots above the crown) for this hedge.
+   * Left unset in the world: `hedgedetail.ts` leaves some stretches to grow
+   * out on its own, and `false` keeps a hedge clipped everywhere.
+   */
+  branchy?: boolean;
   /** Wall thickness (the volume is centred on the OSM line). */
   thickness: number;
   color: RGB;
@@ -43,7 +49,7 @@ export const TREE_CANOPY = 2.1;
 /** Base pushed this far into the ground, so a slope never opens a gap. */
 export const BARRIER_BURY = 0.5;
 
-const HEDGE: RGB = [0.17, 0.3, 0.15];
+const HEDGE: RGB = [0.15, 0.27, 0.12];
 const STONE: RGB = [0.56, 0.54, 0.5];
 const BRICK: RGB = [0.46, 0.32, 0.28];
 const FENCE: RGB = [0.58, 0.5, 0.4];
@@ -153,6 +159,23 @@ export function barrierStyleOf(tags: Record<string, string>): BarrierStyle | nul
     };
   }
   return null;
+}
+
+/**
+ * Give a hedgerow its own size. A bocage is not one trimmed box: a young hedge
+ * barely a metre high runs into a two-metre bramble, and the width follows. The
+ * variation is keyed on a point of the way, so one hedge keeps one section from
+ * end to end and the leaf tufts sit on the same crown as the volume.
+ */
+export function varyHedgeStyle(style: BarrierStyle, x: number, z: number): BarrierStyle {
+  if (style.kind !== 'hedge') return style;
+  const a = noise(x * 0.31 + 5.7, z * 0.27 - 9.3);
+  const b = noise(x * 0.73 - 11.1, z * 0.41 + 3.9);
+  return {
+    ...style,
+    height: style.height * (0.55 + a * 0.95),
+    thickness: style.thickness * (0.78 + b * 0.5),
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -424,25 +447,145 @@ function noise(x: number, z: number): number {
 }
 
 /**
+ * Height of a barrier's top at a point. Hedges get an irregular crown, so the
+ * volume does not end on a machined line; the foliage layer reads the same
+ * height and sits exactly on it.
+ */
+/** Smooth undulation of a hedge along its run: two long waves, so neither the
+ *  crown nor the silhouette ever follows a ruler. */
+function hedgeWave(x: number, z: number): number {
+  return (
+    Math.sin(x * 0.21 + z * 0.09) * 0.6 +
+    Math.sin(x * 0.07 - z * 0.23 + 1.7) * 0.4
+  );
+}
+
+export function barrierTop(
+  style: BarrierStyle,
+  ground: number,
+  x: number,
+  z: number,
+): number {
+  if (style.kind !== 'hedge') return ground + style.height;
+  const lump = 0.9 + hedgeWave(x, z) * 0.1 + (noise(x, z) - 0.5) * 0.1;
+  return ground + style.height * lump;
+}
+
+/**
+ * Cross-section of a hedge, from its foot on one side up over the crown and
+ * down to the other foot: `w` is a fraction of the half thickness, `h` a
+ * fraction of the height (negative: buried), `shade` a tone multiplier.
+ *
+ * The rounded flanks and the shaded foot are what stop the volume reading as a
+ * box: the faces catch a gradient of light and the silhouette is a ridge, not
+ * a wall with a lid.
+ */
+const HEDGE_PROFILE: ReadonlyArray<{ w: number; h: number; shade: number }> = [
+  { w: -0.9, h: -1, shade: 0.34 },
+  { w: -0.9, h: 0.04, shade: 0.44 },
+  { w: -0.86, h: 0.4, shade: 0.58 },
+  { w: -0.74, h: 0.7, shade: 0.76 },
+  { w: -0.5, h: 0.9, shade: 0.94 },
+  { w: -0.2, h: 0.99, shade: 1.04 },
+  { w: 0.2, h: 0.99, shade: 1.04 },
+  { w: 0.5, h: 0.9, shade: 0.94 },
+  { w: 0.74, h: 0.7, shade: 0.76 },
+  { w: 0.86, h: 0.4, shade: 0.58 },
+  { w: 0.9, h: 0.04, shade: 0.44 },
+  { w: 0.9, h: -1, shade: 0.34 },
+];
+
+/**
  * Extrude a barrier line into a closed volume that follows the terrain: the
- * base is buried, the top follows a per-sample height (hedges get a slight
- * irregular crown), and the thickness comes from the style.
+ * base is buried, the top follows a per-sample height (hedges get an irregular
+ * crown), and the thickness comes from the style. Walls and fences are boxes;
+ * a hedge is a lofted ridge (see HEDGE_PROFILE).
  */
 export function wallGeometry(
   pts: WorldPoint[],
   style: BarrierStyle,
   groundAt: (x: number, z: number) => number | null,
 ): BarrierMesh {
+  if (pts.length < 2) return { positions: [], colors: [] };
+  return style.kind === 'hedge'
+    ? hedgeVolume(pts, style, groundAt)
+    : boxVolume(pts, style, groundAt);
+}
+
+/** A hedge: one cross-section per sample, lofted along the line. */
+function hedgeVolume(
+  pts: WorldPoint[],
+  style: BarrierStyle,
+  groundAt: (x: number, z: number) => number | null,
+): BarrierMesh {
   const positions: number[] = [];
   const colors: number[] = [];
-  if (pts.length < 2) return { positions, colors };
+  const half = style.thickness / 2;
+  const [cr, cg, cb] = style.color;
+
+  const sections: Array<Array<{ x: number; y: number; z: number; shade: number }>> = [];
+  for (let i = 0; i < pts.length; i++) {
+    const p = pts[i];
+    const ground = groundAt(p.x, p.z);
+    if (ground === null) {
+      sections.push([]);
+      continue;
+    }
+    const top = barrierTop(style, ground, p.x, p.z);
+    const height = Math.max(0.2, top - ground);
+    const tan = tangentAt(pts, i);
+    const nx = -tan.z;
+    const nz = tan.x;
+    // The axis wanders a little and the thickness breathes: two runs of hedge
+    // never look like the same extrusion.
+    const shift = hedgeWave(p.x + 11.3, p.z - 7.1) * 0.045;
+    const width =
+      half * (0.9 + (hedgeWave(p.x * 1.7 - 4.2, p.z * 1.7 + 2.9) + 1) * 0.02);
+    const tint = 0.94 + noise(p.x + 3.3, p.z + 8.8) * 0.12;
+    sections.push(
+      HEDGE_PROFILE.map((q) => ({
+        x: p.x + nx * (shift + q.w * width),
+        y: q.h < 0 ? ground - BARRIER_BURY : ground + height * q.h,
+        z: p.z + nz * (shift + q.w * width),
+        shade: q.shade * tint,
+      })),
+    );
+  }
+
+  for (let i = 0; i < sections.length - 1; i++) {
+    const a = sections[i];
+    const b = sections[i + 1];
+    if (a.length === 0 || b.length === 0) continue;
+    for (let k = 0; k < a.length - 1; k++) {
+      const shade = (a[k].shade + b[k].shade + a[k + 1].shade + b[k + 1].shade) / 4;
+      const color: RGB = [
+        Math.min(1, cr * shade),
+        Math.min(1, cg * shade),
+        Math.min(1, cb * shade),
+      ];
+      // Outward winding: the profile runs from one flank over the crown to the
+      // other, so (a[k], b[k], b[k + 1], a[k + 1]) faces the road, not the pith.
+      quad(positions, colors, a[k], b[k], b[k + 1], a[k + 1], color);
+    }
+  }
+
+  return { positions, colors };
+}
+
+/** A wall or a fence: vertical faces and a flat top. */
+function boxVolume(
+  pts: WorldPoint[],
+  style: BarrierStyle,
+  groundAt: (x: number, z: number) => number | null,
+): BarrierMesh {
+  const positions: number[] = [];
+  const colors: number[] = [];
 
   const ground = pts.map((p) => groundAt(p.x, p.z));
   const top = pts.map((p, i) => {
     const g = ground[i];
     if (g === null) return null;
-    const wobble = style.kind === 'hedge' ? 0.86 + noise(p.x, p.z) * 0.28 : 1;
-    return g + style.height * wobble;
+    return barrierTop(style, g, p.x, p.z);
   });
 
   const half = style.thickness / 2;
@@ -475,13 +618,14 @@ export function wallGeometry(
     const rj0 = p(j, tanJ.z, -tanJ.x, baseJ);
     const rj1 = p(j, tanJ.z, -tanJ.x, tj);
 
-    // Slight per-segment tone so a long wall or hedge reads as built, not flat.
+    // Slight per-segment tone so a long wall reads as built, not flat.
     const shade = 0.92 + noise(pts[i].x, pts[i].z) * 0.16;
     const color: RGB = [r * shade, g * shade, b * shade];
 
-    quad(positions, colors, li0, li1, lj1, lj0, color);
-    quad(positions, colors, ri0, rj0, rj1, ri1, color);
-    quad(positions, colors, li1, ri1, rj1, lj1, color);
+    // Wound outwards: these normals are what light the faces.
+    quad(positions, colors, li0, lj0, lj1, li1, color);
+    quad(positions, colors, ri0, ri1, rj1, rj0, color);
+    quad(positions, colors, li1, lj1, rj1, ri1, color);
   }
 
   return { positions, colors };

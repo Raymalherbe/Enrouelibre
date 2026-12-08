@@ -11,6 +11,7 @@ import {
   cutAtRoadCrossings,
   JunctionDisc,
   treeOverRoad,
+  varyHedgeStyle,
   wallGeometry,
 } from './barriers';
 import { QualityPreset } from './config';
@@ -18,6 +19,7 @@ import { ROAD_EDGE } from './graph';
 import { HeightField } from './height';
 import { AreaPoly, LandCover, SURFACE } from './landcover';
 import { LocalProjection, WorldPoint } from './geo';
+import { buildHedgeDetail, HedgePiece, LeafClump } from './hedgedetail';
 import { RawWay, WorldData } from './osm';
 import { resamplePolyline } from './polyline';
 import { BuildingBox, cameraPoint, CAMERA_MARGIN, Point3 } from './occluders';
@@ -27,6 +29,19 @@ const CELL = 300;
 const CELLS_PER_FRAME = 4;
 /** Length of a barrier piece attached to one detail cell, in metres. */
 const BARRIER_CHUNK = 72;
+
+/**
+ * Five faceted greens, from deep shade to sunlit leaf. The clumps take the
+ * darker tones at the foot of the hedge and the lighter ones on the crown, so
+ * the volume reads as a mass lit from above instead of a flat wall.
+ */
+const HEDGE_TONES: RGB[] = [
+  [0.11, 0.2, 0.09],
+  [0.16, 0.29, 0.11],
+  [0.22, 0.38, 0.14],
+  [0.29, 0.46, 0.18],
+  [0.36, 0.53, 0.22],
+];
 
 interface BuildingItem {
   ring: WorldPoint[];
@@ -40,6 +55,10 @@ interface TreeItem {
   z: number;
   scale: number;
   conifer: boolean;
+  /** Planted by the photo hedge layer, removed with it. */
+  photo?: boolean;
+  /** A hedgerow tree: a clear trunk and a crown lifted above the lane. */
+  hedgerow?: boolean;
 }
 
 interface BarrierItem {
@@ -234,6 +253,28 @@ export class DetailLayer {
     metalness: 0.02,
     side: THREE.DoubleSide,
   });
+  /**
+   * Leaf tufts and woody stems, only around the rider (see hedgeLod). The
+   * tufts are thin leaf blades, so the material renders both faces and takes
+   * the per-leaf tint baked into the geometry.
+   */
+  private hedgeLeafMaterial = new THREE.MeshStandardMaterial({
+    color: 0xffffff,
+    roughness: 0.94,
+    metalness: 0,
+    vertexColors: true,
+    side: THREE.DoubleSide,
+  });
+  private stemMaterial = new THREE.MeshStandardMaterial({
+    color: 0x5f4735,
+    roughness: 1,
+    flatShading: true,
+  });
+  private stemGeometry = new THREE.CylinderGeometry(0.55, 1, 1, 4).translate(0, 0.5, 0);
+  private hedgeDetailGroup: THREE.Group | null = null;
+  private hedgeDetailX = Number.POSITIVE_INFINITY;
+  private hedgeDetailZ = Number.POSITIVE_INFINITY;
+  private hedgeDetailDirty = true;
   private waterMaterial = new THREE.MeshStandardMaterial({
     color: 0x2d5f76,
     roughness: 0.12,
@@ -243,10 +284,29 @@ export class DetailLayer {
   });
   private trunkGeometry = new THREE.CylinderGeometry(0.11, 0.19, 1.7, 5).translate(0, 0.85, 0);
   private leafGeometry = new THREE.IcosahedronGeometry(1, 0);
+  /**
+   * Three tufts of small leaves, so a hedge does not repeat one sprig, plus a
+   * leaf spray for the tips of the untrimmed hedges' shoots (variant 3).
+   */
+  private clumpGeometries = [
+    ...[1, 2, 3].map((seed) => leafClumpGeometry(seed)),
+    leafSprayGeometry(41),
+  ];
+  /** Branches and leaf tufts for the hedgerow tree crowns. */
+  private hedgeCrown = hedgeCrownGeometry(37);
   private coniferGeometry = new THREE.ConeGeometry(1, 3, 6).translate(0, 1.5, 0);
   private trunkMaterial = new THREE.MeshStandardMaterial({ color: 0x4a3628, roughness: 1 });
   private leafMaterial = new THREE.MeshStandardMaterial({ color: 0x2f4a24, roughness: 0.95 });
   private coniferMaterial = new THREE.MeshStandardMaterial({ color: 0x243c22, roughness: 0.95 });
+  /** Hedgerow crowns: bark and leaf colours are baked into the geometry. */
+  private hedgeTreeMaterial = new THREE.MeshStandardMaterial({
+    color: 0xffffff,
+    roughness: 0.95,
+    vertexColors: true,
+    side: THREE.DoubleSide,
+    emissive: 0x0d1408,
+    emissiveIntensity: 0.7,
+  });
 
   constructor(
     private hf: HeightField,
@@ -259,6 +319,8 @@ export class DetailLayer {
 
   setQuality(quality: QualityPreset): void {
     this.quality = quality;
+    // The foliage radius and density change with the preset: rebuild it.
+    this.hedgeDetailDirty = true;
   }
 
   /**
@@ -269,6 +331,7 @@ export class DetailLayer {
     const autumn = new THREE.Color(0xb0662a);
     const snowy = new THREE.Color(0x8f9ea6);
     this.leafMaterial.color.set(0x2f4a24).lerp(autumn, Math.min(1, leaf));
+    this.hedgeTreeMaterial.color.set(0xffffff).lerp(autumn, Math.min(0.6, leaf));
     this.coniferMaterial.color.set(0x243c22).lerp(snowy, Math.min(1, snow * 0.45));
   }
 
@@ -288,6 +351,8 @@ export class DetailLayer {
     this.data.clear();
     this.boxesByCell.clear();
     this.boxCache = null;
+    this.clearHedgeDetail();
+    this.hedgeDetailDirty = true;
 
     const cellOf = (x: number, z: number) => `${Math.floor(x / CELL)},${Math.floor(z / CELL)}`;
     const ensure = (key: string): CellData => {
@@ -450,10 +515,17 @@ export class DetailLayer {
     if (ways.length === 0) return touched;
 
     for (const way of ways) {
-      const style = barrierStyleOf(way.tags);
-      if (!style) continue;
+      const base = barrierStyleOf(way.tags);
+      if (!base) continue;
       if (way.coords.length < 2) continue;
       const raw = way.coords.map((c) => proj.toWorld(c.lon, c.lat));
+      // Hedgerows are not all one size: a young low hedge runs into an old
+      // two-metre bramble. A surveyed height tag wins; the photo layer's 1.8 m
+      // is only a nominal default.
+      const surveyed =
+        Number.isFinite(Number.parseFloat(way.tags.height ?? '')) &&
+        way.tags.bocage !== 'photo';
+      const style = surveyed ? base : varyHedgeStyle(base, raw[0].x, raw[0].z);
       const line = clampToRoadside(resamplePolyline(raw, 3), roads);
       if (line.length < 2) continue;
 
@@ -484,6 +556,7 @@ export class DetailLayer {
               if (photo) item.photo = true;
               data.barriers.push(item);
               touched.add(key);
+              this.plantHedgeTrees(data, chunk, photo, touched, roads);
             }
           }
           start = i;
@@ -492,6 +565,55 @@ export class DetailLayer {
       }
     }
     return touched;
+  }
+
+  /**
+   * Occasionally a tree rises out of a hedge: the bocage is not a clipped box,
+   * it is a line of shrubs with oaks and ashes in it. The trunk stands in the
+   * hedge line and the crown is lifted (see `addTrees`), so a tree beside the
+   * lane overhangs it high above the rider instead of blocking the view.
+   */
+  private plantHedgeTrees(
+    data: CellData,
+    chunk: WorldPoint[],
+    photo: boolean,
+    touched: Set<string>,
+    roads: ReturnType<typeof buildRoadIndex>,
+  ): void {
+    if (chunk.length < 2) return;
+    let run = 0;
+    for (let i = 1; i < chunk.length; i++) {
+      const a = chunk[i - 1];
+      const b = chunk[i];
+      run += Math.hypot(b.x - a.x, b.z - a.z);
+      if (run < 60) continue;
+      run = 0;
+      // Not every stretch grows one: a hedge is mostly shrubs.
+      if (hash(b.x, b.z, 61) > 0.62) continue;
+      // Stand the trunk on the field side of the hedge, never in the lane.
+      let x = b.x;
+      let z = b.z;
+      const road = roads.nearest(x, z);
+      if (road && road.dist < 12) {
+        const dx = x - road.x;
+        const dz = z - road.z;
+        const len = Math.hypot(dx, dz) || 1;
+        x += (dx / len) * 0.8;
+        z += (dz / len) * 0.8;
+      }
+      const key = `${Math.floor(x / CELL)},${Math.floor(z / CELL)}`;
+      const item: TreeItem = {
+        x,
+        z,
+        scale: 1.5 + hash(b.x, b.z, 67) * 0.6,
+        conifer: false,
+        hedgerow: true,
+      };
+      if (photo) item.photo = true;
+      this.cellData(key).trees.push(item);
+      // The tree may land in the next cell: rebuild that one too.
+      touched.add(key);
+    }
   }
 
   /**
@@ -506,6 +628,7 @@ export class DetailLayer {
       const cell = this.cells.get(key);
       if (cell) this.removeCell(key, cell);
     }
+    this.hedgeDetailDirty = true;
     return touched.size;
   }
 
@@ -516,10 +639,12 @@ export class DetailLayer {
       const data = this.data.get(key);
       if (!data) continue;
       data.barriers = data.barriers.filter((item) => !item.photo);
+      data.trees = data.trees.filter((item) => !item.photo);
       const cell = this.cells.get(key);
       if (cell) this.removeCell(key, cell);
     }
     this.photoCells.clear();
+    this.hedgeDetailDirty = true;
   }
 
   update(px: number, pz: number): void {
@@ -559,6 +684,134 @@ export class DetailLayer {
       started++;
       void this.buildCell(key);
     }
+
+    this.updateHedgeDetail(px, pz);
+  }
+
+  /**
+   * Foliage LOD: leaf clumps and stems are only built within a radius around
+   * the rider, with a density and a budget per quality preset. The prismatic
+   * hedge volumes stay in the streamed cells and carry the view beyond.
+   */
+  private hedgeLod(): { radius: number; spacing: number; maxClumps: number } {
+    if (this.quality.id === 'low') return { radius: 250, spacing: 1.5, maxClumps: 12000 };
+    if (this.quality.id === 'medium') return { radius: 330, spacing: 1.05, maxClumps: 18000 };
+    return { radius: 420, spacing: 0.8, maxClumps: 26000 };
+  }
+
+  private updateHedgeDetail(px: number, pz: number): void {
+    const lod = this.hedgeLod();
+    const move = lod.radius * 0.4;
+    if (
+      !this.hedgeDetailDirty &&
+      Math.hypot(px - this.hedgeDetailX, pz - this.hedgeDetailZ) < move
+    ) {
+      return;
+    }
+    this.hedgeDetailDirty = false;
+    this.hedgeDetailX = px;
+    this.hedgeDetailZ = pz;
+    this.clearHedgeDetail();
+
+    const pieces: HedgePiece[] = [];
+    for (const data of this.data.values()) {
+      for (const item of data.barriers) {
+        if (item.style.kind !== 'hedge') continue;
+        const mid = item.pts[Math.floor(item.pts.length / 2)];
+        if (Math.hypot(mid.x - px, mid.z - pz) > lod.radius + BARRIER_CHUNK) continue;
+        pieces.push(item);
+      }
+    }
+    if (pieces.length === 0) return;
+
+    const detail = buildHedgeDetail(
+      pieces,
+      { x: px, z: pz },
+      lod.radius,
+      lod.spacing,
+      (x, z) => this.hf.groundAt(x, z),
+      lod.maxClumps,
+      Math.round(lod.maxClumps / 3),
+    );
+    if (detail.clumps.length === 0 && detail.stems.length === 0) return;
+
+    const group = new THREE.Group();
+    group.name = 'hedge-detail';
+
+    if (detail.clumps.length > 0) {
+      const groups: LeafClump[][] = this.clumpGeometries.map(() => []);
+      for (const clump of detail.clumps) {
+        groups[clump.variant % groups.length].push(clump);
+      }
+      const matrix = new THREE.Matrix4();
+      const quaternion = new THREE.Quaternion();
+      const position = new THREE.Vector3();
+      const scale = new THREE.Vector3();
+      const colour = new THREE.Color();
+      groups.forEach((items, variant) => {
+        if (items.length === 0) return;
+        const clumps = new THREE.InstancedMesh(
+          this.clumpGeometries[variant],
+          this.hedgeLeafMaterial,
+          items.length,
+        );
+        items.forEach((clump, index) => {
+          position.set(clump.x, clump.y, clump.z);
+          quaternion.setFromEuler(
+            new THREE.Euler(clump.tiltX, clump.yaw, clump.tiltZ, 'YXZ'),
+          );
+          scale.set(clump.sx, clump.sy, clump.sz);
+          matrix.compose(position, quaternion, scale);
+          clumps.setMatrixAt(index, matrix);
+          const tone = HEDGE_TONES[clump.tone % HEDGE_TONES.length];
+          colour.setRGB(tone[0], tone[1], tone[2]);
+          clumps.setColorAt(index, colour);
+        });
+        clumps.instanceMatrix.needsUpdate = true;
+        if (clumps.instanceColor) clumps.instanceColor.needsUpdate = true;
+        clumps.castShadow = this.quality.shadows;
+        clumps.name = `hedge-leaves-${variant}`;
+        group.add(clumps);
+      });
+    }
+
+    if (detail.stems.length > 0) {
+      const stems = new THREE.InstancedMesh(
+        this.stemGeometry,
+        this.stemMaterial,
+        detail.stems.length,
+      );
+      const matrix = new THREE.Matrix4();
+      const quaternion = new THREE.Quaternion();
+      const position = new THREE.Vector3();
+      const scale = new THREE.Vector3();
+      const up = new THREE.Vector3(0, 1, 0);
+      const direction = new THREE.Vector3();
+      detail.stems.forEach((stem, index) => {
+        direction.set(stem.dx, stem.dy, stem.dz).normalize();
+        quaternion.setFromUnitVectors(up, direction);
+        position.set(stem.x, stem.y, stem.z);
+        scale.set(stem.radius, stem.height, stem.radius);
+        matrix.compose(position, quaternion, scale);
+        stems.setMatrixAt(index, matrix);
+      });
+      stems.instanceMatrix.needsUpdate = true;
+      stems.castShadow = this.quality.shadows;
+      stems.name = 'hedge-stems';
+      group.add(stems);
+    }
+
+    this.group.add(group);
+    this.hedgeDetailGroup = group;
+  }
+
+  private clearHedgeDetail(): void {
+    if (!this.hedgeDetailGroup) return;
+    this.group.remove(this.hedgeDetailGroup);
+    this.hedgeDetailGroup.traverse((obj) => {
+      if (obj instanceof THREE.InstancedMesh) obj.dispose();
+    });
+    this.hedgeDetailGroup = null;
   }
 
   private async buildCell(key: string): Promise<void> {
@@ -837,11 +1090,13 @@ export class DetailLayer {
   private addTrees(group: THREE.Group, trees: TreeItem[]): void {
     if (trees.length === 0) return;
     const broadleaf: Array<{ item: TreeItem; y: number }> = [];
+    const hedgerow: Array<{ item: TreeItem; y: number }> = [];
     const conifer: Array<{ item: TreeItem; y: number }> = [];
     for (const t of trees) {
       const h = this.hf.groundAt(t.x, t.z);
       if (h === null) continue;
-      (t.conifer ? conifer : broadleaf).push({ item: t, y: h });
+      if (t.hedgerow) hedgerow.push({ item: t, y: h });
+      else (t.conifer ? conifer : broadleaf).push({ item: t, y: h });
     }
 
     const make = (
@@ -856,21 +1111,47 @@ export class DetailLayer {
       const color = new THREE.Color();
       items.forEach(({ item: t, y }, i) => {
         const rot = hash(t.x, t.z, 5) * Math.PI * 2;
+        const quaternion = new THREE.Quaternion().setFromEuler(new THREE.Euler(0, rot, 0));
         const s = t.scale;
-        matrix.compose(
-          new THREE.Vector3(t.x, y, t.z),
-          new THREE.Quaternion().setFromEuler(new THREE.Euler(0, rot, 0)),
-          new THREE.Vector3(s, s, s),
+        if (t.hedgerow) {
+          // A hedgerow tree: a clear trunk out of the hedge, and a crown high
+          // enough that its overhang clears the rider's head over the lane.
+          const thick = 0.8 + s * 0.06;
+          matrix.compose(
+            new THREE.Vector3(t.x, y, t.z),
+            quaternion,
+            new THREE.Vector3(thick, (2.4 * s) / 1.7, thick),
+          );
+          trunk.setMatrixAt(i, matrix);
+          const crown = 1.15 * s;
+          matrix.compose(
+            new THREE.Vector3(t.x, y + 2.4 * s, t.z),
+            quaternion,
+            new THREE.Vector3(crown, crown, crown),
+          );
+          canopy.setMatrixAt(i, matrix);
+        } else {
+          matrix.compose(
+            new THREE.Vector3(t.x, y, t.z),
+            quaternion,
+            new THREE.Vector3(s, s, s),
+          );
+          trunk.setMatrixAt(i, matrix);
+          const cScale = new THREE.Vector3(s * 2.1, s * (t.conifer ? 2.6 : 2.0), s * 2.1);
+          matrix.compose(
+            new THREE.Vector3(t.x, y + (t.conifer ? 1.1 * s : 2.2 * s), t.z),
+            quaternion,
+            cScale,
+          );
+          canopy.setMatrixAt(i, matrix);
+        }
+        // A hedgerow crown keeps its lighter material green instead of being
+        // multiplied down to near-black; the tint stays a subtle variation.
+        color.setHSL(
+          0.26 + hash(t.x, t.z, 31) * 0.08,
+          t.hedgerow ? 0.25 : 0.35,
+          t.hedgerow ? 0.86 + hash(t.x, t.z, 41) * 0.1 : 0.16 + hash(t.x, t.z, 41) * 0.1,
         );
-        trunk.setMatrixAt(i, matrix);
-        const cScale = new THREE.Vector3(s * 2.1, s * (t.conifer ? 2.6 : 2.0), s * 2.1);
-        matrix.compose(
-          new THREE.Vector3(t.x, y + (t.conifer ? 1.1 * s : 2.2 * s), t.z),
-          new THREE.Quaternion().setFromEuler(new THREE.Euler(0, rot, 0)),
-          cScale,
-        );
-        canopy.setMatrixAt(i, matrix);
-        color.setHSL(0.26 + hash(t.x, t.z, 31) * 0.08, 0.35, 0.16 + hash(t.x, t.z, 41) * 0.1);
         canopy.setColorAt(i, color);
       });
       trunk.instanceMatrix.needsUpdate = true;
@@ -882,6 +1163,7 @@ export class DetailLayer {
     };
 
     make(broadleaf, this.leafGeometry, this.leafMaterial);
+    make(hedgerow, this.hedgeCrown, this.hedgeTreeMaterial);
     make(conifer, this.coniferGeometry, this.coniferMaterial);
   }
 
@@ -896,6 +1178,8 @@ export class DetailLayer {
   }
 
   clear(): void {
+    this.clearHedgeDetail();
+    this.hedgeDetailDirty = true;
     for (const [key, cell] of this.cells) this.removeCell(key, cell);
     this.cells.clear();
     this.building.clear();
@@ -942,7 +1226,13 @@ export class DetailLayer {
     this.coniferGeometry.dispose();
     this.trunkMaterial.dispose();
     this.leafMaterial.dispose();
+    this.hedgeTreeMaterial.dispose();
+    this.hedgeCrown.dispose();
     this.coniferMaterial.dispose();
+    this.hedgeLeafMaterial.dispose();
+    this.stemMaterial.dispose();
+    this.stemGeometry.dispose();
+    for (const geometry of this.clumpGeometries) geometry.dispose();
   }
 
   get loadedCells(): number {
@@ -966,6 +1256,352 @@ function insideRing(x: number, z: number, ring: WorldPoint[]): boolean {
     if (zi > z !== zj > z && x < ((xj - xi) * (z - zi)) / (zj - zi) + xi) inside = !inside;
   }
   return inside;
+}
+
+/**
+ * A tuft of small leaves rather than a ball: a small dark core fills the mass,
+ * then twenty single-triangle blades grow out of it in mixed directions, each
+ * with its own roll, length and width. The core stops the hedge volume showing
+ * between the leaves; one triangle per blade buys twice as many leaves as the
+ * old folded leaf for two thirds of its triangles.
+ */
+function leafClumpGeometry(seed: number): THREE.BufferGeometry {
+  const positions: number[] = [];
+  const colours: number[] = [];
+
+  // Core: a crumpled octahedron, shaded from its centre so it reads as the
+  // inside of the tuft; it fills the mass that a pure leaf spray left empty.
+  const core = new THREE.OctahedronGeometry(0.76, 0);
+  const coreAttr = core.getAttribute('position') as THREE.BufferAttribute;
+  for (let i = 0; i < coreAttr.count; i++) {
+    const x = coreAttr.getX(i);
+    const y = coreAttr.getY(i);
+    const z = coreAttr.getZ(i);
+    const k = 0.82 + hash(x * 7.1, z * 5.3, seed) * 0.3;
+    const ky = 0.8 + hash(y * 3.7 + seed, x * 4.1 - seed) * 0.4;
+    positions.push(x * k, y * ky, z * k);
+    // The core sits in its own shade: the surface then reads as leaves over a
+    // dark inside, not as a pale ball glimpsed between them.
+    const tint = 0.64 + hash(x * 2.7 + seed, z * 6.1, 17) * 0.12;
+    colours.push(tint, tint, tint);
+  }
+  const coreCount = coreAttr.count;
+  core.dispose();
+
+  const leaves = 20;
+  for (let i = 0; i < leaves; i++) {
+    // A point on the core, then an unrelated direction: blending the two makes
+    // some blades stand out and others lie across the mass, instead of every
+    // tip pointing away from the centre like a flower head.
+    const ua = hash(i * 3.17 + seed * 1.7, i * 7.31 - seed, seed);
+    const ub = hash(i * 5.71 - seed, i * 2.93 + seed * 2.3, seed + 3);
+    const uc = hash(i * 1.37 + seed, i * 4.19 + seed, seed + 7);
+    const uy = ua * 2 - 1;
+    const ur = Math.sqrt(Math.max(0, 1 - uy * uy));
+    const uphi = ub * Math.PI * 2;
+    const ax = ur * Math.cos(uphi);
+    const ay = uy;
+    const az = ur * Math.sin(uphi);
+
+    const va = hash(i * 8.41 + seed * 1.3, i * 3.73 - seed, seed + 11);
+    const vb = hash(i * 2.27 - seed, i * 6.13 + seed, seed + 13);
+    const vy = va * 2 - 1;
+    const vr = Math.sqrt(Math.max(0, 1 - vy * vy));
+    const vphi = vb * Math.PI * 2;
+    const vx = vr * Math.cos(vphi);
+    const vz = vr * Math.sin(vphi);
+
+    const mix = 0.3 + uc * 0.5;
+    let dirX = ax * (1 - mix) + vx * mix;
+    let dirY = ay * (1 - mix) + vy * mix;
+    let dirZ = az * (1 - mix) + vz * mix;
+    const dirLen = Math.hypot(dirX, dirY, dirZ) || 1;
+    dirX /= dirLen;
+    dirY /= dirLen;
+    dirZ /= dirLen;
+
+    // A free roll around the blade: crossing the blade with a reference axis
+    // gives its side, and the bend then curves the tip to one side or the other.
+    const refY = Math.abs(dirY) > 0.92 ? 0 : 1;
+    const refX = refY === 0 ? 1 : 0;
+    let sideX = -dirZ * refY;
+    let sideY = dirZ * refX;
+    let sideZ = dirX * refY - dirY * refX;
+    const sideLen = Math.hypot(sideX, sideY, sideZ) || 1;
+    sideX /= sideLen;
+    sideY /= sideLen;
+    sideZ /= sideLen;
+
+    // Small blades, many of them: the root sits just inside the core and the tip
+    // always clears it, so every triangle spends its area on visible foliage.
+    const root = 0.52 + uc * 0.18;
+    const len = 0.26 + ua * 0.22;
+    const width = 0.045 + ub * 0.055;
+    const bend = (hash(i * 4.7 + seed, i * 9.1 - seed, seed + 17) - 0.5) * width * 0.9;
+    const bx = dirX * root;
+    const by = dirY * root;
+    const bz = dirZ * root;
+    const tx = bx + dirX * len + sideX * bend;
+    const ty = by + dirY * len + sideY * bend;
+    const tz = bz + dirZ * len + sideZ * bend;
+    const mx = bx + dirX * len * 0.42;
+    const my = by + dirY * len * 0.42;
+    const mz = bz + dirZ * len * 0.42;
+    const wx = mx + sideX * width;
+    const wy = my + sideY * width;
+    const wz = mz + sideZ * width;
+    // One triangle per blade, two faces through the material: half the
+    // triangles of the old folded leaf, for a finer and denser tuft.
+    positions.push(bx, by, bz, wx, wy, wz, tx, ty, tz);
+    // Leaf-level tint: a tuft of identical greens reads plastic.
+    const tint = 0.8 + hash(i * 9.7 + seed, i * 3.1 - seed, 13) * 0.18;
+    for (let v = 0; v < 3; v++) colours.push(tint, tint, tint);
+  }
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geometry.setAttribute('color', new THREE.Float32BufferAttribute(colours, 3));
+  geometry.computeVertexNormals();
+  // Smooth normals on the core (the leaves keep their per-face normals).
+  const normals = geometry.getAttribute('normal') as THREE.BufferAttribute;
+  for (let i = 0; i < coreCount; i++) {
+    const x = positions[i * 3];
+    const y = positions[i * 3 + 1];
+    const z = positions[i * 3 + 2];
+    const len = Math.hypot(x, y, z) || 1;
+    normals.setXYZ(i, x / len, y / len, z / len);
+  }
+  geometry.computeBoundingSphere();
+  return geometry;
+}
+
+/**
+ * A spray of leaves for the tips of the hedge shoots. Unlike the clump, its
+ * core is tiny: the thirty single-triangle blades carry the silhouette, so at
+ * the size a branch tip needs it reads as foliage rather than a faceted ball.
+ */
+function leafSprayGeometry(seed: number): THREE.BufferGeometry {
+  const positions: number[] = [];
+  const colours: number[] = [];
+
+  // A small dark heart, only to stop sky showing through the middle.
+  const core = new THREE.OctahedronGeometry(0.3, 0);
+  const coreAttr = core.getAttribute('position') as THREE.BufferAttribute;
+  for (let i = 0; i < coreAttr.count; i++) {
+    const x = coreAttr.getX(i);
+    const y = coreAttr.getY(i);
+    const z = coreAttr.getZ(i);
+    const k = 0.8 + hash(x * 6.3, z * 4.7, seed) * 0.4;
+    positions.push(x * k, y * k, z * k);
+    const tint = 0.56 + hash(x * 3.1 + seed, z * 5.9, 17) * 0.12;
+    colours.push(tint, tint, tint);
+  }
+  const coreCount = coreAttr.count;
+  core.dispose();
+
+  const leaves = 42;
+  for (let i = 0; i < leaves; i++) {
+    // Even spread over the sphere, wobbled: the spray keeps leaves in the
+    // silhouette from any side instead of showing a bare axis.
+    const ua = hash(i * 3.17 + seed * 1.7, i * 7.31 - seed, seed + 1);
+    const ub = hash(i * 5.71 - seed, i * 2.93 + seed * 2.3, seed + 3);
+    const uy = 1 - (2 * (i + 0.5)) / leaves;
+    const ur = Math.sqrt(Math.max(0, 1 - uy * uy));
+    const phi = i * Math.PI * (3 - Math.sqrt(5)) + (ub - 0.5) * 0.7;
+    let dirX = ur * Math.cos(phi);
+    let dirY = uy + (ua - 0.55) * 0.35;
+    let dirZ = ur * Math.sin(phi);
+    const dirLen = Math.hypot(dirX, dirY, dirZ) || 1;
+    dirX /= dirLen;
+    dirY /= dirLen;
+    dirZ /= dirLen;
+
+    // A second, unrelated direction: blending it in makes some blades lie
+    // across the spray instead of every one pointing outwards like a star.
+    const va = hash(i * 2.27 - seed, i * 6.13 + seed, seed + 5);
+    const vb = hash(i * 8.41 + seed * 1.3, i * 3.73 - seed, seed + 7);
+    const vy = va * 2 - 1;
+    const vr = Math.sqrt(Math.max(0, 1 - vy * vy));
+    const vphi = vb * Math.PI * 2;
+    const vx = vr * Math.cos(vphi);
+    const vz = vr * Math.sin(vphi);
+    const mix = 0.25 + ua * 0.3;
+    dirX = dirX * (1 - mix) + vx * mix;
+    dirY = dirY * (1 - mix) + vy * mix;
+    dirZ = dirZ * (1 - mix) + vz * mix;
+    const mixLen = Math.hypot(dirX, dirY, dirZ) || 1;
+    dirX /= mixLen;
+    dirY /= mixLen;
+    dirZ /= mixLen;
+
+    // A side across the blade, so the triangle has width and can bend.
+    const refY = Math.abs(dirY) > 0.92 ? 0 : 1;
+    const refX = refY === 0 ? 1 : 0;
+    let sideX = -dirZ * refY;
+    let sideY = dirZ * refX;
+    let sideZ = dirX * refY - dirY * refX;
+    const sideLen = Math.hypot(sideX, sideY, sideZ) || 1;
+    sideX /= sideLen;
+    sideY /= sideLen;
+    sideZ /= sideLen;
+
+    // Longer and wider than the clump's blades: at this scale the leaves must
+    // read one by one, not as another crushed ball.
+    const root = 0.08 + ua * 0.1;
+    const len = 0.5 + ub * 0.4;
+    const width = 0.12 + ua * 0.09;
+    const bend = (hash(i * 4.7 + seed, i * 9.1 - seed, seed + 19) - 0.5) * width * 1.4;
+    const bx = dirX * root;
+    const by = dirY * root;
+    const bz = dirZ * root;
+    const tx = bx + dirX * len + sideX * bend;
+    const ty = by + dirY * len + sideY * bend;
+    const tz = bz + dirZ * len + sideZ * bend;
+    const mx = bx + dirX * len * 0.45;
+    const my = by + dirY * len * 0.45;
+    const mz = bz + dirZ * len * 0.45;
+    const wx = mx + sideX * width;
+    const wy = my + sideY * width;
+    const wz = mz + sideZ * width;
+    positions.push(bx, by, bz, wx, wy, wz, tx, ty, tz);
+    const tint = 0.82 + hash(i * 9.7 + seed, i * 3.1 - seed, 23) * 0.18;
+    for (let v = 0; v < 3; v++) colours.push(tint, tint, tint);
+  }
+
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geometry.setAttribute('color', new THREE.Float32BufferAttribute(colours, 3));
+  geometry.computeVertexNormals();
+  // Smooth normals on the core (the blades keep their per-face normals).
+  const normals = geometry.getAttribute('normal') as THREE.BufferAttribute;
+  for (let i = 0; i < coreCount; i++) {
+    const x = positions[i * 3];
+    const y = positions[i * 3 + 1];
+    const z = positions[i * 3 + 2];
+    const len = Math.hypot(x, y, z) || 1;
+    normals.setXYZ(i, x / len, y / len, z / len);
+  }
+  geometry.computeBoundingSphere();
+  return geometry;
+}
+
+/** Append a tapered branch from `base` to `tip` to a merged crown. */
+function mergeBranch(
+  positions: number[],
+  colours: number[],
+  base: THREE.Vector3,
+  tip: THREE.Vector3,
+  colour: RGB,
+): void {
+  const direction = new THREE.Vector3().subVectors(tip, base);
+  const length = direction.length() || 1;
+  const branch = new THREE.CylinderGeometry(0.035, 0.075, 1, 4, 1, true);
+  branch.scale(1, length, 1);
+  branch.applyQuaternion(
+    new THREE.Quaternion().setFromUnitVectors(
+      new THREE.Vector3(0, 1, 0),
+      direction.normalize(),
+    ),
+  );
+  branch.translate((base.x + tip.x) / 2, (base.y + tip.y) / 2, (base.z + tip.z) / 2);
+  const attribute = branch.getAttribute('position');
+  for (let i = 0; i < attribute.count; i++) {
+    positions.push(attribute.getX(i), attribute.getY(i), attribute.getZ(i));
+    colours.push(colour[0], colour[1], colour[2]);
+  }
+  branch.dispose();
+}
+
+/** Append a scaled, turned and tinted leaf tuft to a merged crown. */
+function mergeLeafTuft(
+  positions: number[],
+  colours: number[],
+  tuft: THREE.BufferGeometry,
+  x: number,
+  y: number,
+  z: number,
+  scale: number,
+  yaw: number,
+  colour: RGB,
+): void {
+  const attribute = tuft.getAttribute('position');
+  const tint = tuft.getAttribute('color');
+  const cos = Math.cos(yaw);
+  const sin = Math.sin(yaw);
+  for (let i = 0; i < attribute.count; i++) {
+    const px = attribute.getX(i) * scale;
+    const py = attribute.getY(i) * scale;
+    const pz = attribute.getZ(i) * scale;
+    positions.push(x + px * cos - pz * sin, y + py, z + px * sin + pz * cos);
+    const k = tint ? tint.getX(i) : 1;
+    colours.push(colour[0] * k, colour[1] * k, colour[2] * k);
+  }
+}
+
+/**
+ * Crown of a hedgerow tree: five woody branches fan out of the trunk top, each
+ * ending in a tuft of small leaves, with one tuft on the leader. A broken
+ * silhouette with the branches showing reads as a tree from below, where the
+ * single faceted ball it replaces read as a dark polygon.
+ */
+function hedgeCrownGeometry(seed: number): THREE.BufferGeometry {
+  const positions: number[] = [];
+  const colours: number[] = [];
+  const bark: RGB = [0.3, 0.21, 0.13];
+  const leaf: RGB = [0.34, 0.52, 0.2];
+
+  const tips: Array<{ x: number; y: number; z: number; scale: number }> = [];
+  const branches = 5;
+  for (let i = 0; i < branches; i++) {
+    const yaw = (i / branches) * Math.PI * 2 + hash(i * 4.7 + seed, i * 2.3, seed + 5) * 0.8;
+    const lean = 0.45 + hash(i * 3.1 - seed, i * 7.9, seed + 9) * 0.3;
+    const len = 0.75 + hash(i * 5.3 + seed, i * 6.1, seed + 13) * 0.4;
+    const base = new THREE.Vector3(0, -0.18, 0);
+    const tip = new THREE.Vector3(
+      Math.sin(lean) * Math.cos(yaw) * len,
+      base.y + Math.cos(lean) * len,
+      Math.sin(lean) * Math.sin(yaw) * len,
+    );
+    mergeBranch(positions, colours, base, tip, bark);
+    // Two tufts per branch, one at the tip and a smaller one halfway out, so
+    // the crown is full of leaves instead of five long fronds.
+    tips.push({
+      x: tip.x,
+      y: tip.y,
+      z: tip.z,
+      scale: 0.36 + hash(i * 8.3, i * 1.9 + seed, seed + 17) * 0.12,
+    });
+    tips.push({
+      x: base.x + (tip.x - base.x) * 0.55,
+      y: base.y + (tip.y - base.y) * 0.55,
+      z: base.z + (tip.z - base.z) * 0.55,
+      scale: 0.24 + hash(i * 2.9 + seed, i * 7.1 + seed, seed + 23) * 0.08,
+    });
+  }
+  tips.push({ x: 0, y: 0.72, z: 0, scale: 0.38 });
+  tips.push({ x: 0, y: 0.4, z: 0, scale: 0.3 });
+
+  for (let i = 0; i < tips.length; i++) {
+    const tuft = leafClumpGeometry(seed * 7 + i * 3);
+    mergeLeafTuft(
+      positions,
+      colours,
+      tuft,
+      tips[i].x,
+      tips[i].y,
+      tips[i].z,
+      tips[i].scale,
+      hash(i * 6.7 + seed, i * 9.3, seed + 19) * Math.PI * 2,
+      leaf,
+    );
+    tuft.dispose();
+  }
+
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geometry.setAttribute('color', new THREE.Float32BufferAttribute(colours, 3));
+  geometry.computeVertexNormals();
+  geometry.computeBoundingSphere();
+  return geometry;
 }
 
 /** OSM rings have no guaranteed winding; walls need counter-clockwise order. */
