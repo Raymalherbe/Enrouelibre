@@ -206,8 +206,10 @@ function makeMaterials(profile: RiderProfile): CyclistMaterials {
     }),
     hair: new THREE.MeshStandardMaterial({ color: hex(profile.hairColour), roughness: 0.92 }),
     beard: new THREE.MeshStandardMaterial({ color: hex(profile.beardColour), roughness: 0.92 }),
-    black: new THREE.MeshStandardMaterial({ color: 0x14171c, roughness: 0.42, metalness: 0.4 }),
-    tape: new THREE.MeshStandardMaterial({ color: 0x101318, roughness: 0.95, metalness: 0.02 }),
+    black: new THREE.MeshStandardMaterial({ color: 0x20242b, roughness: 0.34, metalness: 0.5 }),
+    // Bar tape: dark, but with a sheen, or the bar reads as a flat silhouette
+    // from the handlebar camera.
+    tape: new THREE.MeshStandardMaterial({ color: 0x2b313a, roughness: 0.5, metalness: 0.06 }),
     chain: new THREE.MeshStandardMaterial({ color: 0x9099a3, roughness: 0.42, metalness: 0.6 }),
   };
 }
@@ -563,52 +565,83 @@ function makeHandlebar(materials: CyclistMaterials): THREE.Group {
   // Black bar tape on the tops, either side of the stem clamp, and on the
   // drops: the bar itself is only bare at the clamp.
   for (const side of [-1, 1]) {
-    const top = new THREE.Mesh(new THREE.CylinderGeometry(0.0165, 0.0165, 0.15, 10), materials.tape);
+    const top = new THREE.Mesh(new THREE.CylinderGeometry(0.0165, 0.0165, 0.15, 18), materials.tape);
     top.rotation.z = Math.PI / 2;
-    top.position.copy(HANDLEBAR).add(new THREE.Vector3(side * 0.112, 0, 0));
+    top.position.copy(HANDLEBAR).add(new THREE.Vector3(side * 0.095, 0, 0));
     bar.add(top);
   }
-  const clamp = new THREE.Mesh(new THREE.CylinderGeometry(0.019, 0.019, 0.07, 12), materials.black);
+  const clamp = new THREE.Mesh(new THREE.CylinderGeometry(0.019, 0.019, 0.07, 18), materials.black);
   clamp.rotation.z = Math.PI / 2;
   clamp.position.copy(HANDLEBAR);
   bar.add(clamp);
 
   // Out-front GPS mount with its head unit, ahead of the clamp.
+  // Out-front GPS mount with its head unit. The head tilts up towards the
+  // rider, so its screen reads in the handlebar view.
   const mount = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.012, 0.07), materials.black);
   mount.position.set(0, HANDLEBAR.y + 0.013, HANDLEBAR.z - 0.055);
+  const head = new THREE.Group();
+  head.position.set(0, HANDLEBAR.y + 0.03, HANDLEBAR.z - 0.115);
+  head.rotation.x = 0.32;
   const unit = new THREE.Mesh(new THREE.BoxGeometry(0.062, 0.024, 0.088), materials.black);
-  unit.position.set(0, HANDLEBAR.y + 0.03, HANDLEBAR.z - 0.115);
-  unit.rotation.x = -0.1;
-  const screen = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.0025, 0.072), materials.glasses);
-  screen.position.set(0, HANDLEBAR.y + 0.042, HANDLEBAR.z - 0.113);
-  screen.rotation.x = -0.1;
-  bar.add(mount, unit, screen);
+  // The screen is a flat picture: the ride paints the numbers on it.
+  const screen = new THREE.Mesh(
+    new THREE.PlaneGeometry(0.056, 0.08),
+    new THREE.MeshBasicMaterial({ color: '#0b0f14', toneMapped: false }),
+  );
+  screen.name = 'gps-screen';
+  screen.position.set(0, 0.0125, 0);
+  // Flat on the head, the top of the picture away from the rider: a page on a
+  // table reads with its top at the far edge.
+  screen.rotation.set(-Math.PI / 2, 0, 0);
+  head.add(unit, screen);
+  bar.add(mount, head);
 
   for (const side of [-1, 1]) {
+    // The drop starts on the bar's own axis, inside its end: the old start, a
+    // little behind, left a hole between the bar and the hood. It also stays
+    // inside the hands, so no end sticks out past the gloves.
     const points = [
-      new THREE.Vector3(side * 0.198, HANDLEBAR.y, HANDLEBAR.z + 0.03),
-      new THREE.Vector3(side * 0.203, HANDLEBAR.y - 0.004, HANDLEBAR.z - 0.03),
-      new THREE.Vector3(side * 0.205, HANDLEBAR.y - 0.055, HANDLEBAR.z - 0.085),
-      new THREE.Vector3(side * 0.2, HANDLEBAR.y - 0.12, HANDLEBAR.z - 0.1),
-      new THREE.Vector3(side * 0.195, HANDLEBAR.y - 0.17, HANDLEBAR.z - 0.05),
-      new THREE.Vector3(side * 0.19, HANDLEBAR.y - 0.185, HANDLEBAR.z + 0.02),
+      new THREE.Vector3(side * 0.168, HANDLEBAR.y, HANDLEBAR.z),
+      new THREE.Vector3(side * 0.172, HANDLEBAR.y - 0.005, HANDLEBAR.z - 0.05),
+      new THREE.Vector3(side * 0.172, HANDLEBAR.y - 0.06, HANDLEBAR.z - 0.09),
+      new THREE.Vector3(side * 0.168, HANDLEBAR.y - 0.12, HANDLEBAR.z - 0.1),
+      new THREE.Vector3(side * 0.162, HANDLEBAR.y - 0.17, HANDLEBAR.z - 0.05),
+      new THREE.Vector3(side * 0.158, HANDLEBAR.y - 0.185, HANDLEBAR.z + 0.02),
     ];
     const curve = new THREE.CatmullRomCurve3(points);
-    bar.add(new THREE.Mesh(new THREE.TubeGeometry(curve, 22, 0.0135, 8, false), materials.tape));
+    // Smooth enough to hold up a few centimetres from the handlebar camera.
+    bar.add(new THREE.Mesh(new THREE.TubeGeometry(curve, 40, 0.0135, 14, false), materials.tape));
+    // The free end of the drop is capped: an open tube seen end-on shows its
+    // rim as a pair of sharp fins. The other end is inside the bar.
+    const plug = new THREE.Mesh(new THREE.SphereGeometry(0.0135, 14, 10), materials.tape);
+    plug.position.copy(points[points.length - 1]);
+    bar.add(plug);
 
-    // Hoods and brake levers, where the hands actually rest.
-    const hood = new THREE.Mesh(new THREE.BoxGeometry(0.036, 0.032, 0.1), materials.tape);
-    hood.position.set(side * 0.198, HANDLEBAR.y + 0.028, HANDLEBAR.z - 0.05);
+    // Hoods and brake levers, where the hands actually rest. A rounded hood
+    // and a curved lever blade: hard boxes read as broken shapes from close by.
+    const hood = new THREE.Mesh(new THREE.CapsuleGeometry(0.017, 0.07, 8, 20), materials.tape);
+    hood.rotation.x = Math.PI / 2;
+    // The hood sits on the bar: a hood raised above it left a hole of daylight
+    // between the two, right under the hand.
+    hood.scale.set(1.1, 1, 0.9);
+    hood.position.set(side * 0.176, HANDLEBAR.y + 0.031, HANDLEBAR.z - 0.05);
     bar.add(hood);
-    const lever = tube(
-      new THREE.Vector3(side * 0.2, HANDLEBAR.y - 0.02, HANDLEBAR.z - 0.09),
-      new THREE.Vector3(side * 0.2, HANDLEBAR.y - 0.1, HANDLEBAR.z - 0.12),
-      0.006,
-      0.005,
+    // The blade starts inside the hood, or a gap would show under the hand.
+    const leverCurve = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(side * 0.18, HANDLEBAR.y + 0.045, HANDLEBAR.z - 0.075),
+      new THREE.Vector3(side * 0.183, HANDLEBAR.y - 0.02, HANDLEBAR.z - 0.095),
+      new THREE.Vector3(side * 0.182, HANDLEBAR.y - 0.085, HANDLEBAR.z - 0.11),
+    ]);
+    const lever = new THREE.Mesh(
+      new THREE.TubeGeometry(leverCurve, 20, 0.0065, 12, false),
       materials.black,
-      6,
     );
-    bar.add(lever);
+    const leverTip = new THREE.Mesh(new THREE.SphereGeometry(0.0065, 10, 8), materials.black);
+    leverTip.position.copy(leverCurve.getPoint(1));
+    bar.add(lever, leverTip);
+
+
   }
   return bar;
 }
@@ -632,6 +665,11 @@ export class Cyclist {
   private profile: RiderProfile;
   private pitchGroup = new THREE.Group();
   private leanGroup = new THREE.Group();
+  /** The bar computer's screen: painted with the ride's numbers, built lazily. */
+  private barScreenMaterial: THREE.MeshBasicMaterial | null = null;
+  private barScreenCanvas: HTMLCanvasElement | null = null;
+  private barScreenTexture: THREE.CanvasTexture | null = null;
+  private barScreenAt = 0;
   private rearWheel: THREE.Group;
   private frontWheel: THREE.Group;
   private crank = new THREE.Group();
@@ -809,7 +847,10 @@ export class Cyclist {
     this.leanGroup.add(saddle);
 
     // --- Cockpit ---------------------------------------------------------
-    this.leanGroup.add(makeHandlebar(materials));
+    const bar = makeHandlebar(materials);
+    this.leanGroup.add(bar);
+    const screen = bar.getObjectByName('gps-screen') as THREE.Mesh | undefined;
+    this.barScreenMaterial = (screen?.material as THREE.MeshBasicMaterial) ?? null;
     this.leanGroup.add(tube(HEAD_TUBE_TOP, HANDLEBAR, 0.015, 0.014, materials.black));
 
     // --- Drivetrain ------------------------------------------------------
@@ -1194,7 +1235,7 @@ export class Cyclist {
       const shoulderSide = shoulderJoint
         .clone()
         .add(new THREE.Vector3(side * 0.118 * scale, -0.005, 0.012));
-      const hand = new THREE.Vector3(side * 0.19, HANDLEBAR.y + 0.045, HANDLEBAR.z - 0.055);
+      const hand = new THREE.Vector3(side * 0.172, HANDLEBAR.y + 0.05, HANDLEBAR.z - 0.055);
       const elbow = shoulderSide
         .clone()
         .lerp(hand, 0.52)
@@ -1217,8 +1258,10 @@ export class Cyclist {
       setLimb(foreArm, elbow, hand);
       const joint = ball(0.036 * thickness, materials.skin);
       joint.position.copy(elbow);
-      const glove = ball(0.038, materials.shorts);
-      glove.scale.set(1, 0.8, 1.3);
+      // A fist on the hood, not a ball: a wide glove stuck out past the bar and
+      // left a hole of daylight under its outer edge.
+      const glove = ball(0.03, materials.shorts);
+      glove.scale.set(1, 0.8, 1.25);
       glove.position.copy(hand);
       this.leanGroup.add(sleeve, upperArm, foreArm, joint, glove);
       this.arms.push({
@@ -1411,6 +1454,51 @@ export class Cyclist {
     this.head.add(holder);
     this.glassesHolder = holder;
     this.paintHead(this.profile);
+  }
+
+  /**
+   * The bar computer's screen: speed, power, cadence and distance, painted on a
+   * canvas twice a second. The canvas is built on the first call, so the model
+   * itself still builds without a document (headless checks, preview).
+   */
+  setBarData(speedKmh: number, power: number, cadence: number, distanceKm: number): void {
+    const material = this.barScreenMaterial;
+    if (!material) return;
+    const now = performance.now();
+    if (this.barScreenTexture && now - this.barScreenAt < 500) return;
+    this.barScreenAt = now;
+    if (!this.barScreenCanvas) {
+      const canvas = document.createElement('canvas');
+      canvas.width = 256;
+      canvas.height = 384;
+      const texture = new THREE.CanvasTexture(canvas);
+      texture.colorSpace = THREE.SRGBColorSpace;
+      texture.anisotropy = 4;
+      this.barScreenCanvas = canvas;
+      this.barScreenTexture = texture;
+      material.map = texture;
+      material.color.set('#ffffff');
+      material.needsUpdate = true;
+    }
+    const ctx = this.barScreenCanvas.getContext('2d');
+    if (!ctx || !this.barScreenTexture) return;
+    ctx.fillStyle = '#0b0f14';
+    ctx.fillRect(0, 0, 256, 384);
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = '#8ba0b4';
+    ctx.font = '600 28px system-ui, sans-serif';
+    ctx.fillText(`${distanceKm.toFixed(2).replace('.', ',')} km`, 128, 38);
+    ctx.fillStyle = '#c6ff5f';
+    ctx.font = 'bold 140px system-ui, sans-serif';
+    ctx.fillText(String(Math.round(speedKmh)), 128, 162);
+    ctx.fillStyle = '#eaf3ea';
+    ctx.font = '600 32px system-ui, sans-serif';
+    ctx.fillText('km/h', 128, 250);
+    ctx.font = 'bold 38px system-ui, sans-serif';
+    ctx.fillText(`${Math.round(power)} W`, 64, 328);
+    ctx.fillText(`${Math.round(cadence)} rpm`, 190, 328);
+    this.barScreenTexture.needsUpdate = true;
   }
 
   /**

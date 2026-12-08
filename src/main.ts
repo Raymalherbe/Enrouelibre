@@ -469,6 +469,12 @@ function boot(): void {
   scene.setView(cameraPrefs.view);
   ui.setCameraValues(cameraPrefs);
   ui.setCameraView(cameraPrefs.view);
+  // A pinch that reaches the other view updates the settings and says so.
+  scene.onViewChange = (view) => {
+    useCameraView(view);
+    ui.setCameraView(view);
+    ui.toast(view === 'handlebar' ? 'Vue guidon' : 'Vue poursuite', 1400);
+  };
   ui.setEnvironment(envChoice);
   if (envChoice.mode === 'live') void applyLiveEnvironment();
   else applyChosenEnvironment(envChoice);

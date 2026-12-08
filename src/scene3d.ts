@@ -40,13 +40,17 @@ export interface CameraSettings {
 export type CameraView = 'chase' | 'handlebar';
 
 /**
- * Handlebar camera: above the clamp, just ahead of it, and looking down the
- * road at 10°. The rider's body is behind it, so the road ahead stays clear.
+ * Handlebar camera: above the bar and a little behind it, looking down at 15°.
+ * The tops of the bar and the hands on the hoods stay at the bottom of the
+ * frame, and the road ahead keeps the rest of it.
  */
-const BAR_EYE_HEIGHT = 1.07;
-const BAR_EYE_AHEAD = 0.46;
+const BAR_EYE_HEIGHT = 1.16;
+const BAR_EYE_AHEAD = 0.1;
 const BAR_LOOK_AHEAD = 30;
-const BAR_PITCH = (10 * Math.PI) / 180;
+const BAR_PITCH = (15 * Math.PI) / 180;
+/** The chase camera keeps walls out; the bar view needs the near arms in view. */
+const CHASE_NEAR = 0.25;
+const BAR_NEAR = 0.05;
 
 interface WorldRefs {
   graph: RoadGraph;
@@ -103,8 +107,13 @@ export class Scene3D {
   private tilt = 0;
   private zoomWanted = 1;
   private zoom = 1;
+  /** Speed shown on the bar computer, smoothed from the distance covered. */
+  private barSpeed = 0;
+  private barDistance = 0;
   /** The view chosen: the chase camera, or the one from the handlebar. */
   private view: CameraView = 'chase';
+  /** Told when a pinch changes the view, so the settings and the HUD follow. */
+  onViewChange: ((view: CameraView) => void) | null = null;
 
   constructor(canvas: HTMLCanvasElement, quality: QualityPreset) {
     this.quality = quality;
@@ -472,6 +481,16 @@ export class Scene3D {
       pose.cadence,
     );
 
+    // Bar computer: the speed comes from the distance really covered, so it
+    // follows the physics without a second speed source.
+    const moved = this.lastDistance - this.barDistance;
+    this.barDistance = this.lastDistance;
+    if (dt > 0.001) {
+      const kmh = Math.max(0, Math.min(120, (moved / dt) * 3.6));
+      this.barSpeed += (kmh - this.barSpeed) * Math.min(1, dt * 4);
+    }
+    this.cyclist.setBarData(this.barSpeed, pose.power, pose.cadence, this.lastDistance / 1000);
+
     this.shadowPlane.position.set(pose.x, y, pose.z);
     this.shadowPlane.rotation.z = (-pose.bearing * Math.PI) / 180;
     const groundForShadow = this.world?.hf.at(pose.x, pose.z) ?? pose.altitude;
@@ -611,7 +630,7 @@ export class Scene3D {
     }
 
     this.camera.lookAt(this.camLook);
-    this.applyFov();
+    this.applyLens(CHASE_NEAR);
   }
 
   /**
@@ -623,7 +642,9 @@ export class Scene3D {
     const rad = (pose.bearing * Math.PI) / 180;
     const fx = Math.sin(rad);
     const fz = -Math.cos(rad);
-    const eyeY = pose.altitude + BAR_EYE_HEIGHT;
+    // The bike stands on the road ribbon, which lies ROAD_LIFT above the DEM:
+    // the eye takes the same lift, or it would sit at the height of the bar.
+    const eyeY = pose.altitude + ROAD_LIFT + BAR_EYE_HEIGHT;
     const eyeX = pose.x + fx * BAR_EYE_AHEAD;
     const eyeZ = pose.z + fz * BAR_EYE_AHEAD;
     this.camera.position.set(eyeX, eyeY, eyeZ);
@@ -634,16 +655,23 @@ export class Scene3D {
     );
     this.camera.lookAt(this.camLook);
     this.camInitialised = true;
-    // The bar view keeps the field of view the rider chose.
-    this.applyFov();
+    // The bar view keeps the field of view the rider chose, and its near plane
+    // must not cut the forearms: they pass within a few centimetres of the eye.
+    this.applyLens(BAR_NEAR);
   }
 
-  /** The field of view of the settings, on the camera. */
-  private applyFov(): void {
+  /** The field of view of the settings and the near plane, on the camera. */
+  private applyLens(near: number): void {
+    let changed = false;
     if (Math.abs(this.camera.fov - this.settings.fov) > 0.05) {
       this.camera.fov = this.settings.fov;
-      this.camera.updateProjectionMatrix();
+      changed = true;
     }
+    if (this.camera.near !== near) {
+      this.camera.near = near;
+      changed = true;
+    }
+    if (changed) this.camera.updateProjectionMatrix();
   }
 
   /**
@@ -685,9 +713,20 @@ export class Scene3D {
     this.tiltWanted = Math.max(-0.7, Math.min(0.7, this.tiltWanted + dy * 0.004));
   }
 
-  /** Pinch of two fingers: 1 keeps the view, below 1 comes closer. */
+  /**
+   * Pinch of two fingers: 1 keeps the view, below 1 comes closer. Pinching right
+   * in passes to the handlebar view; a wide pinch out brings the chase camera
+   * back, so the two views are one gesture apart.
+   */
   zoomBy(factor: number): void {
     this.zoomWanted = Math.max(0.35, Math.min(2.6, this.zoomWanted * factor));
+    if (this.view === 'chase' && this.zoomWanted <= 0.5) {
+      this.setView('handlebar');
+      this.onViewChange?.('handlebar');
+    } else if (this.view === 'handlebar' && this.zoomWanted >= 1.35) {
+      this.setView('chase');
+      this.onViewChange?.('chase');
+    }
   }
 
   /**

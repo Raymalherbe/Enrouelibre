@@ -145,6 +145,7 @@ const SETTINGS_TEMPLATE = `
       <button data-view="handlebar">Guidon</button>
     </div>
   </div>
+  <p class="hint">Pince dans la vue 3D pour passer de l'une à l'autre.</p>
   <div class="slider-row">
     <label>Caméra — recul <b data-val="camdist">5,5 m</b></label>
     <input data-set="camdist" type="range" min="2.5" max="12" step="0.1" value="5.5" />
