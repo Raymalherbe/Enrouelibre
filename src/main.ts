@@ -76,7 +76,7 @@ import {
 import { fetchWorldData, searchPlace, WorldData } from './osm';
 import { cadenceDrivesRide, RidePhysics } from './physics';
 import { RideController, RideListener } from './ride';
-import { Scene3D } from './scene3d';
+import { CameraSettings, CameraView, Scene3D } from './scene3d';
 import { FtmsTrainer, SimulatedTrainer, TrainerLink } from './trainer';
 import { CadenceSensor, HeartRateSensor } from './sensors';
 import {
@@ -140,6 +140,61 @@ let sensorCadence: number | null = null;
 let liveWeather: (LiveWeather & { lat: number; lon: number }) | null = null;
 const ENV_STORAGE = 'enrouelibre.environment';
 let envChoice: EnvChoice = readEnvChoice();
+
+// -- The view the rider chose, kept for the next ride ------------------------
+const CAMERA_STORAGE = 'enrouelibre.camera';
+interface CameraPrefs {
+  distance: number;
+  height: number;
+  pitch: number;
+  fov: number;
+  view: CameraView;
+}
+/** The camera in use: the scene's defaults, then what the rider saved. */
+let cameraPrefs: CameraPrefs = { ...scene.settings, view: scene.currentView };
+
+function readCameraPrefs(): CameraPrefs | null {
+  try {
+    const raw = localStorage.getItem(CAMERA_STORAGE);
+    if (!raw) return null;
+    const saved = JSON.parse(raw) as Partial<CameraPrefs>;
+    const num = (value: unknown, min: number, max: number, fallback: number) =>
+      typeof value === 'number' && Number.isFinite(value)
+        ? Math.min(max, Math.max(min, value))
+        : fallback;
+    return {
+      distance: num(saved.distance, 2.5, 12, cameraPrefs.distance),
+      height: num(saved.height, 0.8, 6, cameraPrefs.height),
+      pitch: num(saved.pitch, -10, 30, cameraPrefs.pitch),
+      fov: num(saved.fov, 50, 90, cameraPrefs.fov),
+      view: saved.view === 'handlebar' ? 'handlebar' : 'chase',
+    };
+  } catch {
+    return null;
+  }
+}
+
+function saveCameraPrefs(): void {
+  try {
+    localStorage.setItem(CAMERA_STORAGE, JSON.stringify(cameraPrefs));
+  } catch {
+    /* navigation privée : le choix ne vit que le temps de la session */
+  }
+}
+
+/** A camera slider: the scene takes it, and the next ride remembers it. */
+function useCamera(settings: Partial<CameraSettings>): void {
+  cameraPrefs = { ...cameraPrefs, ...settings };
+  scene.setCameraSettings(settings);
+  saveCameraPrefs();
+}
+
+/** Chase camera or handlebar view, kept for the next ride too. */
+function useCameraView(view: CameraView): void {
+  cameraPrefs = { ...cameraPrefs, view };
+  scene.setView(view);
+  saveCameraPrefs();
+}
 
 heartSensor.onSample((bpm) => {
   heartRate = bpm;
@@ -327,7 +382,15 @@ function boot(): void {
       if (env.mode === 'live') void applyLiveEnvironment();
       else applyChosenEnvironment(env);
     },
-    onCamera: (settings) => scene.setCameraSettings(settings),
+    onCamera: (settings) => useCamera(settings),
+    onCameraView: (view) => {
+      useCameraView(view);
+      ui.setCameraView(view);
+    },
+    onRecentre: () => {
+      scene.recentre();
+      ui.toast('Vue recentrée derrière le cycliste', 1800);
+    },
     onQuality: (id) => applyQuality(id),
     onShadows: (on) => {
       scene.setQuality({ ...quality, shadows: on });
@@ -400,6 +463,12 @@ function boot(): void {
   applyRider(riderProfile);
   voiceEnabled = readVoice();
   ui.setVoiceEnabled(voiceEnabled);
+  // The camera chosen last time comes back: numbers, and the handlebar view.
+  cameraPrefs = readCameraPrefs() ?? cameraPrefs;
+  scene.setCameraSettings(cameraPrefs);
+  scene.setView(cameraPrefs.view);
+  ui.setCameraValues(cameraPrefs);
+  ui.setCameraView(cameraPrefs.view);
   ui.setEnvironment(envChoice);
   if (envChoice.mode === 'live') void applyLiveEnvironment();
   else applyChosenEnvironment(envChoice);
@@ -2423,8 +2492,8 @@ function bindSignTaps(): void {
 /**
  * The 3D view answers the fingers: sliding one finger turns around the cyclist
  * (up and down tilts the view), two fingers pinch to zoom or twist to turn.
- * The view glides back to the road ahead on its own after a few seconds, so
- * steering always ends up with the chase camera.
+ * The view stays where the fingers left it; the Recentrer button in the
+ * settings, or leaving the handlebar view, brings the chase camera back.
  */
 function bindViewGestures(): void {
   const el = canvas;

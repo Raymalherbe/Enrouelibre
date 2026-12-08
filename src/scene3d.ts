@@ -36,6 +36,18 @@ export interface CameraSettings {
   fov: number;
 }
 
+/** Chase camera behind the rider, or the view from the handlebar. */
+export type CameraView = 'chase' | 'handlebar';
+
+/**
+ * Handlebar camera: above the clamp, just ahead of it, and looking down the
+ * road at 10°. The rider's body is behind it, so the road ahead stays clear.
+ */
+const BAR_EYE_HEIGHT = 1.07;
+const BAR_EYE_AHEAD = 0.46;
+const BAR_LOOK_AHEAD = 30;
+const BAR_PITCH = (10 * Math.PI) / 180;
+
 interface WorldRefs {
   graph: RoadGraph;
   proj: LocalProjection;
@@ -91,7 +103,8 @@ export class Scene3D {
   private tilt = 0;
   private zoomWanted = 1;
   private zoom = 1;
-  private gestureIdle = 99;
+  /** The view chosen: the chase camera, or the one from the handlebar. */
+  private view: CameraView = 'chase';
 
   constructor(canvas: HTMLCanvasElement, quality: QualityPreset) {
     this.quality = quality;
@@ -464,15 +477,8 @@ export class Scene3D {
     const groundForShadow = this.world?.hf.at(pose.x, pose.z) ?? pose.altitude;
     this.shadowPlane.position.y = groundForShadow + ROAD_LIFT + 0.012;
 
-    // Gestures glide, and the view comes back to the chase camera once the
-    // fingers have been off the screen for a few seconds.
-    this.gestureIdle += dt;
-    if (this.gestureIdle > 4.5) {
-      const back = 1 - Math.exp(-0.8 * dt);
-      this.orbitWanted += (0 - this.orbitWanted) * back;
-      this.tiltWanted += (0 - this.tiltWanted) * back;
-      this.zoomWanted += (1 - this.zoomWanted) * back;
-    }
+    // The view the fingers set stays where they left it: only the Recentrer
+    // button takes the camera back behind the rider.
     const glide = 1 - Math.exp(-10 * dt);
     this.orbit += (this.orbitWanted - this.orbit) * glide;
     this.tilt += (this.tiltWanted - this.tilt) * glide;
@@ -516,6 +522,10 @@ export class Scene3D {
   }
 
   private updateCamera(dt: number, pose: RidePose): void {
+    if (this.view === 'handlebar') {
+      this.barCamera(pose);
+      return;
+    }
     const rad = (pose.bearing * Math.PI) / 180 + this.orbit;
     const fx = Math.sin(rad);
     const fz = -Math.cos(rad);
@@ -601,8 +611,37 @@ export class Scene3D {
     }
 
     this.camera.lookAt(this.camLook);
-    if (Math.abs(this.camera.fov - s.fov) > 0.05) {
-      this.camera.fov = s.fov;
+    this.applyFov();
+  }
+
+  /**
+   * The handlebar view: the camera rides on the stem, so the bar, the hoods and
+   * the road ahead are in the same frame. It is rigid with the bike instead of
+   * smoothed, or the bar would swim under the eyes at every bump.
+   */
+  private barCamera(pose: RidePose): void {
+    const rad = (pose.bearing * Math.PI) / 180;
+    const fx = Math.sin(rad);
+    const fz = -Math.cos(rad);
+    const eyeY = pose.altitude + BAR_EYE_HEIGHT;
+    const eyeX = pose.x + fx * BAR_EYE_AHEAD;
+    const eyeZ = pose.z + fz * BAR_EYE_AHEAD;
+    this.camera.position.set(eyeX, eyeY, eyeZ);
+    this.camLook.set(
+      eyeX + fx * BAR_LOOK_AHEAD,
+      eyeY - Math.tan(BAR_PITCH) * BAR_LOOK_AHEAD,
+      eyeZ + fz * BAR_LOOK_AHEAD,
+    );
+    this.camera.lookAt(this.camLook);
+    this.camInitialised = true;
+    // The bar view keeps the field of view the rider chose.
+    this.applyFov();
+  }
+
+  /** The field of view of the settings, on the camera. */
+  private applyFov(): void {
+    if (Math.abs(this.camera.fov - this.settings.fov) > 0.05) {
+      this.camera.fov = this.settings.fov;
       this.camera.updateProjectionMatrix();
     }
   }
@@ -633,7 +672,6 @@ export class Scene3D {
       this.orbitWanted -= turns * Math.PI * 2;
       this.orbit -= turns * Math.PI * 2;
     }
-    this.gestureIdle = 0;
   }
 
   /**
@@ -645,13 +683,32 @@ export class Scene3D {
   dragView(dx: number, dy: number): void {
     this.orbitBy(dx * 0.006);
     this.tiltWanted = Math.max(-0.7, Math.min(0.7, this.tiltWanted + dy * 0.004));
-    this.gestureIdle = 0;
   }
 
   /** Pinch of two fingers: 1 keeps the view, below 1 comes closer. */
   zoomBy(factor: number): void {
     this.zoomWanted = Math.max(0.35, Math.min(2.6, this.zoomWanted * factor));
-    this.gestureIdle = 0;
+  }
+
+  /**
+   * Chase camera or handlebar view. The gesture angles are cleared, so the new
+   * view starts square behind the rider instead of keeping an old drag.
+   */
+  setView(view: CameraView): void {
+    if (this.view === view) return;
+    this.view = view;
+    this.recentre();
+  }
+
+  get currentView(): CameraView {
+    return this.view;
+  }
+
+  /** Back to the resting chase view, without waiting and without a snap. */
+  recentre(): void {
+    this.orbitWanted = 0;
+    this.tiltWanted = 0;
+    this.zoomWanted = 1;
   }
 
   setCameraSettings(settings: Partial<CameraSettings>): void {

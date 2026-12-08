@@ -5,7 +5,7 @@ import { QualityPreset } from './config';
 import { DirectionOption } from './graph';
 import { Telemetry } from './physics';
 import { PlaceHit } from './osm';
-import { CameraSettings } from './scene3d';
+import { CameraSettings, CameraView } from './scene3d';
 import {
   eventDuration,
   eventTitle,
@@ -115,6 +115,7 @@ interface SettingsPanel {
   camheight: HTMLInputElement;
   campitch: HTMLInputElement;
   fov: HTMLInputElement;
+  camview: HTMLElement;
   shadows: HTMLInputElement;
   bocage: HTMLInputElement;
   voice: HTMLInputElement;
@@ -138,6 +139,13 @@ const SETTINGS_TEMPLATE = `
     </div>
   </div>
   <div class="slider-row">
+    <label>Vue</label>
+    <div class="seg" data-set="camview">
+      <button data-view="chase" class="on">Poursuite</button>
+      <button data-view="handlebar">Guidon</button>
+    </div>
+  </div>
+  <div class="slider-row">
     <label>Caméra — recul <b data-val="camdist">5,5 m</b></label>
     <input data-set="camdist" type="range" min="2.5" max="12" step="0.1" value="5.5" />
   </div>
@@ -153,6 +161,7 @@ const SETTINGS_TEMPLATE = `
     <label>Champ de vision <b data-val="fov">68°</b></label>
     <input data-set="fov" type="range" min="50" max="90" step="1" value="68" />
   </div>
+  <button data-set="recentre" class="wide">Recentrer la vue</button>
   <label class="chk"><input data-set="shadows" type="checkbox" /> Ombres du soleil</label>
   <label class="chk">
     <input data-set="bocage" type="checkbox" /> Bocage photo (IGN) — haies lues sur
@@ -222,6 +231,10 @@ export interface UiHandlers {
   /** Weather, hour and season to draw: the place's own, or the rider's choice. */
   onEnvironment(env: EnvChoice): void;
   onCamera(settings: Partial<CameraSettings>): void;
+  /** Chase camera or handlebar view. */
+  onCameraView(view: CameraView): void;
+  /** Put the chase camera back behind the rider after a drag. */
+  onRecentre(): void;
   onQuality(id: QualityPreset['id']): void;
   onShadows(on: boolean): void;
   onBocage(on: boolean): void;
@@ -486,6 +499,9 @@ export class Ui {
   private regionFill = must('region-fill');
   private rotateHint = must('rotate-hint');
   private voiceButton = must<HTMLButtonElement>('btn-voice');
+  /** Chase camera or handlebar view, shown by the 🚲 button. */
+  private cameraView: CameraView = 'chase';
+  private btnView = must<HTMLButtonElement>('btn-view');
   private mapPanel = must('map-panel');
   private btnVoice = this.voiceButton;
   /** The toggle the settings checkbox and the 🗣 button share. */
@@ -1192,6 +1208,7 @@ export class Ui {
       camheight: field<HTMLInputElement>('camheight'),
       campitch: field<HTMLInputElement>('campitch'),
       fov: field<HTMLInputElement>('fov'),
+      camview: field<HTMLElement>('camview'),
       shadows: field<HTMLInputElement>('shadows'),
       bocage: field<HTMLInputElement>('bocage'),
       voice: field<HTMLInputElement>('voice'),
@@ -1219,6 +1236,17 @@ export class Ui {
       input.addEventListener('input', cam);
     }
 
+    panel.camview.addEventListener('click', (event) => {
+      const target = (event.target as HTMLElement).closest('button') as HTMLElement | null;
+      const view = target?.dataset.view as CameraView | undefined;
+      if (view !== 'chase' && view !== 'handlebar') return;
+      this.setCameraView(view);
+      this.handlers.onCameraView(view);
+    });
+    field<HTMLButtonElement>('recentre').addEventListener('click', () => {
+      this.handlers.onRecentre();
+    });
+
     panel.quality.addEventListener('click', (event) => {
       const target = (event.target as HTMLElement).closest('button');
       const id = target?.dataset.q as QualityPreset['id'] | undefined;
@@ -1234,8 +1262,21 @@ export class Ui {
     return panel;
   }
 
+  /** Show the view in use, in both settings panels and on the 🚲 button. */
+  setCameraView(view: CameraView): void {
+    this.cameraView = view;
+    for (const panel of this.settingsPanels) {
+      for (const button of Array.from(panel.camview.querySelectorAll('button'))) {
+        button.classList.toggle('on', button.dataset.view === view);
+      }
+    }
+    this.btnView.title =
+      view === 'handlebar' ? 'Vue guidon (revenir à la poursuite)' : 'Voir depuis le guidon';
+    this.btnView.style.opacity = view === 'handlebar' ? '1' : '0.55';
+  }
+
   /** Keep both panels showing the same camera numbers. */
-  private setCameraValues(settings: {
+  setCameraValues(settings: {
     distance: number;
     height: number;
     pitch: number;
@@ -1595,6 +1636,11 @@ export class Ui {
   private bindChrome(): void {
     must('btn-fullscreen').addEventListener('click', () => this.handlers.onFullscreen());
     this.btnVoice.addEventListener('click', () => this.handlers.onVoice(!this.voiceOn));
+    this.btnView.addEventListener('click', () => {
+      const view: CameraView = this.cameraView === 'chase' ? 'handlebar' : 'chase';
+      this.setCameraView(view);
+      this.handlers.onCameraView(view);
+    });
     must('map-collapse').addEventListener('click', () => {
       const collapsed = this.mapPanel.classList.toggle('collapsed');
       must('map-collapse').textContent = collapsed ? '🗺' : '▸';
