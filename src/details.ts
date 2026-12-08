@@ -19,6 +19,7 @@ import { QualityPreset } from './config';
 import { ROAD_EDGE } from './graph';
 import { HeightField } from './height';
 import { isOutbuilding, WindowPane, windowPlan } from './facade';
+import { gablePlan, hipPlan, RoofPlan, RoofRidge } from './roof';
 import { AreaPoly, LandCover, SURFACE } from './landcover';
 import { LocalProjection, WorldPoint } from './geo';
 import { buildHedgeDetail, HedgePiece, LeafClump } from './hedgedetail';
@@ -920,27 +921,19 @@ export class DetailLayer {
       }
       if (door) this.addDoor(builder, ring, base, wall, door);
 
-      // Roof: pitched over the long axis for quadrilateral footprints (most
-      // village houses), flat cap otherwise (blocks, barns, lean-tos). The
-      // pitch follows the span, so a cottage gets a steep Normandy roof and a
-      // wide barn stays shallow.
-      if (ring.length === 4) {
-        const span = Math.min(
-          Math.hypot(ring[1].x - ring[0].x, ring[1].z - ring[0].z),
-          Math.hypot(ring[2].x - ring[1].x, ring[2].z - ring[1].z),
-        );
-        const roofH = roofHeight(span);
-        this.addGableRoof(builder, ring, top, roofH, b.roof, wall);
-        const ridge = ridgeOf(ring);
-        this.addChimney(builder, ridge.m0, ridge.m1, top, roofH, b.seed);
-      } else if (b.height <= 10) {
-        // Footprints drawn with five points or more used to get a flat cap and
-        // read as white blocks from the lane: give them a hipped roof over
-        // their long side. Tall blocks keep the flat cap they really have.
-        const ridge = hipRidge(ring);
-        const roofH = roofHeight(spanOf(ring));
-        this.addHipRoof(builder, ring, ridge.m0, ridge.m1, top, roofH, b.roof);
-        this.addChimney(builder, ridge.m0, ridge.m1, top, roofH, b.seed);
+      // Roof: a gable over a rectangular house, hipped pans over any other
+      // footprint (see roof.ts), flat cap for tall blocks and barns. The pitch
+      // follows the span, so a cottage gets a steep Alpine roof and a wide barn
+      // stays shallow.
+      if (ring.length === 4 || b.height <= 10) {
+        const plan = ring.length === 4 ? gablePlan(ring) : hipPlan(ring);
+        this.addRoofFaces(builder, top, plan, b.roof, wall);
+        this.addEaves(builder, ring, top, b.roof);
+        let chimney = plan.ridges[0];
+        for (const ridge of plan.ridges) {
+          if (ridgeLength(ridge) > ridgeLength(chimney)) chimney = ridge;
+        }
+        if (chimney) this.addChimney(builder, chimney.m0, chimney.m1, top, chimney.rise, b.seed);
       } else {
         this.addFlatRoof(builder, ring, top, b.roof);
       }
@@ -971,90 +964,35 @@ export class DetailLayer {
     }
   }
 
-  private addGableRoof(
+  /**
+   * Roof plan (see roof.ts): gable planes and gable ends, or the hipped pans of
+   * every convex piece of a more complex footprint.
+   */
+  private addRoofFaces(
     builder: Builder,
-    ring: WorldPoint[],
     top: number,
-    roofH: number,
+    plan: RoofPlan,
     color: RGB,
     wall: RGB,
   ): void {
-    const { m0, m1 } = ridgeOf(ring);
-    const p0 = ring[0];
-    const p1 = ring[1];
-    const p2 = ring[2];
-    const p3 = ring[3];
-    const r0 = new THREE.Vector3(m0.x, top + roofH, m0.z);
-    const r1 = new THREE.Vector3(m1.x, top + roofH, m1.z);
-
-    const at = (p: WorldPoint, y = top) => new THREE.Vector3(p.x, y, p.z);
-
-    // Two roof planes
-    builder.quad(at(p0), r0, r1, at(p3), [[0, 0], [1, 0], [1, 1], [0, 1]], color, 0, true);
-    builder.quad(at(p1), at(p2), r1, r0, [[0, 0], [1, 0], [1, 1], [0, 1]], color, 0, true);
-    // Gable ends in plaster: a roof-coloured gable read as a second roof.
-    builder.tri(at(p1), at(p0), r0, [[0, 0], [1, 0], [0.5, 1]], wall, 0, true);
-    builder.tri(at(p2), at(p3), r1, [[0, 0], [1, 0], [0.5, 1]], wall, 0, true);
-
-    this.addEaves(builder, ring, top, color);
-  }
-
-  /**
-   * Hipped roof over any footprint: the eaves follow the ring and every corner
-   * slopes up to the ridge, which is shortened by half the short side at each
-   * end. Works for the chamfered and five-pointed footprints of the village
-   * that have no gable ends.
-   */
-  private addHipRoof(
-    builder: Builder,
-    ring: WorldPoint[],
-    m0: WorldPoint,
-    m1: WorldPoint,
-    top: number,
-    roofH: number,
-    color: RGB,
-  ): void {
-    const dx = m1.x - m0.x;
-    const dz = m1.z - m0.z;
-    const len2 = dx * dx + dz * dz;
-    const eave = (p: WorldPoint) => new THREE.Vector3(p.x, top, p.z);
-    const ridgeAt = (t: number) =>
-      new THREE.Vector3(m0.x + dx * t, top + roofH, m0.z + dz * t);
-    const project = (p: WorldPoint): number => {
-      if (len2 < 1e-6) return 0;
-      return Math.max(0, Math.min(1, ((p.x - m0.x) * dx + (p.z - m0.z) * dz) / len2));
-    };
-
-    for (let i = 0; i < ring.length; i++) {
-      const p = ring[i];
-      const q = ring[(i + 1) % ring.length];
-      if (Math.hypot(q.x - p.x, q.z - p.z) < 0.05) continue;
-      const tp = project(p);
-      const tq = project(q);
-      if (Math.abs(tp - tq) < 1e-6) {
-        builder.tri(
-          eave(p),
-          eave(q),
-          ridgeAt(tp),
-          [[0, 0], [1, 0], [0.5, 1]],
-          color,
-          0,
-          true,
-        );
+    for (const face of plan.faces) {
+      const tone = face.wall ? wall : color;
+      const c = face.corners.map((v) => new THREE.Vector3(v.x, top + v.h, v.z));
+      if (c.length === 3) {
+        builder.tri(c[0], c[1], c[2], [[0, 0], [1, 0], [0.5, 1]], tone, 0, !face.wall);
       } else {
         builder.quad(
-          eave(p),
-          eave(q),
-          ridgeAt(tq),
-          ridgeAt(tp),
+          c[0],
+          c[1],
+          c[2],
+          c[3],
           [[0, 0], [1, 0], [1, 1], [0, 1]],
-          color,
+          tone,
           0,
-          true,
+          !face.wall,
         );
       }
     }
-    this.addEaves(builder, ring, top, color);
   }
 
   /** Dark band under the roof line, so the roof sits on the house. */
@@ -1917,68 +1855,9 @@ function doorOf(
   return { wall, center: lengths[wall] / 2, length: lengths[wall] };
 }
 
-/** Ridge of a quadrilateral footprint: midpoints of the two short sides. */
-function ridgeOf(ring: WorldPoint[]): { m0: WorldPoint; m1: WorldPoint } {
-  const p0 = ring[0];
-  const p1 = ring[1];
-  const p2 = ring[2];
-  const p3 = ring[3];
-  const dist = (a: WorldPoint, b: WorldPoint) => Math.hypot(b.x - a.x, b.z - a.z);
-  if (dist(p0, p1) + dist(p2, p3) <= dist(p1, p2) + dist(p3, p0)) {
-    return {
-      m0: { x: (p0.x + p1.x) / 2, z: (p0.z + p1.z) / 2 },
-      m1: { x: (p2.x + p3.x) / 2, z: (p2.z + p3.z) / 2 },
-    };
-  }
-  return {
-    m0: { x: (p1.x + p2.x) / 2, z: (p1.z + p2.z) / 2 },
-    m1: { x: (p3.x + p0.x) / 2, z: (p3.z + p0.z) / 2 },
-  };
-}
-
-/** Steepness of a roof for a footprint's short side, in metres. */
-function roofHeight(span: number): number {
-  return Math.min(3.4, Math.max(1.4, span * 0.34));
-}
-
-/** Short side of the footprint's bounding box, in metres. */
-function spanOf(ring: WorldPoint[]): number {
-  let minX = Infinity;
-  let maxX = -Infinity;
-  let minZ = Infinity;
-  let maxZ = -Infinity;
-  for (const p of ring) {
-    minX = Math.min(minX, p.x);
-    maxX = Math.max(maxX, p.x);
-    minZ = Math.min(minZ, p.z);
-    maxZ = Math.max(maxZ, p.z);
-  }
-  return Math.min(maxX - minX, maxZ - minZ);
-}
-
-/**
- * Ridge of a hipped roof: along the long side of the bounding box, shortened
- * by half the short side at each end. A square footprint gets a single point
- * and therefore a pyramid.
- */
-function hipRidge(ring: WorldPoint[]): { m0: WorldPoint; m1: WorldPoint } {
-  let minX = Infinity;
-  let maxX = -Infinity;
-  let minZ = Infinity;
-  let maxZ = -Infinity;
-  for (const p of ring) {
-    minX = Math.min(minX, p.x);
-    maxX = Math.max(maxX, p.x);
-    minZ = Math.min(minZ, p.z);
-    maxZ = Math.max(maxZ, p.z);
-  }
-  const cx = (minX + maxX) / 2;
-  const cz = (minZ + maxZ) / 2;
-  const half = Math.min(maxX - minX, maxZ - minZ) / 2;
-  if (maxX - minX >= maxZ - minZ) {
-    return { m0: { x: minX + half, z: cz }, m1: { x: maxX - half, z: cz } };
-  }
-  return { m0: { x: cx, z: minZ + half }, m1: { x: cx, z: maxZ - half } };
+/** Length of a roof ridge, for picking the one that carries the chimney. */
+function ridgeLength(ridge: RoofRidge): number {
+  return Math.hypot(ridge.m1.x - ridge.m0.x, ridge.m1.z - ridge.m0.z);
 }
 
 /** OSM rings have no guaranteed winding; walls need counter-clockwise order. */
