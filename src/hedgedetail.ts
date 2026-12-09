@@ -1,7 +1,8 @@
-// Low-poly roadside hedge detail: faceted leaf clumps and a few woody stems,
-// generated only around the rider. Some stretches are left to grow out: woody
-// shoots with leaf tufts rise over the crown, like a hedgerow tree's branches. The prismatic hedge volume stays as the dark
-// core and as the far LOD; this layer dresses the hedges near the camera.
+// Low-poly roadside hedge detail: rounded leaf clumps and a few woody stems,
+// generated only around the rider. A clump is the tree canopy's lump: a round
+// mass of small facets, with no twig sticking out of it. The prismatic hedge
+// volume stays as the dark core and as the far LOD; this layer dresses the
+// hedges near the camera.
 //
 // Nothing here touches Three.js: the caller turns the arrays into instanced
 // meshes. Placement is deterministic (a spatial hash, not Math.random), so a
@@ -50,28 +51,11 @@ export interface HedgeDetail {
 
 /** The renderer holds three crumpled clump shapes (see details.ts). */
 const VARIANTS = 3;
-/** Fourth shape: a leaf spray used at the tips of the hedge shoots. */
-const SPRAY_VARIANT = 3;
-
 /** A branch every this many metres of hedge: discrete, not a palisade. */
 const STEM_GAP = 2.4; // m
 
-/** Distance between two fans of shoots along a hedge, in metres. */
-const FAN_GAP = 2.2;
-
-/**
- * Patches of hedgerow left to grow out rather than clipped: above the crown,
- * woody shoots carry loose tufts of leaves, the hedgerow tree's crown laid
- * along the line. Two waves cross, so a stretch of ten to thirty metres here
- * and there grows out and the rest stays clipped; a bocage keeps both forms,
- * and any long hedge shows the mix. Keyed on position, so a rebuild never
- * changes the hedge in front of the rider.
- */
-function branchyAt(x: number, z: number): boolean {
-  return (
-    Math.sin(x * 0.21 + z * 0.13 + 1.3) * Math.sin(x * 0.09 - z * 0.17 + 0.4) > 0.02
-  );
-}
+/** One young trunk every this many metres: the hedge is a planted row. */
+const TRUNK_GAP = 0.6; // m
 
 function hash(x: number, z: number): number {
   const s = Math.sin(x * 12.9898 + z * 78.233) * 43758.5453;
@@ -99,8 +83,8 @@ function bandAt(dist: number, radius: number, spacing: number): Band {
   // seven rows where the far one is content with four.
   if (t < 0.22) return { step: spacing * 0.3, grow: 0.52, rows: 7 };
   if (t < 0.5) return { step: spacing * 0.55, grow: 0.72, rows: 5 };
-  if (t < 0.78) return { step: spacing * 1.4, grow: 1.6, rows: 4 };
-  return { step: spacing * 2.4, grow: 2.35, rows: 4 };
+  if (t < 0.78) return { step: spacing * 1.1, grow: 1.5, rows: 6 };
+  return { step: spacing * 1.7, grow: 2.2, rows: 5 };
 }
 
 /** Darker at the foot, lighter on the crown: a hedge lit from above. */
@@ -152,6 +136,7 @@ export function buildHedgeDetail(
     if (pts.length < 2) continue;
     const half = style.thickness / 2;
     let sinceStem = hash(pts[0].x, pts[0].z) * STEM_GAP;
+    let sinceTrunk = hash(pts[0].z, pts[0].x) * TRUNK_GAP;
 
     for (let i = 0; i < pts.length - 1; i++) {
       const a = pts[i];
@@ -174,6 +159,11 @@ export function buildHedgeDetail(
         const along = (k + 0.5) * step;
         const x = a.x + tx * along;
         const z = a.z + tz * along;
+        // Each station slides a little along the line: the rows of leaves do
+        // not line up in perfect columns, which is what a trimmed hedge shows.
+        const slip = (hash(x - 3.3, z + 4.9) - 0.5) * step * 0.6;
+        const rowX = x + tx * slip;
+        const rowZ = z + tz * slip;
         if (Math.hypot(x - center.x, z - center.z) > radius) continue;
         const ground = groundAt(x, z);
         if (ground === null) continue;
@@ -185,13 +175,32 @@ export function buildHedgeDetail(
         // one-metre hedge.
         const sizeK = clip(height / 1.7, 0.7, 1.3);
 
+        // --- A young trunk every half metre, under the leaf band -------
+        sinceTrunk += step;
+        if (sinceTrunk >= TRUNK_GAP && stems.length < maxStems) {
+          sinceTrunk = 0;
+          const trunkH = clip(height * (0.6 + hash(x + 1.9, z + 7.3) * 0.1), 0.5, 1.45);
+          const wobble = (hash(x - 2.3, z + 4.7) - 0.5) * 0.12;
+          stems.push({
+            x: x + nx * wobble,
+            y: ground - 0.05,
+            z: z + nz * wobble,
+            height: trunkH,
+            radius: 0.018 + hash(x + 3.1, z + 6.9) * 0.008,
+            dx: 0,
+            dy: 1,
+            dz: 0,
+          });
+        }
+
         // --- Leaves on both faces, stacked rows per face ---------------
         // The rows follow the hedge's rounded section (narrower towards the
         // crown) and are close enough that the flat faces of the volume never
         // show between them, even with small clumps.
         const rows: Array<{ f: number; w: number }> = [];
         for (let r = 0; r < band.rows; r++) {
-          const f = 0.03 + (0.88 * r) / (band.rows - 1);
+          // Leaves start above the foot: the bare trunks show under them.
+          const f = 0.3 + (0.66 * r) / (band.rows - 1);
           rows.push({ f, w: 1 - 0.72 * f * f });
         }
         for (const side of [-1, 1]) {
@@ -209,10 +218,32 @@ export function buildHedgeDetail(
               ground + sy * 0.8,
               top + sy * 0.2,
             );
+            // Now and then a short twig shows under a face tuft, holding it
+            // out of the hedge. One twig per face row at most, and only away
+            // from the foot, where a stem would start under the ground.
+            if (
+              row % 2 === 1 &&
+              hash(x + row * 5.3 + side * 8.1, z - 2.7) > 0.86 &&
+              y > ground + 0.34
+            ) {
+              if (stems.length < maxStems) {
+                const lean = 0.3 + hs * 0.25;
+                stems.push({
+                  x: rowX + nx * side * (lateral - 0.08),
+                  y: y - 0.3,
+                  z: rowZ + nz * side * (lateral - 0.08),
+                  height: 0.3,
+                  radius: 0.009 + hs * 0.006,
+                  dx: nx * side * Math.sin(lean),
+                  dy: Math.cos(lean),
+                  dz: nz * side * Math.sin(lean),
+                });
+              }
+            }
             clumps.push({
-              x: x + nx * side * lateral,
+              x: rowX + nx * side * lateral,
               y,
-              z: z + nz * side * lateral,
+              z: rowZ + nz * side * lateral,
               sx,
               sy,
               sz,
@@ -225,37 +256,55 @@ export function buildHedgeDetail(
           }
         }
 
-        // --- Crown: one tuft over each shoulder and one on the ridge -----
-        // The two on the shoulders hang slightly outside the volume, so the
-        // sharp top edge of the prism never shows as a line along the hedge.
-        // Crown tufts stay within a hair of the row size, otherwise they read
-        // as boulders laid along the top of the hedge.
+        // --- Crown: two or three tufts on the ridge, each on a twig -----
+        // The volume ends in a narrow ridge (±0.2 of its width), so a crown
+        // tuft sits on that ridge: set beside it, the tuft would hang in the
+        // air above the flank. Each tuft has a short woody twig under it, so a
+        // cluster of leaves always grows out of a branch.
         const crownGrow = Math.max(0.6, grow * 0.9);
-        for (const side of [-1, 0, 1]) {
+        const crownTufts = 2 + (hash(x + 8.2, z - 1.9) > 0.5 ? 1 : 0);
+        for (let c = 0; c < crownTufts; c++) {
           if (clumps.length >= maxClumps) break;
-          const ht = hash(x - 4.2 + side * 6.1, z + 6.7);
-          const sx = (0.21 + ht * 0.11) * crownGrow * sizeK;
-          const sy = (0.14 + hash(x + 6.1, z - 3.8 + side) * 0.08) * crownGrow * sizeK;
-          const sz = (0.2 + ht * 0.1) * crownGrow * sizeK;
-          const lateral = side * half * (side === 0 ? 0.12 + ht * 0.3 : 0.95 + ht * 0.15);
-          const y = clip(
-            top - 0.12 + ht * 0.2,
-            ground + sy,
-            top + sy * 0.45,
-          );
+          const ht = hash(x - 4.2 + c * 6.1, z + 6.7 + c * 3.3);
+          const hs = hash(x + 2.7 + c * 4.9, z - 3.1 + c * 7.7);
+          const sx = (0.18 + ht * 0.09) * crownGrow * sizeK;
+          const sy = (0.15 + hash(x + 6.1 + c, z - 3.8 + c) * 0.06) * crownGrow * sizeK;
+          const sz = (0.17 + ht * 0.08) * crownGrow * sizeK;
+          const lateral = half * (hs - 0.5) * 0.32;
+          const along = (hash(x + c * 3.7, z + 5.1) - 0.5) * 0.5;
+          const tuftX = x + tx * along + nx * lateral;
+          const tuftZ = z + tz * along + nz * lateral;
+          // The tuft sits a hair above the crest so it hides the flat ridge of
+          // the volume between two clusters; the twig below ties it down.
+          const y = top + 0.02 + ht * 0.08;
           clumps.push({
-            x: x + nx * lateral,
+            x: tuftX,
             y,
-            z: z + nz * lateral,
+            z: tuftZ,
             sx,
             sy,
             sz,
             yaw: ht * Math.PI,
-            tiltX: (hash(x + 11.3 + side, z + 1.4) - 0.5) * 0.8,
-            tiltZ: (hash(x + 1.6, z + 12.8 + side) - 0.5) * 0.8,
+            tiltX: (hash(x + 11.3 + c, z + 1.4) - 0.5) * 0.8,
+            tiltZ: (hash(x + 1.6, z + 12.8 + c) - 0.5) * 0.8,
             tone: toneAt(y, ground, height, ht),
-            variant: Math.floor(hash(x + 13.7, z + 14.2 + side) * VARIANTS) % VARIANTS,
+            variant: Math.floor(hash(x + 13.7, z + 14.2 + c) * VARIANTS) % VARIANTS,
           });
+          // The twig: a thin woody shoot out of the crown, under its leaves.
+          if (stems.length < maxStems) {
+            const lean = 0.1 + hs * 0.18;
+            const out = lateral >= 0 ? 1 : -1;
+            stems.push({
+              x: tuftX - nx * lateral * 0.35,
+              y: y - 0.32,
+              z: tuftZ - nz * lateral * 0.35,
+              height: 0.36,
+              radius: 0.01 + hs * 0.008,
+              dx: nx * out * Math.sin(lean),
+              dy: Math.cos(lean),
+              dz: nz * out * Math.sin(lean),
+            });
+          }
         }
 
         // --- A woody stem, inside the foliage on the outer face ------------
@@ -264,10 +313,12 @@ export function buildHedgeDetail(
           sinceStem = hash(x + 7.7, z + 2.2) * STEM_GAP * 0.4;
           const side = hash(x + 3.3, z + 8.8) > 0.5 ? 1 : -1;
           const lean = 0.06 + hash(x + 9.1, z + 4.6) * 0.26;
+          // A stem stops under the crown: a twig that rose above the hedge
+          // would read as a branch floating over the leaves.
           const stemHeight = clip(
-            height * (0.5 + hash(x + 5.5, z + 6.2) * 0.36),
+            height * (0.42 + hash(x + 5.5, z + 6.2) * 0.3),
             0.32,
-            1.45,
+            Math.min(1.45, height * 0.78),
           );
           stems.push({
             x: x + nx * side * half * 0.8,
@@ -283,139 +334,8 @@ export function buildHedgeDetail(
       }
     }
 
-    // Above the clipped crown, some hedges are left to grow out: a few woody
-    // shoots carry tufts of leaves, like the branches of a hedgerow tree. It is
-    // added after the rows so the hedge body itself still reads as foliage.
-    addBranchFans(clumps, stems, piece, center, radius, groundAt, maxClumps, maxStems);
   }
 
   return { clumps, stems };
 }
 
-/**
- * Woody shoots and leaf tufts over the crown of an untrimmed hedge: three
- * brown shoots leave the crown per fan, each leaning out of the row and
- * ending in a spray of single-triangle leaves. The grammar is the hedgerow tree
- * crown's (see `hedgeCrownGeometry` in details.ts), laid along the hedge, so
- * the two silhouettes read the same way from the saddle. Fans land every
- * `FAN_GAP` metres, with a gap where the hedge was cut back.
- */
-function addBranchFans(
-  clumps: LeafClump[],
-  stems: HedgeStem[],
-  piece: HedgePiece,
-  center: { x: number; z: number },
-  radius: number,
-  groundAt: (x: number, z: number) => number | null,
-  maxClumps: number,
-  maxStems: number,
-): void {
-  const pts = piece.pts;
-  const style = piece.style;
-  if (style.kind !== 'hedge' || style.branchy === false) return;
-  const half = style.thickness / 2;
-  let sinceFan = 0;
-
-  for (let i = 1; i < pts.length; i++) {
-    const a = pts[i - 1];
-    const b = pts[i];
-    const dx = b.x - a.x;
-    const dz = b.z - a.z;
-    const len = Math.hypot(dx, dz);
-    if (len < 0.2) continue;
-    const tx = dx / len;
-    const tz = dz / len;
-    const nx = -tz;
-    const nz = tx;
-    const steps = Math.max(1, Math.floor(len / FAN_GAP));
-    const step = len / steps;
-
-    for (let k = 0; k < steps; k++) {
-      sinceFan += step;
-      if (sinceFan < FAN_GAP) continue;
-      sinceFan = 0;
-      if (clumps.length >= maxClumps || stems.length >= maxStems) return;
-      const along = (k + 0.5) * step;
-      const x = a.x + tx * along;
-      const z = a.z + tz * along;
-      if (Math.hypot(x - center.x, z - center.z) > radius) continue;
-      const ground = groundAt(x, z);
-      if (ground === null) continue;
-      const top = barrierTop(style, ground, x, z);
-      // The wave says whether this stretch has grown out; a further few fans
-      // were cut back, so the top of the hedge is not a comb of identical
-      // shoots.
-      if (style.branchy !== true && !branchyAt(x, z)) continue;
-      if (hash(x + 2.7, z - 4.3) > 0.86) continue;
-
-      for (let s = 0; s < 3; s++) {
-        if (clumps.length >= maxClumps || stems.length >= maxStems) return;
-        const hb = hash(x + s * 9.1, z - s * 5.7);
-        const hc = hash(x - s * 3.3, z + s * 7.9 + 1.7);
-        const hd = hash(x + s * 5.4 + 3.9, z - s * 8.2 + 6.1);
-        // Two shoots lean to either side of the row, the third rises between
-        // them; a wander along the line keeps them from fanning in one plane.
-        const side = s === 0 ? -1 : s === 1 ? 0 : 1;
-        const lateral = side === 0 ? (hb - 0.5) * 0.6 : side * (0.7 + hb * 0.5);
-        const alongLean = (hc - 0.5) * 1;
-        let dirX = nx * lateral + tx * alongLean;
-        let dirZ = nz * lateral + tz * alongLean;
-        const dirLen = Math.hypot(dirX, dirZ) || 1;
-        dirX /= dirLen;
-        dirZ /= dirLen;
-        const lean = 0.5 + hb * 0.35;
-        const dxB = dirX * Math.sin(lean);
-        const dyB = Math.cos(lean);
-        const dzB = dirZ * Math.sin(lean);
-        const shoot = 0.85 + hc * 0.6;
-        const rootX = x + nx * side * half * 0.35;
-        const rootZ = z + nz * side * half * 0.35;
-        const rootY = top - 0.14 + hb * 0.06;
-        stems.push({
-          x: rootX,
-          y: rootY,
-          z: rootZ,
-          height: shoot,
-          radius: 0.03 + hd * 0.02,
-          dx: dxB,
-          dy: dyB,
-          dz: dzB,
-        });
-
-        // Leaves at the end of the shoot: sprays of thin single-triangle blades
-        // (a fourth clump shape with a tiny core), not the rounder clump whose
-        // dark octahedron reads as a faceted stone once scaled up. Each spray
-        // is offset around the branch, so the tip is a loose cluster of leaves
-        // and the branch still shows between them.
-        for (let t = 0; t < 3; t++) {
-          const f = 0.55 + t * 0.225;
-          const sprays = t === 2 ? 3 : 1;
-          for (let q = 0; q < sprays; q++) {
-            if (clumps.length >= maxClumps) break;
-            const hq = hash(
-              x + s * 6.1 + t * 13.7 + q * 5.3,
-              z - s * 3.7 + t * 7.9 - q * 4.1,
-            );
-            const tuft = 0.23 + hq * 0.12;
-            const ang = hq * Math.PI * 2 + q * 1.7;
-            const off = tuft * (0.4 + hash(x + q * 7.3, z + s * 2.9 + t) * 0.5);
-            const oy = (hash(x + 9.1 + q, z + 4.3 + t + s) - 0.5) * tuft * 0.7;
-            clumps.push({
-              x: rootX + dxB * shoot * f + Math.cos(ang) * off,
-              y: rootY + dyB * shoot * f + oy,
-              z: rootZ + dzB * shoot * f + Math.sin(ang) * off,
-              sx: tuft,
-              sy: tuft * (0.66 + hq * 0.18),
-              sz: tuft * (0.84 + hc * 0.2),
-              yaw: hash(x + 1.9 + t * 3.1 + q, z + 8.3 + s) * Math.PI,
-              tiltX: (hash(x + 5.1 + s + q, z + 9.7 + t) - 0.5) * 0.7,
-              tiltZ: (hash(x + 7.7 + t + q, z + 2.1 + s) - 0.5) * 0.7,
-              tone: 3 + t,
-              variant: SPRAY_VARIANT,
-            });
-          }
-        }
-      }
-    }
-  }
-}

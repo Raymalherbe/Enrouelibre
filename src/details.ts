@@ -39,11 +39,11 @@ const BARRIER_CHUNK = 72;
  * the volume reads as a mass lit from above instead of a flat wall.
  */
 const HEDGE_TONES: RGB[] = [
-  [0.11, 0.2, 0.09],
-  [0.16, 0.29, 0.11],
-  [0.22, 0.38, 0.14],
-  [0.29, 0.46, 0.18],
-  [0.36, 0.53, 0.22],
+  [0.14, 0.24, 0.1],
+  [0.2, 0.34, 0.13],
+  [0.27, 0.44, 0.17],
+  [0.35, 0.53, 0.21],
+  [0.43, 0.62, 0.26],
 ];
 
 interface BuildingItem {
@@ -289,14 +289,8 @@ export class DetailLayer {
   });
   private trunkGeometry = new THREE.CylinderGeometry(0.11, 0.19, 1.7, 5).translate(0, 0.85, 0);
   private leafGeometry = new THREE.IcosahedronGeometry(1, 0);
-  /**
-   * Three tufts of small leaves, so a hedge does not repeat one sprig, plus a
-   * leaf spray for the tips of the untrimmed hedges' shoots (variant 3).
-   */
-  private clumpGeometries = [
-    ...[1, 2, 3].map((seed) => leafClumpGeometry(seed)),
-    leafSprayGeometry(41),
-  ];
+  /** Three clusters of broad leaves, so a hedge does not repeat one shape. */
+  private clumpGeometries = [1, 2, 3].map((seed) => hedgeLeafClusterGeometry(seed));
   /** Branches and leaf tufts for the hedgerow tree crowns. */
   private hedgeCrown = hedgeCrownGeometry(37);
   private coniferGeometry = new THREE.ConeGeometry(1, 3, 6).translate(0, 1.5, 0);
@@ -770,7 +764,10 @@ export class DetailLayer {
           quaternion.setFromEuler(
             new THREE.Euler(clump.tiltX, clump.yaw, clump.tiltZ, 'YXZ'),
           );
-          scale.set(clump.sx, clump.sy, clump.sz);
+          // The dense tuft reaches less far than the old leafy one: widen each
+          // clump so the neighbours still touch and the dark volume never
+          // shows as a band between two rows of leaves.
+          scale.set(clump.sx * 1.6, clump.sy * 1.3, clump.sz * 1.6);
           matrix.compose(position, quaternion, scale);
           clumps.setMatrixAt(index, matrix);
           const tone = HEDGE_TONES[clump.tone % HEDGE_TONES.length];
@@ -1471,13 +1468,84 @@ function insideRing(x: number, z: number, ring: WorldPoint[]): boolean {
 }
 
 /**
- * A tuft of small leaves rather than a ball: a small dark core fills the mass,
- * then twenty single-triangle blades grow out of it in mixed directions, each
- * with its own roll, length and width. The core stops the hedge volume showing
- * between the leaves; one triangle per blade buys twice as many leaves as the
- * old folded leaf for two thirds of its triangles.
+ * A cluster of broad, flat leaves hung on a short woody shoot, like the leaves
+ * of a young hedgerow: each leaf is a lobed polygon of four triangles, seen
+ * from both sides by the double-sided leaf material. Big leaves that overlap
+ * read as a hedge wall, and the shoots and twigs show between them.
  */
-function leafClumpGeometry(seed: number): THREE.BufferGeometry {
+function hedgeLeafClusterGeometry(seed: number): THREE.BufferGeometry {
+  const positions: number[] = [];
+  const colours: number[] = [];
+
+  // The shoot inside the cluster: a thin tapering woody axis.
+  const shoot = new THREE.CylinderGeometry(0.02, 0.034, 1, 3, 1, true).translate(0, 0.5, 0);
+  const shootAttr = shoot.getAttribute('position') as THREE.BufferAttribute;
+  for (let i = 0; i < shootAttr.count; i++) {
+    positions.push(shootAttr.getX(i), shootAttr.getY(i), shootAttr.getZ(i));
+    colours.push(0.6, 0.42, 0.28);
+  }
+  shoot.dispose();
+
+  // One lobed leaf: base, three points a side, tip. Four triangles, folded a
+  // little along the midrib so a flat blade still catches the light.
+  const outline: Array<[number, number, number]> = [
+    [0, 0, 0],
+    [0.3, 0.3, 0.035],
+    [0.24, 0.62, 0.05],
+    [0, 1, 0],
+    [-0.24, 0.62, 0.05],
+    [-0.3, 0.3, 0.035],
+  ];
+
+  const leaves = 8;
+  for (let i = 0; i < leaves; i++) {
+    const h = (i + 0.5) / leaves;
+    const yaw = hash(i * 3.7 + seed, i * 5.9, seed) * Math.PI * 2;
+    // Tilt from upright (0) to nearly flat (1): a cluster hangs all ways.
+    const tilt = 0.35 + hash(i * 7.1 - seed, i * 2.3 + seed, seed + 5) * 0.7;
+    const size = 0.85 + hash(i * 4.3, i * 8.1 + seed, seed + 9) * 0.45;
+    const tint = 0.78 + hash(i * 6.1 + seed, i * 3.9, 13) * 0.3;
+    const out = 0.06 + hash(i * 5.3, i * 1.7 + seed, seed + 3) * 0.1;
+    const oy = 0.16 + h * 0.8;
+    const ox = Math.cos(yaw) * out;
+    const oz = Math.sin(yaw) * out;
+    const c = Math.cos(tilt);
+    const s = Math.sin(tilt);
+    const cy = Math.cos(yaw);
+    const sy = Math.sin(yaw);
+    const point = ([x, y, z]: [number, number, number]): [number, number, number] => {
+      const yy = y * c - z * s;
+      const zz = y * s + z * c;
+      const lx = x * size;
+      const ly = yy * size;
+      const lz = zz * size;
+      return [ox + lx * cy - lz * sy, oy + ly, oz + lx * sy + lz * cy];
+    };
+    const v = outline.map(point);
+    for (let k = 1; k < v.length - 1; k++) {
+      const a = v[0];
+      const b = v[k];
+      const d = v[k + 1];
+      positions.push(a[0], a[1], a[2], b[0], b[1], b[2], d[0], d[1], d[2]);
+      for (let q = 0; q < 3; q++) colours.push(tint, tint, tint);
+    }
+  }
+
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geometry.setAttribute('color', new THREE.Float32BufferAttribute(colours, 3));
+  geometry.computeVertexNormals();
+  geometry.computeBoundingSphere();
+  return geometry;
+}
+
+/**
+ * A tuft of leaves rather than a ball: a small dark core fills the mass, then
+ * single-triangle blades grow out of it in mixed directions, each with its own
+ * roll, length and width. The tree crown uses this leaf. The core stops the
+ * light showing through the middle of the tuft.
+ */
+function leafClumpGeometry(seed: number, small = false): THREE.BufferGeometry {
   const positions: number[] = [];
   const colours: number[] = [];
 
@@ -1500,7 +1568,7 @@ function leafClumpGeometry(seed: number): THREE.BufferGeometry {
   const coreCount = coreAttr.count;
   core.dispose();
 
-  const leaves = 20;
+  const leaves = small ? 48 : 20;
   for (let i = 0; i < leaves; i++) {
     // A point on the core, then an unrelated direction: blending the two makes
     // some blades stand out and others lie across the mass, instead of every
@@ -1544,11 +1612,11 @@ function leafClumpGeometry(seed: number): THREE.BufferGeometry {
     sideY /= sideLen;
     sideZ /= sideLen;
 
-    // Small blades, many of them: the root sits just inside the core and the tip
-    // always clears it, so every triangle spends its area on visible foliage.
-    const root = 0.52 + uc * 0.18;
-    const len = 0.26 + ua * 0.22;
-    const width = 0.045 + ub * 0.055;
+    // The root sits just inside the core and the tip always clears it, so every
+    // triangle spends its area on visible foliage.
+    const root = (small ? 0.5 : 0.52) + uc * (small ? 0.1 : 0.18);
+    const len = (small ? 0.14 : 0.26) + ua * (small ? 0.1 : 0.22);
+    const width = (small ? 0.035 : 0.045) + ub * (small ? 0.03 : 0.055);
     const bend = (hash(i * 4.7 + seed, i * 9.1 - seed, seed + 17) - 0.5) * width * 0.9;
     const bx = dirX * root;
     const by = dirY * root;
@@ -1563,7 +1631,7 @@ function leafClumpGeometry(seed: number): THREE.BufferGeometry {
     const wy = my + sideY * width;
     const wz = mz + sideZ * width;
     // One triangle per blade, two faces through the material: half the
-    // triangles of the old folded leaf, for a finer and denser tuft.
+    // triangles of a folded leaf, for a finer and denser tuft.
     positions.push(bx, by, bz, wx, wy, wz, tx, ty, tz);
     // Leaf-level tint: a tuft of identical greens reads plastic.
     const tint = 0.8 + hash(i * 9.7 + seed, i * 3.1 - seed, 13) * 0.18;
@@ -1574,116 +1642,6 @@ function leafClumpGeometry(seed: number): THREE.BufferGeometry {
   geometry.setAttribute('color', new THREE.Float32BufferAttribute(colours, 3));
   geometry.computeVertexNormals();
   // Smooth normals on the core (the leaves keep their per-face normals).
-  const normals = geometry.getAttribute('normal') as THREE.BufferAttribute;
-  for (let i = 0; i < coreCount; i++) {
-    const x = positions[i * 3];
-    const y = positions[i * 3 + 1];
-    const z = positions[i * 3 + 2];
-    const len = Math.hypot(x, y, z) || 1;
-    normals.setXYZ(i, x / len, y / len, z / len);
-  }
-  geometry.computeBoundingSphere();
-  return geometry;
-}
-
-/**
- * A spray of leaves for the tips of the hedge shoots. Unlike the clump, its
- * core is tiny: the thirty single-triangle blades carry the silhouette, so at
- * the size a branch tip needs it reads as foliage rather than a faceted ball.
- */
-function leafSprayGeometry(seed: number): THREE.BufferGeometry {
-  const positions: number[] = [];
-  const colours: number[] = [];
-
-  // A small dark heart, only to stop sky showing through the middle.
-  const core = new THREE.OctahedronGeometry(0.3, 0);
-  const coreAttr = core.getAttribute('position') as THREE.BufferAttribute;
-  for (let i = 0; i < coreAttr.count; i++) {
-    const x = coreAttr.getX(i);
-    const y = coreAttr.getY(i);
-    const z = coreAttr.getZ(i);
-    const k = 0.8 + hash(x * 6.3, z * 4.7, seed) * 0.4;
-    positions.push(x * k, y * k, z * k);
-    const tint = 0.56 + hash(x * 3.1 + seed, z * 5.9, 17) * 0.12;
-    colours.push(tint, tint, tint);
-  }
-  const coreCount = coreAttr.count;
-  core.dispose();
-
-  const leaves = 42;
-  for (let i = 0; i < leaves; i++) {
-    // Even spread over the sphere, wobbled: the spray keeps leaves in the
-    // silhouette from any side instead of showing a bare axis.
-    const ua = hash(i * 3.17 + seed * 1.7, i * 7.31 - seed, seed + 1);
-    const ub = hash(i * 5.71 - seed, i * 2.93 + seed * 2.3, seed + 3);
-    const uy = 1 - (2 * (i + 0.5)) / leaves;
-    const ur = Math.sqrt(Math.max(0, 1 - uy * uy));
-    const phi = i * Math.PI * (3 - Math.sqrt(5)) + (ub - 0.5) * 0.7;
-    let dirX = ur * Math.cos(phi);
-    let dirY = uy + (ua - 0.55) * 0.35;
-    let dirZ = ur * Math.sin(phi);
-    const dirLen = Math.hypot(dirX, dirY, dirZ) || 1;
-    dirX /= dirLen;
-    dirY /= dirLen;
-    dirZ /= dirLen;
-
-    // A second, unrelated direction: blending it in makes some blades lie
-    // across the spray instead of every one pointing outwards like a star.
-    const va = hash(i * 2.27 - seed, i * 6.13 + seed, seed + 5);
-    const vb = hash(i * 8.41 + seed * 1.3, i * 3.73 - seed, seed + 7);
-    const vy = va * 2 - 1;
-    const vr = Math.sqrt(Math.max(0, 1 - vy * vy));
-    const vphi = vb * Math.PI * 2;
-    const vx = vr * Math.cos(vphi);
-    const vz = vr * Math.sin(vphi);
-    const mix = 0.25 + ua * 0.3;
-    dirX = dirX * (1 - mix) + vx * mix;
-    dirY = dirY * (1 - mix) + vy * mix;
-    dirZ = dirZ * (1 - mix) + vz * mix;
-    const mixLen = Math.hypot(dirX, dirY, dirZ) || 1;
-    dirX /= mixLen;
-    dirY /= mixLen;
-    dirZ /= mixLen;
-
-    // A side across the blade, so the triangle has width and can bend.
-    const refY = Math.abs(dirY) > 0.92 ? 0 : 1;
-    const refX = refY === 0 ? 1 : 0;
-    let sideX = -dirZ * refY;
-    let sideY = dirZ * refX;
-    let sideZ = dirX * refY - dirY * refX;
-    const sideLen = Math.hypot(sideX, sideY, sideZ) || 1;
-    sideX /= sideLen;
-    sideY /= sideLen;
-    sideZ /= sideLen;
-
-    // Longer and wider than the clump's blades: at this scale the leaves must
-    // read one by one, not as another crushed ball.
-    const root = 0.08 + ua * 0.1;
-    const len = 0.5 + ub * 0.4;
-    const width = 0.12 + ua * 0.09;
-    const bend = (hash(i * 4.7 + seed, i * 9.1 - seed, seed + 19) - 0.5) * width * 1.4;
-    const bx = dirX * root;
-    const by = dirY * root;
-    const bz = dirZ * root;
-    const tx = bx + dirX * len + sideX * bend;
-    const ty = by + dirY * len + sideY * bend;
-    const tz = bz + dirZ * len + sideZ * bend;
-    const mx = bx + dirX * len * 0.45;
-    const my = by + dirY * len * 0.45;
-    const mz = bz + dirZ * len * 0.45;
-    const wx = mx + sideX * width;
-    const wy = my + sideY * width;
-    const wz = mz + sideZ * width;
-    positions.push(bx, by, bz, wx, wy, wz, tx, ty, tz);
-    const tint = 0.82 + hash(i * 9.7 + seed, i * 3.1 - seed, 23) * 0.18;
-    for (let v = 0; v < 3; v++) colours.push(tint, tint, tint);
-  }
-
-  const geometry = new THREE.BufferGeometry();
-  geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
-  geometry.setAttribute('color', new THREE.Float32BufferAttribute(colours, 3));
-  geometry.computeVertexNormals();
-  // Smooth normals on the core (the blades keep their per-face normals).
   const normals = geometry.getAttribute('normal') as THREE.BufferAttribute;
   for (let i = 0; i < coreCount; i++) {
     const x = positions[i * 3];

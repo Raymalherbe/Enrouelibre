@@ -49,37 +49,6 @@ export function runHedgeChecks(): void {
     }
   }
 
-  // An untrimmed hedge carries woody shoots with leaf tufts over its crown.
-  const bushy: BarrierStyle = { ...style, height: 0.95, branchy: true };
-  const grown = buildHedgeDetail([{ pts, style: bushy }], around, 60, 1, ground);
-  if (grown.stems.length < near.stems.length + 25) {
-    throw new Error(`haies : seulement ${grown.stems.length} tiges sur 99 m`);
-  }
-  if (grown.clumps.length < near.clumps.length + 120) {
-    throw new Error(`haies : seulement ${grown.clumps.length} grappes sur 99 m`);
-  }
-  let shoots = 0;
-  for (const stem of grown.stems) {
-    if (Math.hypot(stem.dx, stem.dy, stem.dz) < 0.9) {
-      throw new Error('haies : direction de rameau non normalisée');
-    }
-    if (stem.height >= 0.75) shoots++;
-  }
-  if (shoots < 25) {
-    throw new Error(`haies : seulement ${shoots} rameaux au-dessus de la couronne`);
-  }
-  if (!grown.clumps.some((clump) => clump.variant === 3)) {
-    throw new Error('haies : aucun rameau feuillu (variante 3 absente)');
-  }
-  for (const clump of grown.clumps) {
-    if (Math.abs(clump.z) > style.thickness / 2 + 1.7) {
-      throw new Error(`haies : touffe de rameau à ${Math.abs(clump.z).toFixed(2)} m de l’axe`);
-    }
-    if (clump.y < 99.6 || clump.y > 102.9) {
-      throw new Error(`haies : touffe de rameau à ${clump.y.toFixed(2)} m d’altitude`);
-    }
-  }
-
   // LOD: no foliage outside the radius, so the prism carries the distance.
   const far = buildHedgeDetail([{ pts, style }], { x: 500, z: 0 }, 60, 1, ground);
   if (far.clumps.length !== 0 || far.stems.length !== 0) {
