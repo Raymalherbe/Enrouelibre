@@ -2348,10 +2348,17 @@ function envAnchor(): { lat: number; lon: number } {
 
 function applyChosenEnvironment(env: EnvChoice): void {
   const anchor = envAnchor();
-  scene.applyEnvironment(resolveLook(env, anchor.lat, new Date()));
+  const now = new Date();
+  // Live weather keeps the place's own season and the device's hour: the
+  // saved choice must not freeze a summer morning in December.
+  const effective: EnvChoice =
+    env.mode === 'live'
+      ? { mode: 'live', weather: env.weather, season: seasonOf(now, anchor.lat), hour: deviceHour(now) }
+      : env;
+  scene.applyEnvironment(resolveLook(effective, anchor.lat, now));
   ui.setEnvironmentNow(
-    `Choisi : ${WEATHER_LABELS[env.weather]} · ${Math.round(env.hour)} h · ${SEASON_LABELS[env.season]}`,
-    env.weather,
+    `Choisi : ${WEATHER_LABELS[effective.weather]} · ${Math.round(effective.hour)} h · ${SEASON_LABELS[effective.season]}`,
+    effective.weather,
   );
 }
 

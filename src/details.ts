@@ -8,6 +8,7 @@ import {
   barrierStyleOf,
   buildRoadIndex,
   clampToRoadside,
+  roadOffset,
   cutAtRoadCrossings,
   JunctionDisc,
   RoadIndex,
@@ -53,9 +54,51 @@ interface BuildingItem {
   roof: [number, number, number];
   /** OSM `building` value: sheds and garages keep blank walls. */
   kind: string;
+  /** A house checked on the spot: real colours and openings. */
+  real?: RealHouse;
+  /** A church or a chapel: a slate roof, pointed windows, a bell tower. */
+  worship: boolean;
   /** Stable seed for the chimney and the tone of the door. */
   seed: number;
 }
+
+interface RealHouse {
+  /** Wall height under the eaves, in metres. */
+  height: number;
+  wall: RGB;
+  roof: RGB;
+  /** Sectional garage doors on the wall that faces the lane. */
+  garages: number;
+  /** Painted shutters: this house has none. */
+  shutters: boolean;
+  /**
+   * Front garden from the photo: depth of the gravel court to the lane, and
+   * the heights of the low stone wall and of the hedge behind it, in metres.
+   */
+  garden?: { depth: number; wall: number; hedge: number };
+}
+
+/**
+ * Houses whose owner gave the real colours and openings. The key is the OSM
+ * way id, so the footprint and the place stay the ones mapped on the ground.
+ */
+const REAL_HOUSES = new Map<number, RealHouse>([
+  [
+    // 19 route de Négreville, Le Poiré (Morville): a long single-storey
+    // farmhouse, white render, slate roof. The lane wall carries the garage
+    // door at the end of the house, then a French window, the front door and
+    // a window.
+    338180194,
+    {
+      height: 3.1,
+      wall: [0.87, 0.83, 0.7],
+      roof: [0.23, 0.25, 0.28],
+      garages: 1,
+      shutters: false,
+      garden: { depth: 9.6, wall: 0.7, hedge: 1.25 },
+    },
+  ],
+]);
 
 interface TreeItem {
   x: number;
@@ -81,6 +124,8 @@ interface CellData {
   waters: AreaPoly[];
   rivers: WorldPoint[][];
   barriers: BarrierItem[];
+  /** Gravel courts of houses checked on the spot, as flat quads. */
+  yards: WorldPoint[][];
 }
 
 interface Cell {
@@ -177,6 +222,9 @@ function hash(x: number, z: number, seed = 0): number {
   return s - Math.floor(s);
 }
 
+/** Building values that mean a church, whatever their amenity tag says. */
+const CHURCH_KINDS = new Set(['church', 'chapel', 'cathedral', 'abbey', 'basilica', 'monastery']);
+
 const WALL_COLORS: RGB[] = [
   [0.93, 0.9, 0.84],
   [0.86, 0.79, 0.68],
@@ -196,13 +244,21 @@ const ROOF_COLORS: RGB[] = [
 
 /** Pale surrounds and sills, and the glass itself, for every window. */
 const TRIM: RGB = [0.95, 0.93, 0.87];
+/** Muted shutter paints: grey-green, oxblood and slate blue. */
+const SHUTTER_COLORS: RGB[] = [
+  [0.34, 0.43, 0.4],
+  [0.42, 0.3, 0.26],
+  [0.31, 0.37, 0.47],
+];
 const STONE: RGB = [0.8, 0.78, 0.72];
 const GLASS: RGB = [0.14, 0.18, 0.22];
 
 /**
- * Plaster walls and glass panes. The `aWall` attribute is 2 on the panes, so
- * they take a low roughness in the shader and catch the sky without a second
- * material for the whole detail layer.
+ * Plaster walls, glass panes and tiled roofs in one material. The `aWall`
+ * attribute tells the shader what it draws: 1 a wall, 2 a lit window, 3 a dark
+ * window, 4 a roof, 0 a gable end or a flat roof. Panes take a low roughness
+ * and, at night, one in two glows warm; roofs carry a tile or slate pattern
+ * drawn from the face UV, so no texture is downloaded.
  */
 function createBuildingMaterial(): THREE.MeshStandardMaterial {
   const material = new THREE.MeshStandardMaterial({
@@ -210,22 +266,65 @@ function createBuildingMaterial(): THREE.MeshStandardMaterial {
     roughness: 0.88,
     metalness: 0.02,
   });
+  const uniforms = { uNight: { value: 0 } };
+  material.userData.uniforms = uniforms;
   material.onBeforeCompile = (shader) => {
+    shader.uniforms.uNight = uniforms.uNight;
     shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', '#include <common>\nattribute float aWall;\nvarying float vWall;')
-      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvWall = aWall;');
+      .replace(
+        '#include <common>',
+        '#include <common>\nattribute float aWall;\nvarying float vWall;\nvarying vec2 vRoofUv;',
+      )
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvWall = aWall;\nvRoofUv = uv;');
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', '#include <common>\nvarying float vWall;')
+      .replace(
+        '#include <common>',
+        '#include <common>\nvarying float vWall;\nvarying vec2 vRoofUv;\nuniform float uNight;',
+      )
+      .replace(
+        '#include <color_fragment>',
+        `#include <color_fragment>
+        if (vWall > 3.5 && vWall < 5.5) {
+          // Tiles: staggered courses, joints in shade, a slight tone per row.
+          // The face UV is in metres, so a tile keeps one size on every roof.
+          vec2 t = vRoofUv / vec2(0.5, 0.36);
+          float row = floor(t.y);
+          t.x += mod(row, 2.0) * 0.5;
+          vec2 f = fract(t);
+          float joint = min(smoothstep(0.0, 0.07, f.x), smoothstep(0.0, 0.08, f.y));
+          diffuseColor.rgb *= 0.62 + 0.38 * joint;
+          diffuseColor.rgb *= 0.92 + 0.16 * fract(row * 0.37);
+        }
+        if (vWall > 5.5) {
+          // Gravel: one tone per stone, from the face UV in metres.
+          vec2 g = floor(vRoofUv * 9.0);
+          float stone = fract(sin(dot(g, vec2(12.9898, 78.233))) * 43758.5453);
+          diffuseColor.rgb *= 0.84 + stone * 0.24;
+        }
+        if (vWall > 1.5 && vWall < 2.5 && uNight > 0.01) {
+          // A lit window throws warm light on the plaster around it.
+          diffuseColor.rgb = mix(diffuseColor.rgb, vec3(1.0, 0.8, 0.5), uNight * 0.88);
+        }`,
+      )
+      .replace(
+        '#include <emissivemap_fragment>',
+        `#include <emissivemap_fragment>
+        if (vWall > 1.5 && vWall < 2.5) {
+          // Lit panes give their own light: a dim village at night still shows
+          // warm windows, whatever the moon does.
+          totalEmissiveRadiance += vec3(1.0, 0.72, 0.36) * uNight * 0.9;
+        }`,
+      )
       .replace(
         '#include <roughnessmap_fragment>',
-        '#include <roughnessmap_fragment>\nif (vWall > 1.5) roughnessFactor = 0.18;',
+        '#include <roughnessmap_fragment>\nif (vWall > 1.5 && vWall < 3.5) roughnessFactor = 0.18;',
       )
       .replace(
         '#include <metalnessmap_fragment>',
-        '#include <metalnessmap_fragment>\nif (vWall > 1.5) metalnessFactor = 0.12;',
+        '#include <metalnessmap_fragment>\nif (vWall > 1.5 && vWall < 3.5) metalnessFactor = 0.12;',
       );
   };
-  material.customProgramCacheKey = () => 'facade-glass-v1';
+  material.customProgramCacheKey = () => 'facade-glass-roof-v3';
   material.side = THREE.FrontSide;
   return material;
 }
@@ -253,6 +352,16 @@ export class DetailLayer {
 
   private buildingMaterial = createBuildingMaterial();
   private barrierMaterial = new THREE.MeshStandardMaterial({
+    vertexColors: true,
+    roughness: 0.95,
+    metalness: 0.02,
+    side: THREE.DoubleSide,
+  });
+  /**
+   * Hedge volumes on their own, so the season can tint them: the same material
+   * would turn the stone walls rufous in autumn as well.
+   */
+  private hedgeBarrierMaterial = new THREE.MeshStandardMaterial({
     vertexColors: true,
     roughness: 0.95,
     metalness: 0.02,
@@ -323,6 +432,14 @@ export class DetailLayer {
   }
 
   /**
+   * After dark, one window in two glows warm. The state is baked per pane, so
+   * a house keeps the same lit windows as the rider goes by.
+   */
+  setNight(night: number): void {
+    this.buildingMaterial.userData.uniforms.uNight.value = Math.max(0, Math.min(1, night));
+  }
+
+  /**
    * Autumn leaves and snow on the trees. The materials are shared by every
    * tree, so the whole layer changes colour without rebuilding a cell.
    */
@@ -331,6 +448,12 @@ export class DetailLayer {
     const snowy = new THREE.Color(0x8f9ea6);
     this.leafMaterial.color.set(0x2f4a24).lerp(autumn, Math.min(1, leaf));
     this.hedgeTreeMaterial.color.set(0xffffff).lerp(autumn, Math.min(0.6, leaf));
+    // The hedge follows the season as a whole: its volume under the leaves too,
+    // otherwise the exposed green volume fights the rufous leaves in autumn.
+    for (const material of [this.hedgeLeafMaterial, this.hedgeBarrierMaterial]) {
+      material.color.set(0xffffff).lerp(autumn, Math.min(0.8, leaf));
+      material.color.lerp(snowy, Math.min(0.5, snow * 0.45));
+    }
     this.coniferMaterial.color.set(0x243c22).lerp(snowy, Math.min(1, snow * 0.45));
   }
 
@@ -357,7 +480,7 @@ export class DetailLayer {
     const ensure = (key: string): CellData => {
       let d = this.data.get(key);
       if (!d) {
-        d = { buildings: [], trees: [], waters: [], rivers: [], barriers: [] };
+        d = { buildings: [], trees: [], waters: [], rivers: [], barriers: [], yards: [] };
         this.data.set(key, d);
       }
       return d;
@@ -369,6 +492,10 @@ export class DetailLayer {
     this.roadIndex = roads;
 
     // --- Buildings -------------------------------------------------------
+    // A real garden needs the road ways and the projection: keep them before
+    // the buildings are bucketed.
+    this.roads = world.roads;
+    this.proj = proj;
     let built = 0;
     for (const way of world.buildings) {
       if (breathe && ++built % 150 === 0) await breathe();
@@ -401,16 +528,32 @@ export class DetailLayer {
       let height = Number.isFinite(taggedHeight) ? taggedHeight : Number.isFinite(levels) ? levels * 3.2 : 5.2 + seed * 1.6;
       height = Math.max(3, Math.min(45, height));
 
-      const wall = WALL_COLORS[Math.floor(seed * WALL_COLORS.length) % WALL_COLORS.length];
-      const roof = ROOF_COLORS[Math.floor(hash(cx, cz, 7) * ROOF_COLORS.length) % ROOF_COLORS.length];
+      const kind = (way.tags.building ?? way.tags['building:part'] ?? '').toLowerCase();
+      const worship = way.tags.amenity === 'place_of_worship' || CHURCH_KINDS.has(kind);
+      // A village church is taller than the houses around it: a nave of two
+      // storeys and a tower, never a cottage with a cross.
+      if (worship) height = Math.min(45, Math.max(height, 10 + seed * 4));
 
+      const real = REAL_HOUSES.get(way.id);
+      if (real) {
+        height = real.height;
+        this.addRealGarden(safe, real, roads);
+      }
+      const wall = real?.wall ?? WALL_COLORS[Math.floor(seed * WALL_COLORS.length) % WALL_COLORS.length];
+      const roof =
+        real?.roof ?? ROOF_COLORS[Math.floor(hash(cx, cz, 7) * ROOF_COLORS.length) % ROOF_COLORS.length];
+
+      const tone = 0.95 + seed * 0.1;
+      const paint: RGB = real ? wall : [wall[0] * tone, wall[1] * tone, wall[2] * tone];
       ensure(cellOf(cx, cz)).buildings.push({
         ring: safe,
         height,
-        wall: [wall[0] * (0.95 + seed * 0.1), wall[1] * (0.95 + seed * 0.1), wall[2] * (0.95 + seed * 0.1)],
+        wall: paint,
         roof,
-        kind: (way.tags.building ?? way.tags['building:part'] ?? '').toLowerCase(),
+        kind,
+        worship,
         seed,
+        real,
       });
     }
     if (breathe) await breathe();
@@ -432,8 +575,6 @@ export class DetailLayer {
     }
 
     // --- Walls, hedges and fences ------------------------------------------
-    this.roads = world.roads;
-    this.proj = proj;
     this.photoCells.clear();
     this.bucketBarriers(world.barriers ?? [], proj, false, roads);
     if (breathe) await breathe();
@@ -497,7 +638,7 @@ export class DetailLayer {
   private cellData(key: string): CellData {
     let data = this.data.get(key);
     if (!data) {
-      data = { buildings: [], trees: [], waters: [], rivers: [], barriers: [] };
+      data = { buildings: [], trees: [], waters: [], rivers: [], barriers: [], yards: [] };
       this.data.set(key, data);
     }
     return data;
@@ -698,9 +839,11 @@ export class DetailLayer {
    * hedge volumes stay in the streamed cells and carry the view beyond.
    */
   private hedgeLod(): { radius: number; spacing: number; maxClumps: number } {
-    if (this.quality.id === 'low') return { radius: 250, spacing: 1.5, maxClumps: 12000 };
-    if (this.quality.id === 'medium') return { radius: 330, spacing: 1.05, maxClumps: 18000 };
-    return { radius: 420, spacing: 0.8, maxClumps: 26000 };
+    // The foliage is built well ahead of the rider, so a hedge never pops up
+    // beside the wheel: the prism carries the view beyond that radius.
+    if (this.quality.id === 'low') return { radius: 330, spacing: 1.5, maxClumps: 14000 };
+    if (this.quality.id === 'medium') return { radius: 450, spacing: 1.05, maxClumps: 20000 };
+    return { radius: 560, spacing: 0.8, maxClumps: 28000 };
   }
 
   private updateHedgeDetail(px: number, pz: number): void {
@@ -836,6 +979,7 @@ export class DetailLayer {
     const water = new Builder();
     const boxes: BuildingBox[] = [];
 
+    this.addYards(builder, data.yards);
     this.addBuildings(builder, data.buildings, boxes);
     this.addWater(water, data.waters, data.rivers);
     this.addBarriers(group, data.barriers, geometries);
@@ -912,27 +1056,48 @@ export class DetailLayer {
       // Openings. The door sits in the middle of the longest wall; windows are
       // laid out wall by wall and the ground floor clears the door. Sheds and
       // garages stay blank on purpose.
-      const door = doorOf(ring, this.roadIndex);
-      if (!isOutbuilding(b.kind)) {
-        this.addWindows(builder, ring, base, b.height, door);
-      }
-      if (door) this.addDoor(builder, ring, base, wall, door);
-
-      // Roof: a gable over a rectangular house, hipped pans over any other
-      // footprint (see roof.ts), flat cap for tall blocks and barns. The pitch
-      // follows the span, so a cottage gets a steep Alpine roof and a wide barn
-      // stays shallow.
-      if (ring.length === 4 || b.height <= 10) {
-        const plan = ring.length === 4 ? gablePlan(ring) : hipPlan(ring);
-        this.addRoofFaces(builder, top, plan, b.roof, wall);
-        this.addEaves(builder, ring, top, b.roof);
-        let chimney = plan.ridges[0];
-        for (const ridge of plan.ridges) {
-          if (ridgeLength(ridge) > ridgeLength(chimney)) chimney = ridge;
-        }
-        if (chimney) this.addChimney(builder, chimney.m0, chimney.m1, top, chimney.rise, b.seed);
+      const door = b.real ? realDoorOf(ring, this.roadIndex) : doorOf(ring, this.roadIndex);
+      if (b.worship) {
+        this.addChurch(builder, ring, base, b.height, wall, door, b.seed);
       } else {
-        this.addFlatRoof(builder, ring, top, b.roof);
+        const garages = b.real?.garages ?? 0;
+        // On a real house the lane wall carries the garage door and the front
+        // openings, so the generic panes stay off it from one end to the other.
+        // The wing at its end holds the garage door, so it stays blank too.
+        const band =
+          garages > 0 && door && b.real
+            ? [{ wall: door.wall, from: -1, to: door.length + 1 }]
+            : undefined;
+        const wing = garages > 0 && door ? frontWingOf(ring, door) : -1;
+        if (wing >= 0) band?.push({ wall: wing, from: -1, to: 99 });
+        if (!isOutbuilding(b.kind)) {
+          this.addWindows(builder, ring, base, b.height, door, b.seed, b.real?.shutters ?? true, band);
+        }
+        if (b.real && b.real.garages > 0 && door) {
+          // The front wall is built opening by opening, garage door first: the
+          // drawn front door would stand in the middle of it.
+          this.addRealFront(builder, ring, base, door, b.wall);
+        } else if (door) {
+          this.addDoor(builder, ring, base, wall, door);
+        }
+
+        // Roof: a gable over a rectangular house, hipped pans over any other
+        // footprint (see roof.ts), flat cap for tall blocks and barns. The pitch
+        // follows the span, so a cottage gets a steep Alpine roof and a wide barn
+        // stays shallow.
+        if (ring.length === 4 || b.height <= 10) {
+          const plan = ring.length === 4 ? gablePlan(ring) : hipPlan(ring);
+          this.addRoofFaces(builder, top, plan, b.roof, wall);
+          this.addEaves(builder, ring, top, b.roof);
+          this.addGutter(builder, ring, top);
+          let chimney = plan.ridges[0];
+          for (const ridge of plan.ridges) {
+            if (ridgeLength(ridge) > ridgeLength(chimney)) chimney = ridge;
+          }
+          if (chimney) this.addChimney(builder, chimney.m0, chimney.m1, top, chimney.rise, b.seed);
+        } else {
+          this.addFlatRoof(builder, ring, top, b.roof);
+        }
       }
 
       // Volume for the chase-camera collision (roof included).
@@ -975,20 +1140,66 @@ export class DetailLayer {
     for (const face of plan.faces) {
       const tone = face.wall ? wall : color;
       const c = face.corners.map((v) => new THREE.Vector3(v.x, top + v.h, v.z));
+      // A roof pan carries the tile flag; a gable end stays plain plaster.
+      const flag = face.wall ? 0 : 4;
+      // UVs in metres, so the tile pattern keeps its real size from one roof to
+      // the next: a big roof shows more tiles, not bigger ones.
+      const w = c[0].distanceTo(c[1]);
+      const h = c.length === 4 ? c[0].distanceTo(c[3]) : c[0].distanceTo(c[2]);
       if (c.length === 3) {
-        builder.tri(c[0], c[1], c[2], [[0, 0], [1, 0], [0.5, 1]], tone, 0, !face.wall);
+        builder.tri(c[0], c[1], c[2], [[0, 0], [w, 0], [w / 2, h]], tone, flag, !face.wall);
       } else {
         builder.quad(
           c[0],
           c[1],
           c[2],
           c[3],
-          [[0, 0], [1, 0], [1, 1], [0, 1]],
+          [[0, 0], [w, 0], [w, h], [0, h]],
           tone,
-          0,
+          flag,
           !face.wall,
         );
       }
+    }
+  }
+
+  /**
+   * Zinc gutter along the eaves: a lip that runs out from the wall and the
+   * outer face that hangs under it. A house without one reads as a box with a
+   * lid; the thin dark line is enough to make the roof sit on the wall.
+   */
+  private addGutter(builder: Builder, ring: WorldPoint[], top: number): void {
+    const zinc: RGB = [0.34, 0.35, 0.37];
+    for (let i = 0; i < ring.length; i++) {
+      const p = ring[i];
+      const q = ring[(i + 1) % ring.length];
+      const len = Math.hypot(q.x - p.x, q.z - p.z);
+      if (len < 0.8) continue;
+      const nx = (q.z - p.z) / len;
+      const nz = -(q.x - p.x) / len;
+      const at = (t: number, off: number, y: number) =>
+        new THREE.Vector3(p.x + (q.x - p.x) * t + nx * off, y, p.z + (q.z - p.z) * t + nz * off);
+      // The lip.
+      builder.quad(
+        at(0, 0.02, top - 0.02),
+        at(0, 0.17, top - 0.02),
+        at(1, 0.17, top - 0.02),
+        at(1, 0.02, top - 0.02),
+        [[0, 0], [1, 0], [1, 1], [0, 1]],
+        zinc,
+        0,
+        true,
+      );
+      // The outer face, so the lip has a thickness from the saddle.
+      builder.quad(
+        at(0, 0.17, top - 0.02),
+        at(0, 0.17, top - 0.17),
+        at(1, 0.17, top - 0.17),
+        at(1, 0.17, top - 0.02),
+        [[0, 0], [1, 0], [1, 1], [0, 1]],
+        zinc,
+        0,
+      );
     }
   }
 
@@ -1078,7 +1289,8 @@ export class DetailLayer {
   /**
    * Windows on every wall of the building. The rhythm comes from the wall's own
    * length and height (`windowPlan`), so a cottage gets two or three panes per
-   * storey and a barn keeps its blank plaster.
+   * storey and a barn keeps its blank plaster. `seed` picks the house's
+   * shutters.
    */
   private addWindows(
     builder: Builder,
@@ -1086,6 +1298,9 @@ export class DetailLayer {
     base: number,
     height: number,
     door: { wall: number; center: number } | null,
+    seed: number,
+    shutters: boolean,
+    skip?: { wall: number; from: number; to: number }[],
   ): void {
     for (let i = 0; i < ring.length; i++) {
       const p = ring[i];
@@ -1096,7 +1311,17 @@ export class DetailLayer {
       const dirZ = (q.z - p.z) / length;
       const plan = windowPlan(length, height, door && door.wall === i ? door.center : undefined);
       for (const pane of plan) {
-        this.addPane(builder, p.x, p.z, dirX, dirZ, pane, base);
+        if (
+          skip?.some(
+            (s) =>
+              s.wall === i &&
+              pane.along + pane.width / 2 > s.from &&
+              pane.along - pane.width / 2 < s.to,
+          )
+        ) {
+          continue;
+        }
+        this.addPane(builder, p.x, p.z, dirX, dirZ, pane, base, seed, shutters);
       }
     }
   }
@@ -1110,12 +1335,25 @@ export class DetailLayer {
     dirZ: number,
     pane: WindowPane,
     base: number,
+    seed: number,
+    shutters: boolean,
   ): void {
     const y = base + pane.y;
     this.facadeQuad(builder, px, pz, dirX, dirZ, pane.along, y - 0.06, pane.width + 0.2, pane.height + 0.2, 0.03, TRIM);
-    this.facadeQuad(builder, px, pz, dirX, dirZ, pane.along, y, pane.width, pane.height, 0.055, GLASS, 2);
+    // One pane in two is lit after dark, keyed on its place: the same window
+    // keeps its state from one rebuild to the next.
+    const lit = hash(px + pane.along * 3.1, pz + pane.y * 1.7, 23) > 0.42 ? 2 : 3;
+    this.facadeQuad(builder, px, pz, dirX, dirZ, pane.along, y, pane.width, pane.height, 0.055, GLASS, lit);
     this.facadeQuad(builder, px, pz, dirX, dirZ, pane.along, y + 0.02, 0.05, pane.height - 0.04, 0.072, TRIM);
     this.facadeQuad(builder, px, pz, dirX, dirZ, pane.along, y - 0.14, pane.width + 0.24, 0.09, 0.09, STONE);
+    // A stone lintel over the pane, and painted shutters on the older houses.
+    this.facadeQuad(builder, px, pz, dirX, dirZ, pane.along, y + pane.height + 0.16, pane.width + 0.3, 0.1, 0.05, STONE);
+    if (shutters && seed > 0.45) {
+      const shutter = SHUTTER_COLORS[Math.floor(seed * 7) % SHUTTER_COLORS.length];
+      const edge = pane.width / 2 + 0.2;
+      this.facadeQuad(builder, px, pz, dirX, dirZ, pane.along - edge, y, 0.3, pane.height, 0.05, shutter);
+      this.facadeQuad(builder, px, pz, dirX, dirZ, pane.along + edge, y, 0.3, pane.height, 0.05, shutter);
+    }
   }
 
   /**
@@ -1161,6 +1399,132 @@ export class DetailLayer {
    * Door on the longest wall: a stone step, a pale surround and a dark timber
    * leaf. The old door was one dark quad floating on the plaster.
    */
+  /**
+   * Front of the house at 19 route de Négreville, as on the photo: the garage
+   * door at the end of the house, then a French window, the front door and a
+   * window. The distances run from the east end of that wall.
+   */
+  private addRealFront(
+    builder: Builder,
+    ring: WorldPoint[],
+    base: number,
+    door: { wall: number; center: number; length: number },
+    wall: RGB,
+  ): void {
+    const p = ring[door.wall];
+    const q = ring[(door.wall + 1) % ring.length];
+    const dirX = (q.x - p.x) / door.length;
+    const dirZ = (q.z - p.z) / door.length;
+    const cx = p.x + dirX * door.center;
+    const cz = p.z + dirZ * door.center;
+    const ground = this.hf.groundAt(cx, cz);
+    const sill = ground === null ? base + 0.02 : Math.max(base + 0.02, ground);
+    // The garage stands at the end of the house. The wall may run either way,
+    // so `at` turns a distance from the east end into a place on it.
+    const eastFar = q.x >= p.x;
+    const at = (d: number) => (eastFar ? door.length - d : d);
+    const put = (d: number, y: number, w: number, h: number, off: number, c: RGB, flag = 0) =>
+      this.facadeQuad(builder, p.x, p.z, dirX, dirZ, at(d), y, w, h, off, c, flag);
+
+    // A white ribbed garage door, as on the photo: vertical seams, a plaster
+    // reveal and a black handle near the ground.
+    const panel: RGB = [0.95, 0.95, 0.94];
+    const seam: RGB = [0.7, 0.71, 0.7];
+    const seal: RGB = [0.2, 0.2, 0.2];
+    const plaster: RGB = [wall[0] * 0.86, wall[1] * 0.86, wall[2] * 0.86];
+    const gw = 2.9;
+    const gh = 2.35;
+    type Put = (d: number, y: number, w: number, h: number, off: number, c: RGB) => void;
+    const drawGarage = (face: Put, gc: number, gy: number): void => {
+      face(gc, gy, gw + 0.18, gh + 0.16, 0.02, plaster);
+      face(gc, gy + 0.06, gw, gh, 0.05, panel);
+      for (let r = 1; r < 26; r++) {
+        face(gc - gw / 2 + (gw * r) / 26, gy + 0.1, 0.025, gh - 0.08, 0.058, seam);
+      }
+      face(gc, gy + 0.02, gw, 0.06, 0.064, seal);
+      face(gc - 0.5, gy + 0.42, 0.2, 0.05, 0.065, [0.1, 0.1, 0.1]);
+    };
+
+    // The garage door stands on the wing at the lane end of the house, where
+    // the photo shows it, not on the long front wall.
+    const wing = frontWingOf(ring, door);
+    if (wing >= 0) {
+      const wp = ring[wing];
+      const wq = ring[(wing + 1) % ring.length];
+      const wlen = Math.hypot(wq.x - wp.x, wq.z - wp.z);
+      const wdx = (wq.x - wp.x) / wlen;
+      const wdz = (wq.z - wp.z) / wlen;
+      const wcx = wp.x + wdx * (wlen / 2);
+      const wcz = wp.z + wdz * (wlen / 2);
+      const g = this.hf.groundAt(wcx, wcz);
+      const gy = g === null ? base + 0.02 : Math.max(base + 0.02, g);
+      drawGarage(
+        (d, y, w, h, off, c) => this.facadeQuad(builder, wp.x, wp.z, wdx, wdz, d, y, w, h, off, c),
+        wlen / 2,
+        gy,
+      );
+    }
+
+    // French window: two glass leaves from the threshold to the lintel, right
+    // at the lane end of the wall.
+    const fc = 1.9;
+    const fw = 2.0;
+    const fh = 2.15;
+    put(fc, sill - 0.02, fw + 0.24, fh + 0.14, 0.03, TRIM);
+    put(fc, sill + 0.06, fw, fh - 0.02, 0.055, GLASS, 3);
+    put(fc, sill + 0.06, fw - 0.08, 0.06, 0.072, TRIM);
+    put(fc, sill + 0.16, 0.07, fh - 0.12, 0.072, TRIM);
+    put(fc, sill, fw + 0.06, 0.07, 0.085, STONE);
+
+    // Front door: a painted timber leaf, a stone surround and a step. It
+    // stands further right than on the first pass, as the owner asked.
+    const dc = 5.05;
+    const dw = 1.0;
+    const dh = 2.12;
+    const timber: RGB = [0.24, 0.3, 0.28];
+    put(dc, sill - 0.02, dw + 0.22, dh + 0.14, 0.03, STONE);
+    put(dc, sill + 0.02, dw, dh, 0.055, timber);
+    const nX = dirZ;
+    const nZ = -dirX;
+    const dx0 = p.x + dirX * at(dc);
+    const dz0 = p.z + dirZ * at(dc);
+    const point = (d: number, o: number, y: number) =>
+      new THREE.Vector3(dx0 + dirX * d + nX * o, y, dz0 + dirZ * d + nZ * o);
+    const stepTop = sill + 0.06;
+    builder.quad(
+      point(-0.62, 0, stepTop),
+      point(0.62, 0, stepTop),
+      point(0.62, 0.3, stepTop),
+      point(-0.62, 0.3, stepTop),
+      [[0, 0], [1, 0], [1, 1], [0, 1]],
+      STONE,
+      0,
+      true,
+    );
+    builder.quad(
+      point(-0.62, 0.3, sill - 0.08),
+      point(-0.62, 0.3, stepTop),
+      point(0.62, 0.3, stepTop),
+      point(0.62, 0.3, sill - 0.08),
+      [[0, 0], [0, 1], [1, 1], [1, 0]],
+      STONE,
+      0,
+    );
+
+    // Two windows side by side at the far end of the wall, bigger than the
+    // first pass, set a little lower and further apart, as on the photo.
+    for (const wc of [8.5, 11.0]) {
+      const ww = 1.35;
+      const wh = 1.3;
+      const wy = sill + 0.8;
+      put(wc, wy - 0.06, ww + 0.2, wh + 0.2, 0.03, TRIM);
+      put(wc, wy, ww, wh, 0.055, GLASS, 3);
+      put(wc, wy + 0.02, 0.05, wh - 0.04, 0.072, TRIM);
+      put(wc, wy - 0.14, ww + 0.24, 0.09, 0.09, STONE);
+      put(wc, wy + wh + 0.16, ww + 0.3, 0.1, 0.05, STONE);
+    }
+  }
+
   private addDoor(
     builder: Builder,
     ring: WorldPoint[],
@@ -1215,37 +1579,447 @@ export class DetailLayer {
     this.facadeQuad(builder, p.x, p.z, dirX, dirZ, door.center, sill + 0.02, width, height, 0.055, timber);
   }
 
+  /**
+   * A village church: a steep slate roof over the nave, pointed windows down
+   * the long walls, a stone arch and a dark door on the lane's side, and a
+   * square bell tower over the crossing with a slate spire and a cross. A grid
+   * of house windows and a chimney never made a church of it.
+   */
+  private addChurch(
+    builder: Builder,
+    ring: WorldPoint[],
+    base: number,
+    height: number,
+    wall: RGB,
+    door: { wall: number; center: number; length: number } | null,
+    seed: number,
+  ): void {
+    const top = base + height;
+    const stone: RGB = [wall[0] * 0.97, wall[1] * 0.97, wall[2] * 0.95];
+    const slate: RGB = [0.24, 0.26, 0.31];
+    const glass: RGB = [0.11, 0.14, 0.19];
+    const metal: RGB = [0.16, 0.17, 0.18];
+
+    // Nave roof: steep, slate, gabled over a rectangular nave.
+    const plan = ring.length === 4 ? gablePlan(ring) : hipPlan(ring);
+    this.addRoofFaces(builder, top, plan, slate, stone);
+    this.addEaves(builder, ring, top, slate);
+    this.addGutter(builder, ring, top);
+
+    // Pointed windows down each long wall.
+    const sill = base + height * 0.34;
+    const tall = height * 0.3;
+    for (let i = 0; i < ring.length; i++) {
+      if (door && door.wall === i) continue;
+      const p = ring[i];
+      const q = ring[(i + 1) % ring.length];
+      const length = Math.hypot(q.x - p.x, q.z - p.z);
+      if (length < 5) continue;
+      const dirX = (q.x - p.x) / length;
+      const dirZ = (q.z - p.z) / length;
+      const nx = dirZ;
+      const nz = -dirX;
+      const count = Math.max(1, Math.floor(length / 5));
+      for (let c = 0; c < count; c++) {
+        const along = (length / (count + 1)) * (c + 1);
+        this.facadeQuad(builder, p.x, p.z, dirX, dirZ, along, sill + 0.14, 1.2, tall + 0.28, 0.05, stone);
+        this.facadeQuad(builder, p.x, p.z, dirX, dirZ, along, sill, 0.9, tall, 0.08, glass, 2);
+        // Pointed head over the pane.
+        const hx = p.x + dirX * along + nx * 0.08;
+        const hz = p.z + dirZ * along + nz * 0.08;
+        builder.tri(
+          new THREE.Vector3(hx + dirX * 0.45, sill + tall, hz + dirZ * 0.45),
+          new THREE.Vector3(hx - dirX * 0.45, sill + tall, hz - dirZ * 0.45),
+          new THREE.Vector3(hx, sill + tall + 0.52, hz),
+          [[0, 0], [1, 0], [0.5, 1]],
+          glass,
+          2,
+        );
+      }
+    }
+
+    // The door: a stone arch with a dark leaf, on the lane's side.
+    if (door) {
+      const p = ring[door.wall];
+      const q = ring[(door.wall + 1) % ring.length];
+      const dirX = (q.x - p.x) / door.length;
+      const dirZ = (q.z - p.z) / door.length;
+      const ground = this.hf.groundAt(p.x + dirX * door.center, p.z + dirZ * door.center);
+      const sill2 = ground === null ? base : Math.max(base, ground);
+      this.facadeQuad(builder, p.x, p.z, dirX, dirZ, door.center, sill2 - 0.05, 3.0, 4.0, 0.04, stone);
+      this.facadeQuad(builder, p.x, p.z, dirX, dirZ, door.center, sill2, 2.4, 3.4, 0.07, glass, 3);
+      const nx = dirZ;
+      const nz = -dirX;
+      const hx = p.x + dirX * door.center + nx * 0.07;
+      const hz = p.z + dirZ * door.center + nz * 0.07;
+      builder.tri(
+        new THREE.Vector3(hx + dirX * 1.2, sill2 + 3.4, hz + dirZ * 1.2),
+        new THREE.Vector3(hx - dirX * 1.2, sill2 + 3.4, hz - dirZ * 1.2),
+        new THREE.Vector3(hx, sill2 + 4.6, hz),
+        [[0, 0], [1, 0], [0.5, 1]],
+        glass,
+        2,
+      );
+    }
+
+    // Bell tower over the crossing: the volume that says "church" from afar.
+    let cx = 0;
+    let cz = 0;
+    for (const p of ring) {
+      cx += p.x;
+      cz += p.z;
+    }
+    cx /= ring.length;
+    cz /= ring.length;
+    let longest = 0;
+    let best = -1;
+    for (let i = 0; i < ring.length; i++) {
+      const p = ring[i];
+      const q = ring[(i + 1) % ring.length];
+      const l = Math.hypot(q.x - p.x, q.z - p.z);
+      if (l > best) {
+        best = l;
+        longest = i;
+      }
+    }
+    const p0 = ring[longest];
+    const q0 = ring[(longest + 1) % ring.length];
+    const dx = (q0.x - p0.x) / best;
+    const dz = (q0.z - p0.z) / best;
+    const px = -dz;
+    const pz = dx;
+    const hw = 1.9;
+    const towerTop = top + 3.5 + seed * 2;
+    const at = (a: number, b: number, y: number) =>
+      new THREE.Vector3(cx + dx * a + px * b, y, cz + dz * a + pz * b);
+
+    /** Quad or fan, wound so its face points away from the tower axis. */
+    const out = (pts: THREE.Vector3[], colour: RGB, wallFlag = 0) => {
+      const n = normalOf(pts[0], pts[1], pts[2]);
+      const mx = pts.reduce((s, v) => s + v.x, 0) / pts.length - cx;
+      const mz = pts.reduce((s, v) => s + v.z, 0) / pts.length - cz;
+      const ordered = n.x * mx + n.z * mz < 0 ? [...pts].reverse() : pts;
+      for (let k = 1; k < ordered.length - 1; k++) {
+        builder.tri(ordered[0], ordered[k], ordered[k + 1], [[0, 0], [1, 0], [0.5, 1]], colour, wallFlag);
+      }
+    };
+
+    // Four walls of the tower.
+    out([at(-hw, -hw, base), at(-hw, -hw, towerTop), at(hw, -hw, towerTop), at(hw, -hw, base)], stone);
+    out([at(hw, -hw, base), at(hw, -hw, towerTop), at(hw, hw, towerTop), at(hw, hw, base)], stone);
+    out([at(hw, hw, base), at(hw, hw, towerTop), at(-hw, hw, towerTop), at(-hw, hw, base)], stone);
+    out([at(-hw, hw, base), at(-hw, hw, towerTop), at(-hw, -hw, towerTop), at(-hw, -hw, base)], stone);
+
+    // Bell openings, one pair per face.
+    const bell = towerTop - 2.8;
+    for (const side of [-1, 1]) {
+      const b = side * (hw + 0.03);
+      out([at(-0.7, b, bell), at(0.7, b, bell), at(0.7, b, bell + 1.7), at(-0.7, b, bell + 1.7)], glass, 2);
+      out([at(b, -0.7, bell), at(b, 0.7, bell), at(b, 0.7, bell + 1.7), at(b, -0.7, bell + 1.7)], glass, 2);
+    }
+
+    // Spire: four slate triangles from the tower top to a point.
+    const apex = at(0, 0, towerTop + 7.5);
+    const corners = [at(-hw, -hw, towerTop), at(hw, -hw, towerTop), at(hw, hw, towerTop), at(-hw, hw, towerTop)];
+    for (let i = 0; i < 4; i++) {
+      let a = corners[i];
+      let b = corners[(i + 1) % 4];
+      const c = apex;
+      let n = normalOf(a, b, c);
+      if (n.y < 0) {
+        const t = b;
+        b = a;
+        a = t;
+        n = normalOf(a, b, c);
+      }
+      builder.tri(a, b, c, [[0, 0], [1, 0], [0.5, 1]], slate, 0);
+    }
+
+    // Cross on the point: two thin iron bars.
+    const bar = (mid: THREE.Vector3, sx: number, sy: number, sz: number) => {
+      const hx2 = sx / 2;
+      const hy2 = sy / 2;
+      const hz2 = sz / 2;
+      const v = (a: number, b: number, c: number) =>
+        new THREE.Vector3(mid.x + a * hx2, mid.y + b * hy2, mid.z + c * hz2);
+      const faces: Array<THREE.Vector3[]> = [
+        [v(-1, -1, -1), v(-1, 1, -1), v(1, 1, -1), v(1, -1, -1)],
+        [v(-1, -1, 1), v(1, -1, 1), v(1, 1, 1), v(-1, 1, 1)],
+        [v(-1, -1, -1), v(1, -1, -1), v(1, -1, 1), v(-1, -1, 1)],
+        [v(-1, 1, -1), v(-1, 1, 1), v(1, 1, 1), v(1, 1, -1)],
+        [v(-1, -1, -1), v(-1, -1, 1), v(-1, 1, 1), v(-1, 1, -1)],
+        [v(1, -1, -1), v(1, 1, -1), v(1, 1, 1), v(1, -1, 1)],
+      ];
+      for (const f of faces) {
+        const n = normalOf(f[0], f[1], f[2]);
+        let mx = 0;
+        let my = 0;
+        let mz = 0;
+        for (const p of f) {
+          mx += p.x / 4;
+          my += p.y / 4;
+          mz += p.z / 4;
+        }
+        mx -= mid.x;
+        my -= mid.y;
+        mz -= mid.z;
+        const ordered = n.x * mx + n.y * my + n.z * mz < 0 ? [...f].reverse() : f;
+        builder.quad(
+          ordered[0],
+          ordered[1],
+          ordered[2],
+          ordered[3],
+          [[0, 0], [1, 0], [1, 1], [0, 1]],
+          metal,
+          0,
+        );
+      }
+    };
+    bar(new THREE.Vector3(apex.x, apex.y + 0.45, apex.z), 0.09, 0.9, 0.09);
+    bar(new THREE.Vector3(apex.x, apex.y + 0.62, apex.z), 0.6, 0.09, 0.09);
+  }
+
+  /**
+   * Front garden of a house checked on the spot: a gravel court between the
+   * façade and the lane, a low stone wall on the kerb side and a hedge just
+   * behind it, both opened in front of the garage doors.
+   */
+  private addRealGarden(ring: WorldPoint[], real: RealHouse, roads: RoadIndex): void {
+    const garden = real.garden;
+    if (!garden) return;
+    const ccw = ensureCCW(ring);
+    const door = realDoorOf(ccw, roads);
+    if (!door) return;
+
+    const p = ccw[door.wall];
+    const q = ccw[(door.wall + 1) % ccw.length];
+    const dirX = (q.x - p.x) / door.length;
+    const dirZ = (q.z - p.z) / door.length;
+    let cx = 0;
+    let cz = 0;
+    for (const v of ccw) {
+      cx += v.x;
+      cz += v.z;
+    }
+    cx /= ccw.length;
+    cz /= ccw.length;
+    // Normal that points away from the house: the court and its wall stand on
+    // the lane side whatever the ring winding.
+    let nx = dirZ;
+    let nz = -dirX;
+    if ((p.x + q.x - 2 * cx) * nx + (p.z + q.z - 2 * cz) * nz < 0) {
+      nx = -nx;
+      nz = -nz;
+    }
+
+    const along = (d: number, o: number): WorldPoint => ({
+      x: p.x + dirX * d + nx * o,
+      z: p.z + dirZ * d + nz * o,
+    });
+    const side = 1.1;
+    // Gravel on the garage side, at the east end of the house, plus a band in
+    // front of the house; the rest of the square is lawn.
+    const gravelFrom = door.length - 0.8;
+    const gravelTo = door.length + 4.2;
+    const band = 3.0;
+    const yards: WorldPoint[][] = [
+      // The bay at the garage, from the house to the road.
+      [
+        along(gravelFrom, 0),
+        along(gravelTo, 0),
+        along(gravelTo, garden.depth),
+        along(gravelFrom, garden.depth),
+      ],
+      // The band in front of the house, up to the bay.
+      [along(-side, 0), along(gravelFrom, 0), along(gravelFrom, band), along(-side, band)],
+    ];
+    for (const yard of yards) {
+      const mid = {
+        x: (yard[0].x + yard[2].x) / 2,
+        z: (yard[0].z + yard[2].z) / 2,
+      };
+      this.cellData(`${Math.floor(mid.x / CELL)},${Math.floor(mid.z / CELL)}`).yards.push(yard);
+    }
+
+    const hedge: BarrierStyle = {
+      kind: 'hedge',
+      height: garden.hedge,
+      thickness: 0.95,
+      color: [0.15, 0.27, 0.12],
+    };
+    const plant = (pts: WorldPoint[], style: BarrierStyle): void => {
+      if (pts.length < 2) return;
+      const m = pts[Math.floor(pts.length / 2)];
+      this.cellData(`${Math.floor(m.x / CELL)},${Math.floor(m.z / CELL)}`).barriers.push({ pts, style });
+    };
+    // The drive stays open in front of the garage door, which stands at the
+    // east end of the wall (see addRealFront: 2.9 m wide, centre 1.75 m in).
+    const gate = door.length + 2.0;
+    const gap = 2.9 / 2 + 0.6;
+    const anchor = along(-side, garden.depth);
+    // One straight hedge in front of the house, aligned with the west wall.
+    plant([along(0, garden.depth - 1.05), along(gate - gap, garden.depth - 1.05)], hedge);
+    // A hedge runs along the east edge of the gravel, on the neighbour side.
+    plant([along(gravelTo + 0.15, 0.3), along(gravelTo + 0.15, garden.depth - 1.05)], hedge);
+    // The long hedge follows the road that leaves the junction on the left of
+    // the house, as on the photo: from the junction to the far houses. It is
+    // taken from the mapped branch way and set on the house side of it, so it
+    // keeps the real bend and stays on the verge.
+    const proj = this.proj;
+    if (!proj) return;
+    const road = roads.nearest(anchor.x, anchor.z);
+    const junction = road ?? anchor;
+    let branch: WorldPoint[] | null = null;
+    let best = 16;
+    for (const way of this.roads) {
+      if (way.tags.highway !== 'service') continue;
+      const pts = way.coords.map((c) => proj.toWorld(c.lon, c.lat));
+      if (pts.length < 2) continue;
+      const near = Math.min(...pts.map((pt) => Math.hypot(pt.x - junction.x, pt.z - junction.z)));
+      if (near < best) {
+        best = near;
+        branch = pts;
+      }
+    }
+    if (!branch) return;
+    // Walk from the end at the junction towards the far houses.
+    const d0 = Math.hypot(branch[0].x - junction.x, branch[0].z - junction.z);
+    const d1 = Math.hypot(
+      branch[branch.length - 1].x - junction.x,
+      branch[branch.length - 1].z - junction.z,
+    );
+    const line = d1 < d0 ? branch.slice().reverse() : branch;
+    const offset: WorldPoint[] = [];
+    for (let i = 0; i < line.length; i++) {
+      const a = line[Math.max(0, i - 1)];
+      const b = line[Math.min(line.length - 1, i + 1)];
+      const len = Math.hypot(b.x - a.x, b.z - a.z) || 1;
+      let nx = (b.z - a.z) / len;
+      let nz = -(b.x - a.x) / len;
+      if ((cx - line[i].x) * nx + (cz - line[i].z) * nz < 0) {
+        nx = -nx;
+        nz = -nz;
+      }
+      const half = roads.nearest(line[i].x, line[i].z)?.half ?? 2;
+      const off = roadOffset(half);
+      offset.push({ x: line[i].x + nx * off, z: line[i].z + nz * off });
+    }
+    // The long hedge runs along the left path. Its first point off the blacktop
+    // is the corner where the other hedges meet.
+    const clamped = clampToRoadside(resamplePolyline(offset, 1.6), roads, 1.5);
+    const onBlacktop = (pt: WorldPoint): boolean => {
+      const hit = roads.nearest(pt.x, pt.z);
+      return hit !== null && hit.dist < hit.half + ROAD_EDGE - 0.02;
+    };
+    let first = clamped.findIndex((pt) => !onBlacktop(pt));
+    if (first < 0) first = clamped.length - 1;
+    // The house hedge continues the façade line to the west, straight, until
+    // it meets the great hedge of the left path, like the white line.
+    const wx = -dirX;
+    const wz = -dirZ;
+    let meet: WorldPoint | null = null;
+    let bestT = Infinity;
+    for (let i = 0; i + 1 < clamped.length; i++) {
+      const a = clamped[i];
+      const b = clamped[i + 1];
+      const ex = b.x - a.x;
+      const ez = b.z - a.z;
+      const den = wx * ez - wz * ex;
+      if (Math.abs(den) < 1e-6) continue;
+      const t = ((a.x - p.x) * ez - (a.z - p.z) * ex) / den;
+      const s = ((a.x - p.x) * wz - (a.z - p.z) * wx) / den;
+      if (t > 0 && s >= 0 && s <= 1 && t < bestT) {
+        bestT = t;
+        meet = { x: p.x + wx * t, z: p.z + wz * t };
+      }
+    }
+    if (meet) plant([p, meet], hedge);
+    for (const piece of cutAtRoadCrossings(clamped.slice(first), roads)) {
+      plant(piece, hedge);
+    }
+  }
+
+  /** Gravel court: a fine grid of triangles that follows the terrain. */
+  private addYards(builder: Builder, yards: WorldPoint[][]): void {
+    for (const ring of yards) {
+      if (ring.length < 4) continue;
+      const [a, b, , d] = ring;
+      const ux = b.x - a.x;
+      const uz = b.z - a.z;
+      const vx = d.x - a.x;
+      const vz = d.z - a.z;
+      const across = Math.max(1, Math.ceil(Math.hypot(ux, uz) / 1.2));
+      const depth = Math.max(1, Math.ceil(Math.hypot(vx, vz) / 1.2));
+      const uLen = Math.hypot(ux, uz) || 1;
+      const vLen = Math.hypot(vx, vz) || 1;
+      const at = (i: number, j: number): THREE.Vector3 | null => {
+        const u = i / across;
+        const v = j / depth;
+        const x = a.x + ux * u + vx * v;
+        const z = a.z + uz * u + vz * v;
+        const h = this.hf.groundAt(x, z);
+        return h === null ? null : new THREE.Vector3(x, h + 0.08, z);
+      };
+      const uv = (p: THREE.Vector3): [number, number] => [
+        ((p.x - a.x) * ux + (p.z - a.z) * uz) / uLen,
+        ((p.x - a.x) * vx + (p.z - a.z) * vz) / vLen,
+      ];
+      for (let i = 0; i < across; i++) {
+        for (let j = 0; j < depth; j++) {
+          const p00 = at(i, j);
+          const p10 = at(i + 1, j);
+          const p11 = at(i + 1, j + 1);
+          const p01 = at(i, j + 1);
+          if (!p00 || !p10 || !p11 || !p01) continue;
+          const tone = 0.86 + hash(p00.x, p00.z, 41) * 0.26;
+          const color: RGB = [0.56 * tone, 0.41 * tone, 0.37 * tone];
+          builder.tri(p00, p10, p11, [uv(p00), uv(p10), uv(p11)], color, 6, true);
+          builder.tri(p00, p11, p01, [uv(p00), uv(p11), uv(p01)], color, 6, true);
+        }
+      }
+    }
+  }
+
   private addBarriers(
     group: THREE.Group,
     items: BarrierItem[],
     geometries: THREE.BufferGeometry[],
   ): void {
     if (items.length === 0) return;
-    const positions: number[] = [];
-    const colors: number[] = [];
+    const hedgePositions: number[] = [];
+    const hedgeColors: number[] = [];
+    const wallPositions: number[] = [];
+    const wallColors: number[] = [];
     for (const item of items) {
       const mesh = wallGeometry(item.pts, item.style, (x, z) => this.hf.groundAt(x, z));
+      const hedge = item.style.kind === 'hedge';
+      const positions = hedge ? hedgePositions : wallPositions;
+      const colors = hedge ? hedgeColors : wallColors;
       for (let i = 0; i < mesh.positions.length; i++) {
         positions.push(mesh.positions[i]);
         colors.push(mesh.colors[i]);
       }
     }
-    if (positions.length === 0) return;
 
-    const geometry = new THREE.BufferGeometry();
-    geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
-    geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
-    geometry.computeVertexNormals();
-    geometry.computeBoundingSphere();
-    geometries.push(geometry);
+    const add = (positions: number[], colors: number[], material: THREE.Material, name: string) => {
+      if (positions.length === 0) return;
+      const geometry = new THREE.BufferGeometry();
+      geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+      geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+      geometry.computeVertexNormals();
+      geometry.computeBoundingSphere();
+      geometries.push(geometry);
 
-    const mesh = new THREE.Mesh(geometry, this.barrierMaterial);
-    mesh.name = 'barriers';
-    mesh.castShadow = true;
-    mesh.receiveShadow = true;
-    mesh.matrixAutoUpdate = false;
-    mesh.updateMatrix();
-    group.add(mesh);
+      const mesh = new THREE.Mesh(geometry, material);
+      mesh.name = name;
+      mesh.castShadow = true;
+      mesh.receiveShadow = true;
+      mesh.matrixAutoUpdate = false;
+      mesh.updateMatrix();
+      group.add(mesh);
+    };
+    add(wallPositions, wallColors, this.barrierMaterial, 'barriers');
+    add(hedgePositions, hedgeColors, this.hedgeBarrierMaterial, 'hedges');
   }
 
   private addWater(builder: Builder, areas: AreaPoly[], rivers: WorldPoint[][]): void {
@@ -1429,6 +2203,7 @@ export class DetailLayer {
     this.clear();
     this.buildingMaterial.dispose();
     this.barrierMaterial.dispose();
+    this.hedgeBarrierMaterial.dispose();
     this.waterMaterial.dispose();
     this.trunkGeometry.dispose();
     this.leafGeometry.dispose();
@@ -1772,6 +2547,59 @@ function hedgeCrownGeometry(seed: number): THREE.BufferGeometry {
   geometry.computeVertexNormals();
   geometry.computeBoundingSphere();
   return geometry;
+}
+
+/**
+ * Front wall of a house checked on the spot: the wall of real length that
+ * stands nearest the lane. The nearest wall alone can be a short end wall on a
+ * bend (the way to the garage); the longest wall alone can be the back of a
+ * house whose garden is longer than its façade.
+ */
+/**
+ * The short wall that steps forward at the end of the lane wall, when the
+ * footprint has one: the garage door stands on it.
+ */
+function frontWingOf(
+  ring: WorldPoint[],
+  door: { wall: number; length: number },
+): number {
+  if (ring.length < 5) return -1;
+  const i = (door.wall + 2) % ring.length;
+  const p = ring[i];
+  const q = ring[(i + 1) % ring.length];
+  const len = Math.hypot(q.x - p.x, q.z - p.z);
+  const a = ring[door.wall];
+  const b = ring[(door.wall + 1) % ring.length];
+  if (len < 3.2 || len > 5.5) return -1;
+  const dot = ((q.x - p.x) * (b.x - a.x) + (q.z - p.z) * (b.z - a.z)) / (len * door.length);
+  return Math.abs(dot) > 0.9 ? i : -1;
+}
+
+function realDoorOf(
+  ring: WorldPoint[],
+  roads: RoadIndex | null,
+): { wall: number; center: number; length: number } | null {
+  const lengths = ring.map((p, i) => {
+    const q = ring[(i + 1) % ring.length];
+    return Math.hypot(q.x - p.x, q.z - p.z);
+  });
+  let wall = -1;
+  let best = Infinity;
+  for (const min of [10, 6]) {
+    for (let i = 0; i < lengths.length; i++) {
+      if (lengths[i] < min) continue;
+      const p = ring[i];
+      const q = ring[(i + 1) % ring.length];
+      const hit = roads?.nearest((p.x + q.x) / 2, (p.z + q.z) / 2);
+      if (hit && hit.dist < 25 && hit.dist < best) {
+        best = hit.dist;
+        wall = i;
+      }
+    }
+    if (wall >= 0) break;
+  }
+  if (wall < 0) return doorOf(ring, roads);
+  return { wall, center: lengths[wall] / 2, length: lengths[wall] };
 }
 
 /**

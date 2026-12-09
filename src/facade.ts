@@ -21,7 +21,7 @@ export interface WindowPane {
 /** Width of one pane, in metres. */
 export const PANE_WIDTH = 0.92;
 /** Smallest gap between two panes of the same storey, in metres. */
-export const PANE_GAP = 2.3;
+export const PANE_GAP = 2.6;
 /** Clear plaster kept at each corner, in metres. */
 export const PANE_EDGE = 0.95;
 /** Smallest gap between the door centre and a pane centre, in metres. */
@@ -29,7 +29,7 @@ export const DOOR_CLEARANCE = 1.3;
 /** Nominal storey height, used to decide how many rows a wall carries. */
 const STOREY = 2.9;
 const MAX_ROWS = 7;
-const MAX_COLUMNS = 8;
+const MAX_COLUMNS = 4;
 
 /**
  * Panes of one wall. A house wall carries one row per storey, centred in the

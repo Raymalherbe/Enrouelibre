@@ -355,6 +355,7 @@ export class Scene3D {
     this.renderer.toneMappingExposure = look.exposure;
     this.terrain.setEnvironment(look.snowCover, look.groundTint);
     this.details.setSeason(look.leafTint, look.snowCover);
+    this.details.setNight(look.night);
     this.weather.setMode(look.precipitation);
   }
 

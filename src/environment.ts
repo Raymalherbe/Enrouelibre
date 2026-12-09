@@ -144,13 +144,16 @@ export function deviceHour(date: Date): number {
 
 /** The season at that latitude: the southern hemisphere has it the other way. */
 export function seasonOf(date: Date, latitude: number): SeasonKind {
-  const month = date.getUTCMonth();
+  // The real season dates, the equinoxes and solstices of the north: winter on
+  // 21 December, spring on 20 March, summer on 21 June, autumn on 23 September.
+  // December is not winter yet for most of the month.
+  const md = (date.getUTCMonth() + 1) * 100 + date.getUTCDate();
   const north: SeasonKind =
-    month === 11 || month <= 1
+    md >= 1221 || md < 320
       ? 'winter'
-      : month <= 4
+      : md < 621
         ? 'spring'
-        : month <= 7
+        : md < 923
           ? 'summer'
           : 'autumn';
   if (latitude >= 0) return north;

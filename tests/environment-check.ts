@@ -44,9 +44,17 @@ export function runEnvironmentChecks(): void {
   expect(midnight.elevation < -8, `soleil à minuit ${midnight.elevation.toFixed(0)}°`);
 
   // The seasons, both hemispheres.
-  expect(seasonOf(june, 45) === 'summer', 'juin au nord');
-  expect(seasonOf(june, -45) === 'winter', 'juin au sud');
-  expect(seasonOf(december, 45) === 'winter', 'décembre au nord');
+  // June stays spring until the solstice (21 June) in the north.
+  expect(seasonOf(june, 45) === 'spring', 'mi-juin au nord');
+  expect(seasonOf(new Date(Date.UTC(2026, 6, 10)), 45) === 'summer', 'juillet au nord');
+  expect(seasonOf(new Date(Date.UTC(2026, 6, 10)), -45) === 'winter', 'juillet au sud');
+  // Real season dates: December stays autumn until the solstice.
+  expect(seasonOf(december, 45) === 'autumn', 'début décembre au nord');
+  expect(seasonOf(new Date(Date.UTC(2026, 11, 21)), 45) === 'winter', 'solstice d’hiver au nord');
+  expect(seasonOf(new Date(Date.UTC(2026, 11, 21)), -45) === 'summer', 'solstice au sud');
+  expect(seasonOf(new Date(Date.UTC(2026, 2, 20)), 45) === 'spring', 'équinoxe de printemps au nord');
+  expect(seasonOf(new Date(Date.UTC(2026, 5, 21)), 45) === 'summer', 'solstice d’été au nord');
+  expect(seasonOf(new Date(Date.UTC(2026, 8, 23)), 45) === 'autumn', 'équinoxe d’automne au nord');
   expect(seasonOf(new Date(Date.UTC(2026, 9, 15)), 45) === 'autumn', 'octobre au nord');
   expect(seasonOf(new Date(Date.UTC(2026, 3, 15)), 45) === 'spring', 'avril au nord');
 
