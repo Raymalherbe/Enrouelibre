@@ -19,6 +19,8 @@ export interface WorldData {
   buildings: RawWay[];
   areas: RawWay[];
   waterways: RawWay[];
+  /** `natural=coastline` ways: the boundary between land and sea. */
+  coastlines: RawWay[];
   /** `railway=rail|light_rail|tram…` ways: ballast, sleepers and rails. */
   railways: RawWay[];
   /** `barrier=*` and `natural=tree_row` ways: walls, hedges, fences, tree rows. */
@@ -81,6 +83,7 @@ export interface Classified {
   buildings: RawWay[];
   areas: RawWay[];
   waterways: RawWay[];
+  coastlines: RawWay[];
   railways: RawWay[];
   barriers: RawWay[];
 }
@@ -91,6 +94,7 @@ export function classify(ways: RawWay[]): Classified {
   const buildings: RawWay[] = [];
   const areas: RawWay[] = [];
   const waterways: RawWay[] = [];
+  const coastlines: RawWay[] = [];
   const railways: RawWay[] = [];
   const barriers: RawWay[] = [];
 
@@ -107,8 +111,18 @@ export function classify(ways: RawWay[]): Classified {
       railways.push(way);
       continue;
     }
+    if (tags.natural === 'coastline') {
+      coastlines.push(way);
+      continue;
+    }
     if ((tags.building || tags['building:part']) && isArea) {
       buildings.push(way);
+      continue;
+    }
+    // `waterway=riverbank` is an area of water, not a centreline: sending it to
+    // the waterway bucket dropped the surface and left the river invisible.
+    if (isArea && tags.waterway === 'riverbank') {
+      areas.push(way);
       continue;
     }
     if (tags.waterway) {
@@ -133,7 +147,7 @@ export function classify(ways: RawWay[]): Classified {
       areas.push(way);
     }
   }
-  return { roads, buildings, areas, waterways, railways, barriers };
+  return { roads, buildings, areas, waterways, coastlines, railways, barriers };
 }
 
 export function buildQuery(lat: number, lon: number, radius: number): string {
@@ -145,6 +159,7 @@ export function buildQuery(lat: number, lon: number, radius: number): string {
   way(around:${r},${lat},${lon})[landuse];
   way(around:${r},${lat},${lon})[leisure];
   way(around:${r},${lat},${lon})[waterway];
+  way(around:${r},${lat},${lon})[natural=coastline];
   way(around:${r},${lat},${lon})[railway];
   way(around:${r},${lat},${lon})[natural~"^(water|wood|scrub|grassland|bare_rock|sand|beach|wetland|heath|scree|cliff)$"];
   way(around:${r},${lat},${lon})["area:highway"];

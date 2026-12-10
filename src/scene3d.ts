@@ -13,6 +13,8 @@ import { clamp, LocalProjection } from './geo';
 import { RoadGraph } from './graph';
 import { BridgeLayer } from './bridges';
 import { RailLayer } from './rails';
+import { SeaLayer } from './sea';
+import { SeaMask } from './seamask';
 import { buildUnderWorld } from './under';
 import { ROAD_LIFT, RoadLayer } from './roads3d';
 import { TerrainLayer } from './terrain';
@@ -77,6 +79,7 @@ export class Scene3D {
   private roads = new RoadLayer();
   private bridges = new BridgeLayer();
   private rails = new RailLayer();
+  private sea = new SeaLayer();
   private details: DetailLayer;
   private cyclist = new Cyclist();
   private riderHelmet: THREE.Object3D | null = null;
@@ -211,7 +214,7 @@ export class Scene3D {
     this.shadowPlane.rotation.x = -Math.PI / 2;
     this.scene.add(this.shadowPlane);
 
-    this.scene.add(this.cyclist.group, this.signGroup, this.weather.group);
+    this.scene.add(this.cyclist.group, this.signGroup, this.weather.group, this.sea.group);
     this.resize();
   }
 
@@ -235,7 +238,18 @@ export class Scene3D {
     const land = LandCover.build(world.areas, proj);
     await this.breathe();
 
-    const terrain = new TerrainLayer(hf, land, quality);
+    // The sea is cut by the real coastline: low land behind it stays dry.
+    const coastlines = world.coastlines.map((way) =>
+      way.coords.map((coord) => proj.toWorld(coord.lon, coord.lat)),
+    );
+    const seaMask = SeaMask.build(
+      coastlines,
+      (x, z) => hf.rawGroundAt(x, z),
+      world.radius + 300,
+      160,
+    );
+
+    const terrain = new TerrainLayer(hf, land, quality, seaMask);
     const details = new DetailLayer(hf, land, quality);
     const roads = new RoadLayer();
     const bridges = new BridgeLayer();
@@ -292,6 +306,8 @@ export class Scene3D {
     this.rails = rails;
     this.details = details;
     this.scene.add(terrain.group, roads.group, details.group, bridges.group, rails.group);
+    this.sea.build(seaMask);
+    this.sea.group.visible = true;
 
     this.world = { graph, proj, hf, land, quality };
     this.renderer.shadowMap.enabled = quality.shadows;
@@ -534,7 +550,8 @@ export class Scene3D {
 
     if (this.world) {
       this.terrain.update(pose.x, pose.z);
-      this.details.update(pose.x, pose.z);
+      this.details.update(pose.x, pose.z, dt);
+      this.sea.update(dt);
     }
 
     if (!running) {

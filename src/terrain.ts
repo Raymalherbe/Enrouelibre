@@ -5,6 +5,7 @@ import * as THREE from 'three';
 import { CHUNK_SIZE, QualityPreset } from './config';
 import { HeightField } from './height';
 import { LandCover, SURFACE } from './landcover';
+import { SeaMask } from './seamask';
 
 interface Chunk {
   mesh: THREE.Mesh;
@@ -52,6 +53,7 @@ export class TerrainLayer {
     private hf: HeightField,
     private land: LandCover,
     quality: QualityPreset,
+    private sea: SeaMask | null = null,
   ) {
     this.quality = quality;
     this.group.name = 'terrain';
@@ -161,12 +163,18 @@ export class TerrainLayer {
     for (let iz = 0; iz < n; iz++) {
       for (let ix = 0; ix < n; ix++) {
         // Ground only: a bridge deck must not lift the terrain into a dam.
-        const h = this.hf.groundAt(x0 + ix * step, z0 + iz * step);
+        const wx = x0 + ix * step;
+        const wz = z0 + iz * step;
+        const h = this.hf.groundAt(wx, wz);
         if (h === null) {
           this.building.delete(key);
           return; // retried on a later frame once the DEM tile arrives
         }
-        heights[iz * n + ix] = h;
+        // The DEM gives exactly zero over the sea, which is the same level as
+        // the water surface: the water disappeared under a flat green sheet.
+        // Only the cells the coastline lets the sea into are dug; low land
+        // behind the coast keeps its own ground.
+        heights[iz * n + ix] = this.sea?.isSea(wx, wz) ? h - 1.2 : h;
       }
     }
 
@@ -186,7 +194,7 @@ export class TerrainLayer {
         const hz = heights[Math.min(n - 1, iz + 1) * n + ix] - heights[Math.max(0, iz - 1) * n + ix];
         const steep = (100 * Math.hypot(hx, hz)) / (2 * step);
 
-        const [r, g, b] = this.colorAt(wx, wz, h, steep);
+        const [r, g, b] = this.colorAt(wx, wz, h, steep, this.sea?.isSea(wx, wz) ?? false);
         colors[i * 3] = r;
         colors[i * 3 + 1] = g;
         colors[i * 3 + 2] = b;
@@ -226,7 +234,13 @@ export class TerrainLayer {
     this.building.delete(key);
   }
 
-  private colorAt(x: number, z: number, h: number, steep: number): [number, number, number] {
+  private colorAt(
+    x: number,
+    z: number,
+    h: number,
+    steep: number,
+    sea: boolean,
+  ): [number, number, number] {
     const surface = this.land.at(x, z);
     const base = surface >= 0 && PALETTE[surface] ? PALETTE[surface] : PALETTE[SURFACE.Grass];
     let [r, g, b] = base;
@@ -236,6 +250,15 @@ export class TerrainLayer {
     r += noise;
     g += noise * 1.1;
     b += noise * 0.7;
+
+    // The sea bed, seen through the water: sand and grass must not stay bright
+    // green under the waves. The coastline decides, not the altitude alone.
+    if (sea) {
+      const depth = Math.min(1, Math.max(0, (1.5 - h) / 6));
+      r += (0.12 - r) * depth;
+      g += (0.17 - g) * depth;
+      b += (0.19 - b) * depth;
+    }
 
     // Steep ground turns to rock, high ground turns rocky then snowy.
     const rockMix = Math.min(1, Math.max(0, (steep - 38) / 55));

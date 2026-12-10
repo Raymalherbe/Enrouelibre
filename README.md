@@ -330,6 +330,11 @@ garde son propre niveau au lieu de monter sur le tablier.
   sont dessinés (ballast, traverses, deux rails), et une voie taguée `bridge=yes`
   reçoit son propre tablier, surélevé au-dessus des routes, rivières ou autres
   voies qu'elle croise.
+- **Mer, fleuves et rivières** : la mer est délimitée par les traits de côte
+  `natural=coastline` et animée de vagues ; les terres basses derrière la côte
+  (polders, marais) restent sèches. Les fleuves, rivières, ruisseaux et canaux
+  sont dessinés à leur largeur réelle (ou selon leur type), et les berges
+  taguées `waterway=riverbank` sont des surfaces d'eau.
 - **Intersections** : nœuds de degré ≥ 3, options triées par écart de cap, panneaux
   3D flottants (un par direction) levés 45 m avant le carrefour ; **ce sont eux le
   choix** : un toucher sur un panneau prend sa route (raycasting), y compris avant

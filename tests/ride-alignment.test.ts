@@ -39,6 +39,8 @@ import { runLeanChecks } from './lean-check';
 import { runFacadeChecks } from './facade-check';
 import { runHedgeChecks } from './hedge-check';
 import { runRoofChecks } from './roof-check';
+import { waterHalfWidth } from '../src/water';
+import { SEA_LEVEL, SeaMask } from '../src/seamask';
 
 const PROJ = new LocalProjection(6.0303, 45.0553);
 const DT = 1 / 60;
@@ -1104,6 +1106,93 @@ function runBarrierChecks(): void {
   );
 }
 
+/**
+ * Water: a river is not a stream, and a riverbank mapped as an area is water,
+ * not a centreline that the renderer silently dropped.
+ */
+function runWaterChecks(): void {
+  const river = waterHalfWidth({ waterway: 'river' });
+  const stream = waterHalfWidth({ waterway: 'stream' });
+  const ditch = waterHalfWidth({ waterway: 'ditch' });
+  if (!(river > stream && stream > ditch)) {
+    throw new Error(
+      `eau : demi-largeurs incohérentes (rivière ${river} m, ruisseau ${stream} m, fossé ${ditch} m)`,
+    );
+  }
+  if (Math.abs(waterHalfWidth({ waterway: 'stream', width: '12' }) - 6) > 1e-6) {
+    throw new Error('eau : la largeur taguée n’est pas lue');
+  }
+  if (waterHalfWidth({ waterway: 'river', width: '1000' }) > 40) {
+    throw new Error('eau : une largeur aberrante n’est pas plafonnée');
+  }
+
+  const banks = classify(
+    ways([
+      {
+        id: 99,
+        pts: [[-30, 0], [30, 0], [30, 20], [-30, 20]],
+        tags: { waterway: 'riverbank' },
+      },
+    ]),
+  );
+  if (banks.areas.length !== 1 || banks.waterways.length !== 0) {
+    throw new Error(
+      `eau : berge classée en ${banks.waterways.length} cours d’eau et ${banks.areas.length} surface, attendu 0 et 1`,
+    );
+  }
+
+  console.log(
+    `eau : OK (demi-largeurs rivière ${river} m, ruisseau ${stream} m, fossé ${ditch} m, ` +
+      'largeur taguée lue, berge en surface)',
+  );
+}
+
+/**
+ * The sea is cut by natural=coastline. Low land behind the coast stays dry even
+ * below sea level (a polder), and an estuary fills up to its head without
+ * flooding the banks.
+ */
+function runSeaChecks(): void {
+  if (SEA_LEVEL !== 0) throw new Error(`mer : niveau ${SEA_LEVEL} m, attendu 0 m`);
+
+  const low = (): number => -2;
+  // Land on the left, water on the right: heading north with the sea east.
+  const coast = [[{ x: 0, z: 200 }, { x: 0, z: -200 }]];
+  const polder = SeaMask.build(coast, low, 200, 80);
+  if (!polder.isSea(100, 0)) throw new Error('mer : la côte n’a pas rempli la mer');
+  if (polder.isSea(-100, 0)) {
+    throw new Error('mer : la terre basse derrière la côte est inondée');
+  }
+
+  // A shallow shelf is sea, the low cliff behind it is land.
+  const shallow = (x: number): number => (x > 0 ? (x > 50 ? 1.2 : 0.2) : 2);
+  const shelf = SeaMask.build(coast, shallow, 200, 80);
+  if (!shelf.isSea(30, 0) || shelf.isSea(80, 0)) {
+    throw new Error('mer : le niveau de la mer ne sépare pas le haut-fond de la côte');
+  }
+
+  // Estuary: two banks open to the east and a head upstream, low land outside.
+  const estuary = [
+    [{ x: 0, z: -20 }, { x: 200, z: -20 }],
+    [{ x: 200, z: 20 }, { x: 0, z: 20 }],
+    [{ x: 0, z: 20 }, { x: 0, z: -20 }],
+  ];
+  const mouth = SeaMask.build(estuary, low, 200, 80);
+  if (!mouth.isSea(90, 0)) throw new Error('mer : l’estuaire n’est pas rempli');
+  if (mouth.isSea(90, 60) || mouth.isSea(90, -60)) {
+    throw new Error('mer : l’eau passe derrière les berges de l’estuaire');
+  }
+  if (mouth.isSea(-60, 0)) throw new Error('mer : l’eau passe derrière la tête de l’estuaire');
+
+  const inland = SeaMask.build([], low, 200, 80);
+  if (inland.seaCells !== 0) throw new Error('mer : un bassin sans littoral est devenu une mer');
+
+  console.log(
+    `mer : OK (niveau ${SEA_LEVEL} m, terre basse à -2 m laissée sèche, haut-fond à 0,2 m en eau, ` +
+      `estuaire rempli, berges et tête sèches, aucun littoral sans mer)`,
+  );
+}
+
 function runOcclusionChecks(): void {
   const boxes: BuildingBox[] = [
     { minX: 2, maxX: 9, minY: 0, maxY: 12, minZ: -4, maxZ: 4 },
@@ -1273,6 +1362,8 @@ runBridgeRampCheck();
 runUnderpassShelfCheck();
 runBarrierChecks();
 runGpxChecks();
+runWaterChecks();
+runSeaChecks();
 runRouteChecks();
 runIntervalsChecks();
 runWorkoutChecks();

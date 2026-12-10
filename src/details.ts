@@ -27,6 +27,7 @@ import { buildHedgeDetail, HedgePiece, LeafClump } from './hedgedetail';
 import { RawWay, WorldData } from './osm';
 import { resamplePolyline } from './polyline';
 import { BuildingBox, cameraPoint, CAMERA_MARGIN, Point3 } from './occluders';
+import { waterHalfWidth } from './water';
 
 const CELL = 300;
 /** Detail cells built per frame, so a region change never stalls the ride. */
@@ -118,11 +119,17 @@ interface BarrierItem {
   photo?: boolean;
 }
 
+interface RiverItem {
+  pts: WorldPoint[];
+  /** Half width of the ribbon, from the way's `width` or its waterway type. */
+  half: number;
+}
+
 interface CellData {
   buildings: BuildingItem[];
   trees: TreeItem[];
   waters: AreaPoly[];
-  rivers: WorldPoint[][];
+  rivers: RiverItem[];
   barriers: BarrierItem[];
   /** Gravel courts of houses checked on the spot, as flat quads. */
   yards: WorldPoint[][];
@@ -389,6 +396,9 @@ export class DetailLayer {
   private hedgeDetailX = Number.POSITIVE_INFINITY;
   private hedgeDetailZ = Number.POSITIVE_INFINITY;
   private hedgeDetailDirty = true;
+  /** Animated ripples on every water surface: lakes, rivers and sea inlets. */
+  private waterUniforms = { time: { value: 0 } };
+  private waterTime = 0;
   private waterMaterial = new THREE.MeshStandardMaterial({
     color: 0x2d5f76,
     roughness: 0.12,
@@ -423,6 +433,32 @@ export class DetailLayer {
   ) {
     this.quality = quality;
     this.group.name = 'details';
+    // A gentle moving ripple on the flat water surfaces: the same material is
+    // shared by every cell, so the whole water moves without a rebuild.
+    this.waterMaterial.onBeforeCompile = (shader) => {
+      shader.uniforms.uTime = this.waterUniforms.time;
+      shader.vertexShader = shader.vertexShader
+        .replace('#include <common>', '#include <common>\nvarying vec3 vWaterWorld;')
+        .replace(
+          '#include <begin_vertex>',
+          '#include <begin_vertex>\nvWaterWorld = (modelMatrix * vec4(transformed, 1.0)).xyz;',
+        );
+      shader.fragmentShader = shader.fragmentShader
+        .replace(
+          '#include <common>',
+          '#include <common>\nuniform float uTime;\nvarying vec3 vWaterWorld;',
+        )
+        .replace(
+          '#include <normal_fragment_begin>',
+          '#include <normal_fragment_begin>\n' +
+            'float waterRipple = sin(vWaterWorld.x * 0.7 + uTime * 1.8) * 0.045\n' +
+            '                  + sin(vWaterWorld.z * 0.9 - uTime * 1.4) * 0.035;\n' +
+            'normal.x += waterRipple;\n' +
+            'normal.z += cos(vWaterWorld.z * 0.6 + uTime * 1.1) * 0.035;\n' +
+            'normal = normalize(normal);',
+        );
+    };
+    this.waterMaterial.customProgramCacheKey = () => 'water-ripples-v1';
   }
 
   setQuality(quality: QualityPreset): void {
@@ -571,7 +607,7 @@ export class DetailLayer {
       const pts = way.coords.map((c) => proj.toWorld(c.lon, c.lat));
       if (pts.length < 2) continue;
       const mid = pts[Math.floor(pts.length / 2)];
-      ensure(cellOf(mid.x, mid.z)).rivers.push(pts);
+      ensure(cellOf(mid.x, mid.z)).rivers.push({ pts, half: waterHalfWidth(way.tags) });
     }
 
     // --- Walls, hedges and fences ------------------------------------------
@@ -792,7 +828,9 @@ export class DetailLayer {
     this.hedgeDetailDirty = true;
   }
 
-  update(px: number, pz: number): void {
+  update(px: number, pz: number, dt = 0): void {
+    this.waterTime += Math.max(0, Math.min(0.1, dt));
+    this.waterUniforms.time.value = this.waterTime;
     const radius = this.quality.detailRadius;
     const cells = Math.ceil(radius / CELL);
     const cx0 = Math.floor(px / CELL);
@@ -2022,7 +2060,7 @@ export class DetailLayer {
     add(hedgePositions, hedgeColors, this.hedgeBarrierMaterial, 'hedges');
   }
 
-  private addWater(builder: Builder, areas: AreaPoly[], rivers: WorldPoint[][]): void {
+  private addWater(builder: Builder, areas: AreaPoly[], rivers: RiverItem[]): void {
     for (const area of areas) {
       const heights = area.ring.map((p) => this.hf.groundAt(p.x, p.z));
       if (heights.some((h) => h === null)) continue;
@@ -2044,9 +2082,8 @@ export class DetailLayer {
       }
     }
 
-    for (const river of rivers) {
+    for (const { pts: river, half } of rivers) {
       if (river.length < 2) continue;
-      const half = 2.2;
       let prevL: THREE.Vector3 | null = null;
       let prevR: THREE.Vector3 | null = null;
       for (let i = 0; i < river.length; i++) {
