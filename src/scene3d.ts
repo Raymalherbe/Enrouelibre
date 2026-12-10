@@ -12,6 +12,8 @@ import { LandCover } from './landcover';
 import { clamp, LocalProjection } from './geo';
 import { RoadGraph } from './graph';
 import { BridgeLayer } from './bridges';
+import { RailLayer } from './rails';
+import { buildUnderWorld } from './under';
 import { ROAD_LIFT, RoadLayer } from './roads3d';
 import { TerrainLayer } from './terrain';
 import { RawWay, WorldData } from './osm';
@@ -74,6 +76,7 @@ export class Scene3D {
   private terrain: TerrainLayer;
   private roads = new RoadLayer();
   private bridges = new BridgeLayer();
+  private rails = new RailLayer();
   private details: DetailLayer;
   private cyclist = new Cyclist();
   private riderHelmet: THREE.Object3D | null = null;
@@ -236,16 +239,24 @@ export class Scene3D {
     const details = new DetailLayer(hf, land, quality);
     const roads = new RoadLayer();
     const bridges = new BridgeLayer();
+    const rails = new RailLayer();
 
-    // Bridge decks before the roads: the ribbons and the rider must follow the
+    // Road shelves first: a bridge abutment meets the approach at the shelf
+    // level, not at the raw DEM a metre below it.
+    roads.plan(graph, hf);
+
+    // What passes under each bridge (river, road, railway) sets the minimum
+    // deck level: the bridge climbs over it instead of cutting through it.
+    const under = buildUnderWorld(graph, world, proj, hf, land);
+
+    // Bridge decks before the ribbons: the roads and the rider must follow the
     // deck instead of being draped into the river underneath.
-    const decks = bridges.build(graph, hf);
-    // Decks first, then everything that asks the ground for a height: the road
-    // ribbons and the hedges must land on the deck, not in the river below.
-    hf.setDecks(decks);
+    const built = bridges.build(graph, hf, under);
+    hf.setDecks(built.decks);
+    hf.setRamps(built.ramps);
     await this.breathe();
 
-    await roads.build(graph, hf, () => this.breathe());
+    await roads.build(graph, hf, () => this.breathe(), true);
     // The junction discs are painted wider than the ribbons that meet there:
     // hand them to the details so hedges, trees and façades clear the apron.
     const junctions = graph.nodes
@@ -256,6 +267,7 @@ export class Scene3D {
         radius: Math.max(2.4, ...node.edges.map((id) => graph.edges[id].width * 0.62)),
       }));
     await details.prepare(world, proj, () => this.breathe(), junctions);
+    rails.build(world.railways ?? [], proj, hf, under);
     await this.breathe();
 
     // Swap once everything is ready: the old world is disposed here, not
@@ -265,18 +277,21 @@ export class Scene3D {
       this.roads.group,
       this.details.group,
       this.bridges.group,
+      this.rails.group,
     );
     this.terrain.dispose();
     this.roads.destroy();
     this.bridges.dispose();
+    this.rails.destroy();
     this.details.dispose();
     this.clearSigns();
 
     this.terrain = terrain;
     this.roads = roads;
     this.bridges = bridges;
+    this.rails = rails;
     this.details = details;
-    this.scene.add(terrain.group, roads.group, details.group, bridges.group);
+    this.scene.add(terrain.group, roads.group, details.group, bridges.group, rails.group);
 
     this.world = { graph, proj, hf, land, quality };
     this.renderer.shadowMap.enabled = quality.shadows;
@@ -786,13 +801,16 @@ export class Scene3D {
       this.roads.group,
       this.details.group,
       this.bridges.group,
+      this.rails.group,
     );
     this.terrain.dispose();
     this.roads.destroy();
     this.bridges.dispose();
+    this.rails.destroy();
     this.details.dispose();
     this.clearSigns();
     this.roads = new RoadLayer();
+    this.rails = new RailLayer();
   }
 
   dispose(): void {

@@ -243,8 +243,8 @@ export class RideController {
     const a = this.graph.pose(this.edge, Math.max(0, this.s - d), this.dir);
     const b = this.graph.pose(this.edge, Math.min(this.edge.length, this.s + d), this.dir);
     const run = Math.hypot(b.x - a.x, b.z - a.z);
-    const aAlt = this.hf.at(a.x, a.z);
-    const bAlt = this.hf.at(b.x, b.z);
+    const aAlt = this.hf.at(a.x, a.z, this.edge.id);
+    const bAlt = this.hf.at(b.x, b.z, this.edge.id);
     if (run < 0.5 || aAlt === null || bAlt === null) return this.grade;
     const along = ((bAlt - aAlt) / run) * 100;
     const cos = Math.cos(
@@ -400,7 +400,8 @@ export class RideController {
     this.lastZ = z;
     this.travelled += Math.hypot(dx, dz);
 
-    const ground = this.hf.at(x, z);
+    // Own deck only: riding a road under a bridge must not lift the bike.
+    const ground = this.hf.at(x, z, this.edge.id);
     if (ground !== null) {
       if (!this.altReady) {
         this.altBase = ground;

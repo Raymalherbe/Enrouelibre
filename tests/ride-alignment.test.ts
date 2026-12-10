@@ -16,7 +16,7 @@ import {
   treeOverRoad,
   wallGeometry,
 } from '../src/barriers';
-import { deckFor } from '../src/decks';
+import { bridgeWorks, deckFor } from '../src/decks';
 import { angleDiffDeg, bearingXZ, LocalProjection } from '../src/geo';
 import { gpxFileName, RideTrack, toGpx } from '../src/gpx';
 import { RoadGraph, ROAD_EDGE } from '../src/graph';
@@ -590,6 +590,28 @@ function runBridgeDeckCheck(): void {
     throw new Error(`pont : le tablier déborde (${String(hf.at(0, 12))} m à 12 m de l’axe)`);
   }
 
+  // A road passing under the bridge reads its own edge: the deck overhead must
+  // not lift it onto the bridge.
+  if (hf.at(0, 0, 999) !== 90) {
+    throw new Error(`pont : une route sous le pont est montée à ${String(hf.at(0, 0, 999))} m`);
+  }
+
+  // A bridge over another road is lifted to a real clearance, not left at the
+  // level of the road it crosses.
+  const lifted = deckFor(edge, (x, z) => hf.groundAt(x, z), undefined, (x) =>
+    Math.abs(x) < 18 ? 104 : null,
+  );
+  if (!lifted) throw new Error('pont : aucun tablier surélevé calculé');
+  const liftedHf = makeHf();
+  liftedHf.setDecks([lifted]);
+  const cleared = liftedHf.at(0, 0);
+  if (cleared === null || cleared < 103.5) {
+    throw new Error(`pont : tablier à ${String(cleared)} m, le passage en dessous est trop bas`);
+  }
+  if (Math.abs(lifted.ys[0] - 100) > 0.01 || Math.abs(lifted.ys[lifted.ys.length - 1] - 100) > 0.01) {
+    throw new Error('pont : la surélévation a décollé les culées du sol');
+  }
+
   const crossing = (heightField: HeightField): number => {
     const physics = new RidePhysics();
     physics.running = true;
@@ -625,8 +647,199 @@ function runBridgeDeckCheck(): void {
     );
   }
 
+  // A railway way reaches the rail bucket, so a bridge over a railway can be
+  // lifted and the track itself is drawn.
+  const railBuckets = classify(
+    ways([{ id: 31, pts: [[-40, -20], [40, -20]], tags: { railway: 'rail' } }]),
+  );
+  if (railBuckets.railways.length !== 1) {
+    throw new Error(`rail : ${railBuckets.railways.length} voie classée, attendu 1`);
+  }
+
   console.log(
-    `pont : OK (tablier à 100 m au-dessus d’une rivière à 90 m, vélo à ${withDeck.toFixed(1)} m mini, ${withoutDeck.toFixed(1)} m sans tablier)`,
+    `pont : OK (tablier à 100 m au-dessus d’une rivière à 90 m, vélo à ${withDeck.toFixed(1)} m mini, ${withoutDeck.toFixed(1)} m sans tablier, passage surélevé à ${cleared.toFixed(1)} m)`,
+  );
+}
+
+/**
+ * A bridge shorter than the ramp it needs must not climb at 30 %. The deck
+ * keeps its straight span and the clearance spreads onto the approach roads at
+ * a gentle, capped grade; the deck ends meet the ramps without a step.
+ */
+function runBridgeRampCheck(): void {
+  const graph = RoadGraph.build(
+    ways([
+      { id: 90, pts: [[-160, 0], [-30, 0]] },
+      { id: 91, pts: [[-30, 0], [30, 0]], tags: { highway: 'secondary', bridge: 'yes' } },
+      { id: 92, pts: [[30, 0], [160, 0]] },
+    ]),
+    PROJ,
+  );
+  const edge = graph.edges.find((e) => e.bridge);
+  if (!edge) throw new Error('rampe de pont : aucune route pont');
+  const flat = () => 100;
+  // A low underpass needs 4.2 m of clearance over an 8 m corridor, but the two
+  // abutments sit at 100 m: inside a 60 m span that is a 30 % wall without a
+  // ramp.
+  const required = (x: number) => (Math.abs(x) <= 8 ? 104.2 : null);
+  const works = bridgeWorks(edge, graph, flat, required);
+  if (!works) throw new Error('rampe de pont : aucun tablier');
+
+  const maxGrade = (pts: Array<{ x: number; z: number }>, ys: number[]): number => {
+    let best = 0;
+    for (let i = 0; i < pts.length; i++) {
+      for (let j = i + 1; j < pts.length; j++) {
+        const ds = Math.hypot(pts[j].x - pts[i].x, pts[j].z - pts[i].z);
+        if (ds < 10) continue;
+        best = Math.max(best, Math.abs((100 * (ys[j] - ys[i])) / ds));
+      }
+    }
+    return best;
+  };
+
+  const deckGrade = maxGrade(works.deck.pts, works.deck.ys);
+  const top = Math.max(...works.deck.ys);
+  if (top < 104.15) {
+    throw new Error(`rampe de pont : tablier à ${top.toFixed(2)} m, le passage est trop bas`);
+  }
+  if (deckGrade > 7.5) {
+    throw new Error(`rampe de pont : tablier à ${deckGrade.toFixed(1)} %, trop raide`);
+  }
+  if (works.ramps.length !== 2) {
+    throw new Error(`rampe de pont : ${works.ramps.length} rampe(s), attendu 2`);
+  }
+  const deckStart = works.deck.pts[0];
+  const deckEnd = works.deck.pts[works.deck.pts.length - 1];
+  for (const ramp of works.ramps) {
+    const grade = maxGrade(ramp.pts, ramp.ys);
+    if (grade > 7.5) {
+      throw new Error(`rampe de pont : approche à ${grade.toFixed(1)} %, trop raide`);
+    }
+    const atStart = Math.hypot(ramp.pts[0].x - deckStart.x, ramp.pts[0].z - deckStart.z);
+    const atEnd = Math.hypot(
+      ramp.pts[ramp.pts.length - 1].x - deckEnd.x,
+      ramp.pts[ramp.pts.length - 1].z - deckEnd.z,
+    );
+    if (atStart < 0.01 && Math.abs(ramp.ys[0] - works.deck.ys[0]) > 1e-6) {
+      throw new Error(
+        `rampe de pont : marche de ${((ramp.ys[0] - works.deck.ys[0]) * 100).toFixed(1)} cm au début du tablier`,
+      );
+    }
+    if (
+      atEnd < 0.01 &&
+      Math.abs(ramp.ys[ramp.ys.length - 1] - works.deck.ys[works.deck.ys.length - 1]) > 1e-6
+    ) {
+      throw new Error(
+        `rampe de pont : marche de ${((ramp.ys[ramp.ys.length - 1] - works.deck.ys[works.deck.ys.length - 1]) * 100).toFixed(1)} cm à la fin du tablier`,
+      );
+    }
+  }
+  console.log(
+    `rampes de pont : OK (tablier ${works.deck.length.toFixed(0)} m, ${deckGrade.toFixed(1)} % max, ` +
+      `approches ${works.ramps.map((r) => `${r.pts.length} pts`).join(' + ')}, sommet ${top.toFixed(1)} m)`,
+  );
+}
+
+/**
+ * A road passing under a bridge approach must keep its own level. The approach
+ * ramp used to lift the lower road with the embankment: the D2 under the RN13
+ * at Valognes climbed about 4 m and the rider hit a 37 % wall. The shelf of the
+ * lower road now wins over a ramp that belongs to another road.
+ */
+function runUnderpassShelfCheck(): void {
+  const graph = RoadGraph.build(
+    ways([
+      { id: 94, pts: [[-160, 0], [-30, 0]] },
+      { id: 95, pts: [[-30, 0], [30, 0]], tags: { highway: 'secondary', bridge: 'yes' } },
+      { id: 96, pts: [[30, 0], [160, 0]] },
+      // The lower road crosses the approach 4 m past the abutment and shares no
+      // node with the bridge, like the D2 under the RN13.
+      { id: 97, pts: [[32, -120], [32, 120]] },
+    ]),
+    PROJ,
+  );
+  const bridge = graph.edges.find((e) => e.bridge);
+  if (!bridge) throw new Error('passage inférieur : aucune route pont');
+  const under = graph.edges.find((e) => e.pts.some((p) => p.z < -100));
+  if (!under) throw new Error('passage inférieur : aucune route en dessous');
+  const approach = graph.edges.find(
+    (e) =>
+      e.id !== bridge.id &&
+      e.pts.some((p) => p.x > 100) &&
+      e.pts.every((p) => Math.abs(p.z) < 1e-9),
+  );
+  if (!approach) throw new Error('passage inférieur : aucune route d’approche');
+
+  const flat = () => 100;
+  const works = bridgeWorks(bridge, graph, flat, (x) =>
+    Math.abs(x) <= 6 ? 104.2 : null,
+  );
+  if (!works) throw new Error('passage inférieur : aucun tablier');
+  const top = Math.max(...works.deck.ys);
+  if (top < 104.15) {
+    throw new Error(`passage inférieur : tablier à ${top.toFixed(2)} m, le passage est trop bas`);
+  }
+
+  const hf = new HeightField(
+    { sample: () => 100 } as unknown as ConstructorParameters<typeof HeightField>[0],
+    PROJ,
+  );
+  hf.setDecks([works.deck]);
+  hf.setRamps(works.ramps);
+
+  // The ramp really rises over the lower road: without the shelf rule the road
+  // would climb the embankment, so the check below cannot pass by accident.
+  const lifted = hf.groundAt(32, 0);
+  if (lifted === null || lifted < 102.3) {
+    throw new Error(
+      `passage inférieur : la rampe ne monte pas au-dessus de la route (${String(lifted)} m, attendu > 102,3 m)`,
+    );
+  }
+
+  const shelfFor = (edge: typeof under, y: number) =>
+    edge.pts.slice(1).map((b, i) => ({
+      edgeId: edge.id,
+      ax: edge.pts[i].x,
+      az: edge.pts[i].z,
+      bx: b.x,
+      bz: b.z,
+      y0: y,
+      y1: y,
+      halfWidth: edge.width / 2 + ROAD_EDGE,
+    }));
+  hf.setShelf([...shelfFor(under, 100), ...shelfFor(approach, 100)]);
+
+  const underHeight = hf.groundAt(32, 0);
+  if (underHeight === null || Math.abs(underHeight - 100) > 0.05) {
+    throw new Error(
+      `passage inférieur : la route sous la rampe monte à ${String(underHeight)} m, attendu 100 m`,
+    );
+  }
+  for (let z = -8; z <= 8; z += 1) {
+    const h = hf.groundAt(32, z);
+    if (h === null || Math.abs(h - 100) > 0.05) {
+      throw new Error(
+        `passage inférieur : la route est soulevée à z=${z} (${String(h)} m, attendu 100 m)`,
+      );
+    }
+  }
+  const wheels = hf.at(32, 0, under.id);
+  if (wheels === null || Math.abs(wheels - 100) > 0.05) {
+    throw new Error(`passage inférieur : le vélo roule à ${String(wheels)} m au lieu de 100 m`);
+  }
+
+  // The bridge's own approach still follows its ramp: the shelf rule must not
+  // flatten the embankment that carries the deck.
+  const own = hf.groundAt(36, 0);
+  if (own === null || own < 102) {
+    throw new Error(
+      `passage inférieur : l’approche du pont reste à ${String(own)} m, la rampe ne la soulève plus`,
+    );
+  }
+
+  console.log(
+    `passage inférieur : OK (route sous la rampe à 100 m, rampe voisine à ${lifted.toFixed(1)} m, ` +
+      `approche du pont à ${own.toFixed(1)} m, tablier à ${top.toFixed(1)} m)`,
   );
 }
 
@@ -1056,6 +1269,8 @@ runResumeCheck();
 runSignDistanceCheck();
 runSignChoiceCheck();
 runBridgeDeckCheck();
+runBridgeRampCheck();
+runUnderpassShelfCheck();
 runBarrierChecks();
 runGpxChecks();
 runRouteChecks();

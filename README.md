@@ -319,10 +319,17 @@ la balade ou quand la page passe en arrière-plan.
   kilomètres. Tout reste sur l'appareil : aucun envoi vers un serveur.
 - **Cycliste** : vélo + coureur procéduraux, IK 2 os sur les pédales, roues et
   pédalier synchronisés à la distance, inclinaison en virage, assiette selon la pente.
-- **Ponts** : les voies taguées `bridge=yes` reçoivent un tablier en béton (dalle +
-garde-corps) tendu entre les altitudes des deux culées. La route et le cycliste
-suivent ce tablier, tandis que le terrain garde la rivière ou le fond de vallée
-en dessous : plus de route qui plonge dans l'eau.
+- **Ponts** : les voies taguées `bridge=yes` reçoivent un tablier en béton (dalle,
+garde-corps, culées et piles) tendu entre les altitudes des deux rives. Le
+tablier se relève au-dessus de ce qu'il franchit — rivière, route ou voie
+ferrée — pour garder un vrai passage en dessous. La route et le cycliste suivent
+ce tablier, tandis que le terrain garde la rivière ou le fond de vallée en
+dessous : plus de route qui plonge dans l'eau. Une route qui passe sous un pont
+garde son propre niveau au lieu de monter sur le tablier.
+- **Voies ferrées** : les ways `railway=rail|light_rail|narrow_gauge|preserved|tram`
+  sont dessinés (ballast, traverses, deux rails), et une voie taguée `bridge=yes`
+  reçoit son propre tablier, surélevé au-dessus des routes, rivières ou autres
+  voies qu'elle croise.
 - **Intersections** : nœuds de degré ≥ 3, options triées par écart de cap, panneaux
   3D flottants (un par direction) levés 45 m avant le carrefour ; **ce sont eux le
   choix** : un toucher sur un panneau prend sa route (raycasting), y compris avant
@@ -424,8 +431,9 @@ l'appareil.
   HTTPS et peut être ignoré (mode économie d'énergie, politique d'entreprise, onglet
   en arrière-plan). L'application le redemande au retour, mais ne peut pas garantir
   l'écran allumé ; il n'y a pas de repli par vidéo silencieuse.
-- **Ponts approximatifs** : tablier droit entre les altitudes des deux extrémités de
-  la voie, sans piles, câbles ni courbure réelle ; une voie taguée `bridge=yes` qui
+- **Ponts approximatifs** : profil tendu entre les altitudes des deux extrémités de
+  la voie, avec des piles régulières et une surélévation lissée au-dessus de
+  l'obstacle, sans câbles, arche ni courbure réelle ; une voie taguée `bridge=yes` qui
   déborde de l'ouvrage dans OSM donne un tablier trop long. Les tunnels ne sont pas
   modélisés — la route traverse la colline.
 - **Sens uniques non respectés** : on peut prendre n'importe quelle branche (choix libre
@@ -524,6 +532,6 @@ le jeton utilisé pour pousser le fichier de workflow ait la permission
 ## Suite prévue
 
 1. Valider le FTMS sur un vrai home trainer (puissance, cadence, résistance à la pente).
-2. Tunnels (portails + obscurité) et piles de pont.
+2. Tunnels (portails + obscurité).
 3. Streamer le réseau routier en tuiles plutôt que par rayon, pour des sorties de 100 km.
 4. Modes one-way + guidage d'itinéraire (choisir une destination).

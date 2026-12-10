@@ -51,21 +51,13 @@ export class RoadLayer {
   }
 
   /**
-   * Build the road ribbons and junction discs.
+   * Plan the road levels and cut them into the terrain, without drawing.
    *
-   * `breathe` is awaited every few hundred edges: rebuilding a region in one
-   * go froze the image while the rider kept pedalling.
+   * Bridges are built between this pass and the ribbons: their abutments must
+   * read the road shelf, not the raw DEM, or the deck meets the approach with a
+   * step. `build(..., true)` then draws on the shelves and decks already set.
    */
-  async build(
-    graph: RoadGraph,
-    hf: HeightField,
-    breathe?: () => Promise<void>,
-  ): Promise<void> {
-    this.dispose();
-    const positions: number[] = [];
-    const colors: number[] = [];
-    const indices: number[] = [];
-
+  plan(graph: RoadGraph, hf: HeightField): void {
     // First pass: read every edge once, then cut each road's own level into the
     // terrain. The ribbons are drawn on that shelf, so the carriageway is level
     // across and the hillside follows the road cut instead of crossing it.
@@ -73,11 +65,9 @@ export class RoadLayer {
     // with: an index into `graph.edges` happens to match today, but it is not
     // an id and must not be used as one.
     const profiles = new Map<number, EdgeProfile>();
-    let read = 0;
     for (const edge of graph.edges) {
       const profile = profileOf(edge, hf);
       if (profile) profiles.set(edge.id, profile);
-      if (breathe && ++read % 200 === 0) await breathe();
     }
     const shelves: RoadShelf[] = [];
     // Ways whose mapper wrote `incline` get a straight profile at that grade:
@@ -91,7 +81,26 @@ export class RoadLayer {
       if (profile && level) pushShelves(edge, profile, level, shelves);
     }
     hf.setShelf(shelves);
-    if (breathe) await breathe();
+  }
+
+  /**
+   * Build the road ribbons and junction discs.
+   *
+   * `breathe` is awaited every few hundred edges: rebuilding a region in one
+   * go froze the image while the rider kept pedalling. `planned` skips the
+   * shelf pass when `plan` already ran for this world.
+   */
+  async build(
+    graph: RoadGraph,
+    hf: HeightField,
+    breathe?: () => Promise<void>,
+    planned = false,
+  ): Promise<void> {
+    this.dispose();
+    if (!planned) this.plan(graph, hf);
+    const positions: number[] = [];
+    const colors: number[] = [];
+    const indices: number[] = [];
 
     let drawn = 0;
     for (const edge of graph.edges) {
@@ -152,7 +161,9 @@ export class RoadLayer {
     // folded the ribbon across the gap.
     const stations: Array<{ x: number; z: number; h: number }> = [];
     for (const p of pts) {
-      const h = hf.at(p.x, p.z);
+      // This edge's own deck only: an underpass keeps its ground instead of
+      // climbing onto the bridge that passes overhead.
+      const h = hf.at(p.x, p.z, edge.id);
       if (h !== null) stations.push({ x: p.x, z: p.z, h });
     }
     if (stations.length < 2) return;
@@ -355,6 +366,7 @@ function pushShelves(
   const halfWidth = edge.width / 2 + ROAD_EDGE;
   for (let i = 0; i < profile.pts.length - 1; i++) {
     out.push({
+      edgeId: edge.id,
       ax: profile.pts[i].x,
       az: profile.pts[i].z,
       bx: profile.pts[i + 1].x,

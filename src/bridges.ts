@@ -1,28 +1,36 @@
-// Visible bridge structures: a concrete deck under the road ribbon and two
-// parapets, built from the OSM `bridge=yes` ways.
+// Visible bridge structures: a concrete deck under the road ribbon, two
+// parapets and the supports (abutments and piers) that carry the span.
 //
 // The deck heights come from `decks.ts`; this layer only draws them. Geometry is
 // non-indexed and double sided: a winding mistake can make a face invisible, not
 // make a hole in the bridge.
 
 import * as THREE from 'three';
-import { BridgeDeck, deckFor, DECK_SIDE } from './decks';
+import { BridgeDeck, bridgeWorks, deckSampleAt, DECK_SIDE, RoadRamp } from './decks';
 import { RoadGraph } from './graph';
 import { HeightField } from './height';
 import { tangentAt } from './polyline';
+import { UnderWorld } from './under';
 
 /** Deck slab top, below the road ribbon (which sits at deck + 0.22). */
 const DECK_TOP = 0.16;
 const DECK_THICKNESS = 0.85;
 const PARAPET_HEIGHT = 1.05;
 const PARAPET_THICKNESS = 0.3;
+/** A pier every this many metres, when the deck is high enough to see one. */
+const PIER_SPACING = 24;
+/** No pier closer than this to an abutment. */
+const PIER_END_CLEARANCE = 10;
+/** A deck closer than this to the ground gets no pier: it is a culvert. */
+const PIER_MIN_HEIGHT = 3;
 
-type RGB = [number, number, number];
+export type RGB = [number, number, number];
 
-const CONCRETE: RGB = [0.64, 0.63, 0.6];
-const CONCRETE_SIDE: RGB = [0.5, 0.5, 0.48];
-const CONCRETE_UNDER: RGB = [0.3, 0.3, 0.29];
-const PARAPET: RGB = [0.74, 0.73, 0.7];
+const CONCRETE: RGB = [0.42, 0.41, 0.39];
+const CONCRETE_SIDE: RGB = [0.3, 0.3, 0.29];
+const CONCRETE_UNDER: RGB = [0.18, 0.18, 0.17];
+const PARAPET: RGB = [0.45, 0.44, 0.42];
+const PIER: RGB = [0.34, 0.33, 0.32];
 
 interface Point3 {
   x: number;
@@ -46,21 +54,35 @@ export class BridgeLayer {
   }
 
   /**
-   * Build every bridge of the loaded graph and return the decks, so the height
-   * field can make the roads and the rider follow them.
+   * Build every bridge of the loaded graph and return the decks and the ramps,
+   * so the height field can make the roads, the terrain and the rider follow
+   * them.
    */
-  build(graph: RoadGraph, hf: HeightField): BridgeDeck[] {
+  build(
+    graph: RoadGraph,
+    hf: HeightField,
+    under?: UnderWorld,
+  ): { decks: BridgeDeck[]; ramps: RoadRamp[] } {
     this.dispose();
     const positions: number[] = [];
     const colors: number[] = [];
     const decks: BridgeDeck[] = [];
+    const ramps: RoadRamp[] = [];
+    const nothing = (): null => null;
 
     for (const edge of graph.edges) {
       if (!edge.bridge) continue;
-      const deck = deckFor(edge, (x, z) => hf.groundAt(x, z), DECK_SIDE);
-      if (!deck) continue;
-      decks.push(deck);
-      this.addDeck(deck, positions, colors);
+      const requiredAt = under?.forBridge(edge) ?? nothing;
+      const works = bridgeWorks(
+        edge,
+        graph,
+        (x, z) => hf.groundAt(x, z),
+        requiredAt,
+      );
+      if (!works) continue;
+      decks.push(works.deck);
+      ramps.push(...works.ramps);
+      this.addDeck(works.deck, hf, positions, colors);
     }
 
     if (positions.length > 0) {
@@ -80,14 +102,17 @@ export class BridgeLayer {
       this.geometry = geometry;
     }
 
-    return decks;
+    return { decks, ramps };
   }
 
-  private addDeck(deck: BridgeDeck, positions: number[], colors: number[]): void {
+  private addDeck(
+    deck: BridgeDeck,
+    hf: HeightField,
+    positions: number[],
+    colors: number[],
+  ): void {
     const pts = deck.pts;
     const half = deck.halfWidth;
-    const topAt = (i: number) =>
-      deck.y0 + (deck.y1 - deck.y0) * (deck.cum[i] / deck.length) + DECK_TOP;
 
     // Lateral offset (+ = left of travel) at a sample.
     const at = (i: number, off: number, y: number): Point3 => {
@@ -97,8 +122,8 @@ export class BridgeLayer {
 
     for (let i = 0; i < pts.length - 1; i++) {
       const j = i + 1;
-      const topI = topAt(i);
-      const topJ = topAt(j);
+      const topI = deck.ys[i] + DECK_TOP;
+      const topJ = deck.ys[j] + DECK_TOP;
       const botI = topI - DECK_THICKNESS;
       const botJ = topJ - DECK_THICKNESS;
 
@@ -136,6 +161,65 @@ export class BridgeLayer {
       }
     }
 
+    this.addSupports(deck, hf, positions, colors);
+  }
+
+  /**
+   * Abutments at both ends and piers under the long spans. Without them a deck
+   * floats over the valley; the piers stand on the real ground (the DEM under
+   * the bridge), never on the deck.
+   */
+  private addSupports(
+    deck: BridgeDeck,
+    hf: HeightField,
+    positions: number[],
+    colors: number[],
+  ): void {
+    const half = deck.halfWidth;
+    const abutment = (s: number): void => {
+      const p = deckSampleAt(deck, s);
+      const top = p.y - DECK_THICKNESS + 0.08;
+      const ground = hf.groundAt(p.x, p.z);
+      if (ground === null || top <= ground + 0.15) return;
+      addBox(
+        positions,
+        colors,
+        p.x,
+        p.z,
+        p.tx,
+        p.tz,
+        2.4,
+        Math.max(1.5, half * 2 - 0.2),
+        ground - 0.8,
+        top,
+        CONCRETE_SIDE,
+      );
+    };
+    abutment(0.8);
+    abutment(deck.length - 0.8);
+
+    let index = 0;
+    for (let s = PIER_SPACING * 0.6; s < deck.length - PIER_END_CLEARANCE; s += PIER_SPACING) {
+      if (index++ > 8) break;
+      if (s < PIER_END_CLEARANCE) continue;
+      const p = deckSampleAt(deck, s);
+      const top = p.y - DECK_THICKNESS + 0.02;
+      const ground = hf.groundAt(p.x, p.z);
+      if (ground === null || top - ground < PIER_MIN_HEIGHT) continue;
+      addBox(
+        positions,
+        colors,
+        p.x,
+        p.z,
+        p.tx,
+        p.tz,
+        1.6,
+        Math.max(1.2, Math.min(2.8, half * 2 - 1.4)),
+        ground - 0.6,
+        top,
+        PIER,
+      );
+    }
   }
 
   dispose(): void {
@@ -151,6 +235,46 @@ export class BridgeLayer {
     this.dispose();
     this.material.dispose();
   }
+}
+
+/** An upright box: `along` follows the deck tangent, `across` is normal to it. */
+export function addBox(
+  positions: number[],
+  colors: number[],
+  cx: number,
+  cz: number,
+  tx: number,
+  tz: number,
+  along: number,
+  across: number,
+  yBot: number,
+  yTop: number,
+  color: RGB,
+): void {
+  const nx = -tz;
+  const nz = tx;
+  const ha = along / 2;
+  const hc = across / 2;
+  const corner = (a: number, c: number, y: number): Point3 => ({
+    x: cx + tx * a + nx * c,
+    y,
+    z: cz + tz * a + nz * c,
+  });
+  const aTop = corner(-ha, -hc, yTop);
+  const bTop = corner(ha, -hc, yTop);
+  const cTop = corner(ha, hc, yTop);
+  const dTop = corner(-ha, hc, yTop);
+  const aBot = { ...aTop, y: yBot };
+  const bBot = { ...bTop, y: yBot };
+  const cBot = { ...cTop, y: yBot };
+  const dBot = { ...dTop, y: yBot };
+
+  quad(positions, colors, aTop, bTop, cTop, dTop, color);
+  quad(positions, colors, aBot, dBot, cBot, bBot, CONCRETE_UNDER);
+  quad(positions, colors, aTop, dTop, dBot, aBot, color);
+  quad(positions, colors, bTop, bBot, cBot, cTop, color);
+  quad(positions, colors, cTop, cBot, dBot, dTop, color);
+  quad(positions, colors, dTop, dBot, aBot, aTop, color);
 }
 
 /** Two triangles, no index: `computeVertexNormals` then gives crisp faces. */

@@ -19,6 +19,8 @@ export interface WorldData {
   buildings: RawWay[];
   areas: RawWay[];
   waterways: RawWay[];
+  /** `railway=rail|light_rail|tram…` ways: ballast, sleepers and rails. */
+  railways: RawWay[];
   /** `barrier=*` and `natural=tree_row` ways: walls, hedges, fences, tree rows. */
   barriers: RawWay[];
   trees: GeoPoint[];
@@ -52,6 +54,14 @@ const RIDEABLE_SKIP = new Set([
   'bridleway',
 ]);
 
+const RAIL_ALLOWED = new Set([
+  'rail',
+  'light_rail',
+  'narrow_gauge',
+  'preserved',
+  'tram',
+]);
+
 const NATURAL_ALLOWED = new Set([
   'water',
   'wood',
@@ -71,6 +81,7 @@ export interface Classified {
   buildings: RawWay[];
   areas: RawWay[];
   waterways: RawWay[];
+  railways: RawWay[];
   barriers: RawWay[];
 }
 
@@ -80,6 +91,7 @@ export function classify(ways: RawWay[]): Classified {
   const buildings: RawWay[] = [];
   const areas: RawWay[] = [];
   const waterways: RawWay[] = [];
+  const railways: RawWay[] = [];
   const barriers: RawWay[] = [];
 
   for (const way of ways) {
@@ -89,6 +101,10 @@ export function classify(ways: RawWay[]): Classified {
 
     if (tags.highway && !tags['area:highway']) {
       if (!RIDEABLE_SKIP.has(tags.highway)) roads.push(way);
+      continue;
+    }
+    if (tags.railway && RAIL_ALLOWED.has(tags.railway)) {
+      railways.push(way);
       continue;
     }
     if ((tags.building || tags['building:part']) && isArea) {
@@ -117,7 +133,7 @@ export function classify(ways: RawWay[]): Classified {
       areas.push(way);
     }
   }
-  return { roads, buildings, areas, waterways, barriers };
+  return { roads, buildings, areas, waterways, railways, barriers };
 }
 
 export function buildQuery(lat: number, lon: number, radius: number): string {
@@ -129,6 +145,7 @@ export function buildQuery(lat: number, lon: number, radius: number): string {
   way(around:${r},${lat},${lon})[landuse];
   way(around:${r},${lat},${lon})[leisure];
   way(around:${r},${lat},${lon})[waterway];
+  way(around:${r},${lat},${lon})[railway];
   way(around:${r},${lat},${lon})[natural~"^(water|wood|scrub|grassland|bare_rock|sand|beach|wetland|heath|scree|cliff)$"];
   way(around:${r},${lat},${lon})["area:highway"];
   way(around:${r},${lat},${lon})[barrier];
