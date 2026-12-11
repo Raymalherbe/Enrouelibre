@@ -9,7 +9,7 @@
 import * as THREE from 'three';
 import { BridgeDeck, deckForLine, deckSampleAt } from './decks';
 import { HeightField } from './height';
-import { LocalProjection, WorldPoint } from './geo';
+import { angleDiffDeg, bearingXZ, LocalProjection, WorldPoint } from './geo';
 import { RawWay } from './osm';
 import { resamplePolyline, tangentAt } from './polyline';
 import { addBox, RGB } from './bridges';
@@ -24,6 +24,12 @@ const RAIL_HALF_WIDTH = 0.045;
 const SLEEPER_STEP = 0.95;
 /** Carriageway-equivalent width given to `deckForLine` for a rail bridge. */
 const DECK_WIDTH = 4.2;
+/**
+ * Length over which the ballast slope opens out from the bridge abutment. At
+ * the bridge the slope is held to the track width, like a real wing wall: a
+ * full-width slope there covered the road passing underneath.
+ */
+const WING_LENGTH = 14;
 /** A pier every this many metres, when the deck is high enough. */
 const PIER_SPACING = 26;
 const PIER_END_CLEARANCE = 10;
@@ -43,6 +49,15 @@ interface Station {
   y: number;
   tx: number;
   tz: number;
+  /** Arc length along the chain; used to skip the bridge sections. */
+  s?: number;
+}
+
+interface RailItem {
+  way: RawWay;
+  pts: WorldPoint[];
+  bridge: boolean;
+  tram: boolean;
 }
 
 interface Point3 {
@@ -74,15 +89,6 @@ function groundStations(pts: WorldPoint[], hf: HeightField): Station[] {
   return out;
 }
 
-/** Stations of a deck: the rail follows the deck level, not the DEM. */
-function deckStations(deck: BridgeDeck): Station[] {
-  const out: Station[] = [];
-  for (let i = 0; i < deck.pts.length; i++) {
-    const t = tangentAt(deck.pts, i);
-    out.push({ x: deck.pts[i].x, z: deck.pts[i].z, y: deck.ys[i], tx: t.x, tz: t.z });
-  }
-  return out;
-}
 
 export class RailLayer {
   readonly group = new THREE.Group();
@@ -109,37 +115,36 @@ export class RailLayer {
     const positions: number[] = [];
     const colors: number[] = [];
 
+    const items: RailItem[] = [];
     for (const way of ways) {
       if (way.coords.length < 2) continue;
-      const line = way.coords.map((c) => proj.toWorld(c.lon, c.lat));
-      const tram = way.tags.railway === 'tram';
-      let deck: BridgeDeck | null = null;
-      if (!tram && isBridge(way.tags)) {
-        deck = deckForLine(
-          smoothLine(line),
-          DECK_WIDTH,
-          (x, z) => hf.groundAt(x, z),
-          0.4,
-          under ? under.forRail(way.id) : undefined,
-        );
-      }
-      // A `bridge=yes` rail way whose deck sits on the ground is a level
-      // crossing or a culvert, not a viaduct: drawing a slab and parapets there
-      // would wall off the road. Keep the deck only when it really rises.
-      if (deck) {
-        const mid = deckSampleAt(deck, deck.length / 2);
-        const ground = hf.groundAt(mid.x, mid.z);
-        if (ground !== null && mid.y - ground < 1.2) deck = null;
-      }
+      items.push({
+        way,
+        pts: way.coords.map((c) => proj.toWorld(c.lon, c.lat)),
+        bridge: isBridge(way.tags),
+        tram: way.tags.railway === 'tram',
+      });
+    }
 
-      let stations: Station[];
-      if (deck) {
-        stations = deckStations(deck);
-        this.addDeck(deck, hf, positions, colors);
-      } else {
-        stations = groundStations(resamplePolyline(line, 3), hf);
-      }
-      if (stations.length >= 2) this.addTrack(stations, tram, positions, colors);
+    // Rails are built by continuous chains, not by isolated ways. A bridge is
+    // usually a 10 m `bridge=yes` way between two long ways: lifting it alone
+    // made the track climb at 90° inside those ten metres. The chain lets the
+    // ramp run along the neighbouring ways at 6 %, like the road ramps.
+    const used = new Set<number>();
+    const chains = buildRailChains(items, used);
+    for (const chain of chains) this.addChain(chain, hf, under, positions, colors);
+
+    // Trams stay in the asphalt and keep their ground profile.
+    for (let i = 0; i < items.length; i++) {
+      if (used.has(i) || !items[i].tram) continue;
+      const stations = groundStations(resamplePolyline(items[i].pts, 3), hf);
+      if (stations.length >= 2) this.addTrack(stations, true, positions, colors);
+      used.add(i);
+    }
+    for (let i = 0; i < items.length; i++) {
+      if (used.has(i)) continue;
+      const stations = groundStations(resamplePolyline(items[i].pts, 3), hf);
+      if (stations.length >= 2) this.addTrack(stations, false, positions, colors);
     }
 
     if (positions.length === 0) return;
@@ -155,6 +160,155 @@ export class RailLayer {
     this.group.add(mesh);
     this.mesh = mesh;
     this.geometry = geometry;
+  }
+
+  /**
+   * One continuous rail chain: track, ballast embankment on the raised
+   * approaches, and a deck over each bridge. Heights are spread along the
+   * chain at 6 %, so the rails reach a bridge over tens of metres instead of
+   * climbing at 90° inside a ten-metre bridge way.
+   */
+  private addChain(
+    chain: RailItem[],
+    hf: HeightField,
+    under: UnderWorld | undefined,
+    positions: number[],
+    colors: number[],
+  ): void {
+    const line: WorldPoint[] = [];
+    const starts: number[] = [];
+    let total = 0;
+    for (const item of chain) {
+      starts.push(total);
+      for (const p of item.pts) {
+        const tail = line[line.length - 1];
+        if (!tail || Math.hypot(p.x - tail.x, p.z - tail.z) > 1e-6) line.push(p);
+      }
+      total += lineLength(item.pts);
+    }
+    if (line.length < 2) return;
+
+    const chainLine = resampleCum(line, 3);
+    const grounds = chainLine.pts.map((p) => hf.groundAt(p.x, p.z));
+    if (grounds.some((h) => h === null)) return;
+    const ground = grounds as number[];
+
+    const bridges: Array<{ deck: BridgeDeck; start: number; end: number }> = [];
+    const lifts: Array<{ s: number; lift: number }> = [];
+    for (let i = 0; i < chain.length; i++) {
+      const item = chain[i];
+      if (!item.bridge) continue;
+      const start = starts[i];
+      const local = deckForLine(
+        smoothLine(item.pts),
+        DECK_WIDTH,
+        (x, z) => hf.groundAt(x, z),
+        0.4,
+        under ? under.forRail(item.way.id) : undefined,
+      );
+      if (!local) continue;
+      // A level crossing or a culvert is not a viaduct: no deck, no ramp.
+      const mid = deckSampleAt(local, local.length / 2);
+      const midGround = hf.groundAt(mid.x, mid.z);
+      if (midGround !== null && mid.y - midGround < 1.2) continue;
+      bridges.push({ deck: local, start, end: start + lineLength(item.pts) });
+      for (let j = 0; j < local.pts.length; j++) {
+        const p = local.pts[j];
+        const g = hf.groundAt(p.x, p.z);
+        if (g === null) continue;
+        const lift = local.ys[j] - g;
+        if (lift > 0.05) lifts.push({ s: start + local.cum[j], lift });
+      }
+    }
+
+    // Upper envelope of 6 % cones around every raised deck point: the rails
+    // rise before the bridge and come down after it, never faster than a train
+    // could climb.
+    const grade = 0.06;
+    const profile = chainLine.cum.map((s) => {
+      let value = 0;
+      for (const l of lifts) value = Math.max(value, l.lift - grade * Math.abs(s - l.s));
+      return value;
+    });
+    const stationY = chainLine.pts.map((_, i) => ground[i] + profile[i]);
+    const stations: Station[] = chainLine.pts.map((p, i) => {
+      const t = tangentAt(chainLine.pts, i);
+      return {
+        x: p.x,
+        z: p.z,
+        y: stationY[i],
+        tx: t.x,
+        tz: t.z,
+        s: chainLine.cum[i],
+      };
+    });
+    this.addTrack(stations, false, positions, colors);
+    this.addEmbankment(
+      stations,
+      ground,
+      bridges.map((b) => [b.start, b.end] as [number, number]),
+      positions,
+      colors,
+    );
+
+    for (const bridge of bridges) {
+      const ys = bridge.deck.cum.map((s) => valueAt(chainLine.cum, stationY, bridge.start + s));
+      const raised: BridgeDeck = {
+        pts: bridge.deck.pts,
+        cum: bridge.deck.cum,
+        length: bridge.deck.length,
+        halfWidth: bridge.deck.halfWidth,
+        ys,
+        ownerId: null,
+      };
+      this.addDeck(raised, hf, positions, colors);
+    }
+  }
+
+  /**
+   * Ballast slopes down to the ground on the raised approach; without them the
+   * new rail ramp would float over the meadow. The bridge sections are left to
+   * their concrete deck.
+   */
+  private addEmbankment(
+    st: Station[],
+    ground: number[],
+    bridges: Array<[number, number]>,
+    positions: number[],
+    colors: number[],
+  ): void {
+    /** Distance from the nearest bridge end, 0 on the span itself. */
+    const clearOfBridge = (s: number): number => {
+      let best = Infinity;
+      for (const [a, b] of bridges) {
+        if (s >= a && s <= b) return 0;
+        best = Math.min(best, Math.abs(s - a), Math.abs(s - b));
+      }
+      return best;
+    };
+    for (let i = 0; i < st.length - 1; i++) {
+      const s = st[i].s ?? 0;
+      const s1 = st[i + 1].s ?? s;
+      // A segment that reaches a deck is left to that deck and its abutment:
+      // the wedge it made ran into the opening and hid the road under it.
+      if (bridges.some(([a, b]) => s1 >= a - 0.5 && s <= b + 0.5)) continue;
+      const lift0 = st[i].y - ground[i];
+      const lift1 = st[i + 1].y - ground[i + 1];
+      if (Math.max(lift0, lift1) < 0.4) continue;
+      // The slope opens out over WING_LENGTH: narrow at the abutment, full
+      // width further away.
+      const wing0 = Math.min(1, clearOfBridge(s) / WING_LENGTH);
+      const wing1 = Math.min(1, clearOfBridge(s1) / WING_LENGTH);
+      for (const side of [1, -1] as const) {
+        const foot0 = BALLAST_HALF + Math.min(7, Math.max(0, lift0) * 1.6) * wing0;
+        const foot1 = BALLAST_HALF + Math.min(7, Math.max(0, lift1) * 1.6) * wing1;
+        const aTop = offset(st[i], side * BALLAST_HALF, st[i].y - 0.12);
+        const bTop = offset(st[i + 1], side * BALLAST_HALF, st[i + 1].y - 0.12);
+        const aBot = offset(st[i], side * foot0, ground[i] - 0.15);
+        const bBot = offset(st[i + 1], side * foot1, ground[i + 1] - 0.15);
+        quad(positions, colors, aTop, bTop, bBot, aBot, BALLAST_SIDE);
+      }
+    }
   }
 
   /** Ballast, sleepers and two rails along a line of stations. */
@@ -322,6 +476,121 @@ export class RailLayer {
   destroy(): void {
     this.dispose();
     this.material.dispose();
+  }
+}
+
+function samePoint(a: WorldPoint, b: WorldPoint): boolean {
+  return Math.hypot(a.x - b.x, a.z - b.z) < 0.02;
+}
+
+function lineLength(pts: WorldPoint[]): number {
+  let length = 0;
+  for (let i = 1; i < pts.length; i++) {
+    length += Math.hypot(pts[i].x - pts[i - 1].x, pts[i].z - pts[i - 1].z);
+  }
+  return length;
+}
+
+interface Resampled {
+  pts: WorldPoint[];
+  cum: number[];
+}
+
+function resampleCum(line: WorldPoint[], step: number): Resampled {
+  const pts = resamplePolyline(line, step);
+  const cum: number[] = [0];
+  let length = 0;
+  for (let i = 1; i < pts.length; i++) {
+    length += Math.hypot(pts[i].x - pts[i - 1].x, pts[i].z - pts[i - 1].z);
+    cum.push(length);
+  }
+  return { pts, cum };
+}
+
+/** Piecewise-linear reading of a profile, clamped at both ends. */
+function valueAt(s: readonly number[], y: readonly number[], target: number): number {
+  if (target <= s[0]) return y[0];
+  const last = s.length - 1;
+  if (target >= s[last]) return y[last];
+  let lo = 0;
+  let hi = last;
+  while (hi - lo > 1) {
+    const mid = (lo + hi) >> 1;
+    if (s[mid] <= target) lo = mid;
+    else hi = mid;
+  }
+  const span = s[hi] - s[lo];
+  if (span <= 1e-9) return y[hi];
+  return y[lo] + ((y[hi] - y[lo]) * (target - s[lo])) / span;
+}
+
+/**
+ * Group rail ways into continuous chains by shared endpoints, always taking
+ * the straightest continuation at a junction. A bridge is then a small piece
+ * of a long chain, which is what lets its ramp spread.
+ */
+function buildRailChains(items: RailItem[], used: Set<number>): RailItem[][] {
+  const byEnd = new Map<string, number[]>();
+  const keyOf = (p: WorldPoint): string => `${p.x.toFixed(5)},${p.z.toFixed(5)}`;
+  items.forEach((item, index) => {
+    if (item.tram) return;
+    for (const p of [item.pts[0], item.pts[item.pts.length - 1]]) {
+      const key = keyOf(p);
+      const list = byEnd.get(key);
+      if (list) list.push(index);
+      else byEnd.set(key, [index]);
+    }
+  });
+
+  const chains: RailItem[][] = [];
+  for (let seed = 0; seed < items.length; seed++) {
+    if (used.has(seed) || items[seed].tram) continue;
+    used.add(seed);
+    const chain: RailItem[] = [items[seed]];
+    extendRailChain(chain, false, items, used, byEnd);
+    extendRailChain(chain, true, items, used, byEnd);
+    chains.push(chain);
+  }
+  return chains;
+}
+
+function extendRailChain(
+  chain: RailItem[],
+  atStart: boolean,
+  items: RailItem[],
+  used: Set<number>,
+  byEnd: Map<string, number[]>,
+): void {
+  const keyOf = (p: WorldPoint): string => `${p.x.toFixed(5)},${p.z.toFixed(5)}`;
+  for (let guard = 0; guard < 20; guard++) {
+    const item = atStart ? chain[0] : chain[chain.length - 1];
+    const pts = item.pts;
+    const end = atStart ? pts[0] : pts[pts.length - 1];
+    const prev = atStart ? pts[1] : pts[pts.length - 2];
+    if (!prev) return;
+    const outward = bearingXZ(end.x - prev.x, end.z - prev.z);
+
+    let best: { index: number; pts: WorldPoint[]; turn: number } | null = null;
+    for (const index of byEnd.get(keyOf(end)) ?? []) {
+      if (used.has(index)) continue;
+      const candidate = items[index];
+      if (candidate.tram) continue;
+      const forward = samePoint(candidate.pts[0], end)
+        ? candidate.pts
+        : [...candidate.pts].reverse();
+      if (!samePoint(forward[0], end) || forward.length < 2) continue;
+      const turn = Math.abs(
+        angleDiffDeg(bearingXZ(forward[1].x - forward[0].x, forward[1].z - forward[0].z), outward),
+      );
+      if (turn > 55) continue;
+      if (!best || turn < best.turn) best = { index, pts: forward, turn };
+    }
+    if (!best) return;
+    used.add(best.index);
+    const oriented = atStart ? [...best.pts].reverse() : best.pts;
+    const next: RailItem = { ...items[best.index], pts: oriented };
+    if (atStart) chain.unshift(next);
+    else chain.push(next);
   }
 }
 

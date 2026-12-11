@@ -9,13 +9,15 @@ import { DetailLayer } from './details';
 import { DirectionOption } from './graph';
 import { HeightField } from './height';
 import { LandCover } from './landcover';
+import { LandmarkLayer } from './landmarks';
 import { clamp, LocalProjection } from './geo';
 import { RoadGraph } from './graph';
 import { BridgeLayer } from './bridges';
 import { RailLayer } from './rails';
 import { SeaLayer } from './sea';
 import { SeaMask } from './seamask';
-import { buildUnderWorld } from './under';
+import { buildUnderWorld, lowerUnderpasses } from './under';
+import { waterHalfWidth } from './water';
 import { ROAD_LIFT, RoadLayer } from './roads3d';
 import { TerrainLayer } from './terrain';
 import { RawWay, WorldData } from './osm';
@@ -80,6 +82,7 @@ export class Scene3D {
   private bridges = new BridgeLayer();
   private rails = new RailLayer();
   private sea = new SeaLayer();
+  private landmarks = new LandmarkLayer();
   private details: DetailLayer;
   private cyclist = new Cyclist();
   private riderHelmet: THREE.Object3D | null = null;
@@ -214,7 +217,13 @@ export class Scene3D {
     this.shadowPlane.rotation.x = -Math.PI / 2;
     this.scene.add(this.shadowPlane);
 
-    this.scene.add(this.cyclist.group, this.signGroup, this.weather.group, this.sea.group);
+    this.scene.add(
+      this.cyclist.group,
+      this.signGroup,
+      this.weather.group,
+      this.sea.group,
+      this.landmarks.group,
+    );
     this.resize();
   }
 
@@ -249,6 +258,17 @@ export class Scene3D {
       160,
     );
 
+    // A river ribbon is wider than the DEM banks: cut its bed so the water is
+    // visible across its real width, not a thread between two grassy mounds.
+    hf.setRivers(
+      (world.waterways ?? [])
+        .filter((way) => way.tags.waterway === 'river' || way.tags.waterway === 'canal')
+        .map((way) => ({
+          pts: way.coords.map((c) => proj.toWorld(c.lon, c.lat)),
+          half: waterHalfWidth(way.tags),
+        })),
+    );
+
     const terrain = new TerrainLayer(hf, land, quality, seaMask);
     const details = new DetailLayer(hf, land, quality);
     const roads = new RoadLayer();
@@ -258,6 +278,9 @@ export class Scene3D {
     // Road shelves first: a bridge abutment meets the approach at the shelf
     // level, not at the raw DEM a metre below it.
     roads.plan(graph, hf);
+    // The road under an overpass goes down before the clearance is measured:
+    // the bridge above then keeps the grade of its own road.
+    lowerUnderpasses(graph, hf);
 
     // What passes under each bridge (river, road, railway) sets the minimum
     // deck level: the bridge climbs over it instead of cutting through it.
@@ -308,6 +331,9 @@ export class Scene3D {
     this.scene.add(terrain.group, roads.group, details.group, bridges.group, rails.group);
     this.sea.build(seaMask);
     this.sea.group.visible = true;
+    // The two Paris monuments stand at their real coordinates; they are built
+    // only when the loaded region reaches them.
+    this.landmarks.build(hf, proj, world.radius);
 
     this.world = { graph, proj, hf, land, quality };
     this.renderer.shadowMap.enabled = quality.shadows;
@@ -387,6 +413,7 @@ export class Scene3D {
     this.terrain.setEnvironment(look.snowCover, look.groundTint);
     this.details.setSeason(look.leafTint, look.snowCover);
     this.details.setNight(look.night);
+    this.landmarks.setNight(look.night);
     this.weather.setMode(look.precipitation);
   }
 
@@ -825,6 +852,7 @@ export class Scene3D {
     this.bridges.dispose();
     this.rails.destroy();
     this.details.dispose();
+    this.landmarks.dispose();
     this.clearSigns();
     this.roads = new RoadLayer();
     this.rails = new RailLayer();
@@ -832,6 +860,8 @@ export class Scene3D {
 
   dispose(): void {
     this.clearWorld();
+    this.scene.remove(this.landmarks.group);
+    this.landmarks.dispose();
     this.cyclist.dispose();
     this.renderer.dispose();
   }

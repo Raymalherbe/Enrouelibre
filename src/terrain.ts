@@ -30,6 +30,9 @@ const PALETTE: Record<number, [number, number, number]> = {
 
 const ROCK: [number, number, number] = [0.45, 0.43, 0.41];
 const SNOW: [number, number, number] = [0.92, 0.94, 0.97];
+/** Dry beach and the wet sand just under the water. */
+const SAND: [number, number, number] = [0.78, 0.71, 0.55];
+const WET_SAND: [number, number, number] = [0.55, 0.51, 0.4];
 
 /** Terrain chunks built per frame, so a region change never stalls the ride. */
 const CHUNKS_PER_FRAME = 4;
@@ -163,9 +166,10 @@ export class TerrainLayer {
     for (let iz = 0; iz < n; iz++) {
       for (let ix = 0; ix < n; ix++) {
         // Ground only: a bridge deck must not lift the terrain into a dam.
+        // The underpass cut belongs to the terrain, not to the road above it.
         const wx = x0 + ix * step;
         const wz = z0 + iz * step;
-        const h = this.hf.groundAt(wx, wz);
+        const h = this.hf.terrainAt(wx, wz);
         if (h === null) {
           this.building.delete(key);
           return; // retried on a later frame once the DEM tile arrives
@@ -258,6 +262,20 @@ export class TerrainLayer {
       r += (0.12 - r) * depth;
       g += (0.17 - g) * depth;
       b += (0.19 - b) * depth;
+      // A shallow shelf keeps its sand: the water is translucent, the beach
+      // continues under the first metres of the sea.
+      if (h > -3) {
+        const shelf = Math.min(1, Math.max(0, (h + 3) / 3)) * 0.7;
+        r += (WET_SAND[0] - r) * shelf;
+        g += (WET_SAND[1] - g) * shelf;
+        b += (WET_SAND[2] - b) * shelf;
+      }
+    } else if (this.sea?.nearShore(x, z, 32)) {
+      // Beach along the real coast: a band of sand, not a line of green.
+      const dry = Math.min(1, Math.max(0.35, 1 - Math.abs(h) / 14));
+      r += (SAND[0] - r) * dry;
+      g += (SAND[1] - g) * dry;
+      b += (SAND[2] - b) * dry;
     }
 
     // Steep ground turns to rock, high ground turns rocky then snowy.

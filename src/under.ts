@@ -14,8 +14,12 @@ import { WorldData } from './osm';
 
 /** Vertical clearance over a road passing under the bridge. */
 const ROAD_CLEARANCE = 4.2;
-/** Vertical clearance over a railway passing under the bridge. */
-const RAIL_CLEARANCE = 5;
+/**
+ * Vertical clearance over a railway passing under the bridge. A deck is 0.85 m
+ * thick: at 5 m the underside left a 4 m slot over the road, which read as a
+ * culvert and hid the road. 6 m keeps a normal underpass opening.
+ */
+const RAIL_CLEARANCE = 6;
 /** Vertical clearance over a river or a stream. */
 const WATER_CLEARANCE = 1.6;
 /** Half width of the corridor that counts as "passing under" a river. */
@@ -49,6 +53,164 @@ interface WaterArea {
 }
 
 const NOTHING = new Set<number>();
+
+/**
+ * Cut the roads that pass under a bridge. A 30 m DEM cannot show the cutting
+ * of a trunk road under an overpass: both read at the same height, so the
+ * bridge builder lifted the upper road into a hump. Lowering the shelf of the
+ * road below gives the real section: the upper road keeps its grade.
+ *
+ * Runs after the road shelves are planned and before the decks are computed,
+ * so the bridge reads the lowered road. Only road bridges are handled: a rail
+ * bridge already stands high on its own embankment, and cutting the road under
+ * it would add a needless dip to the approach.
+ */
+export function lowerUnderpasses(graph: RoadGraph, hf: HeightField): void {
+  interface Seg {
+    edgeId: number;
+    wayId: number;
+    ax: number;
+    az: number;
+    bx: number;
+    bz: number;
+    na: number | null;
+    nb: number | null;
+  }
+  const CELL = 64;
+  const cells = new Map<string, number[]>();
+  const segs: Seg[] = [];
+  const add = (seg: Seg): void => {
+    const index = segs.length;
+    segs.push(seg);
+    const pad = 7;
+    const x0 = Math.floor((Math.min(seg.ax, seg.bx) - pad) / CELL);
+    const x1 = Math.floor((Math.max(seg.ax, seg.bx) + pad) / CELL);
+    const z0 = Math.floor((Math.min(seg.az, seg.bz) - pad) / CELL);
+    const z1 = Math.floor((Math.max(seg.az, seg.bz) + pad) / CELL);
+    for (let cx = x0; cx <= x1; cx++) {
+      for (let cz = z0; cz <= z1; cz++) {
+        const key = `${cx},${cz}`;
+        const list = cells.get(key);
+        if (list) list.push(index);
+        else cells.set(key, [index]);
+      }
+    }
+  };
+  for (const edge of graph.edges) {
+    if (edge.bridge) continue;
+    for (let i = 0; i + 1 < edge.pts.length; i++) {
+      add({
+        edgeId: edge.id,
+        wayId: edge.wayId,
+        ax: edge.pts[i].x,
+        az: edge.pts[i].z,
+        bx: edge.pts[i + 1].x,
+        bz: edge.pts[i + 1].z,
+        na: i === 0 ? edge.a : null,
+        nb: i === edge.pts.length - 2 ? edge.b : null,
+      });
+    }
+  }
+
+  const crossing = (
+    ax: number,
+    az: number,
+    bx: number,
+    bz: number,
+    cx: number,
+    cz: number,
+    dx: number,
+    dz: number,
+  ): { x: number; z: number; d: number } | null => {
+    const r = { x: bx - ax, z: bz - az };
+    const s = { x: dx - cx, z: dz - cz };
+    const den = r.x * s.z - r.z * s.x;
+    if (Math.abs(den) > 1e-9) {
+      const qx = cx - ax;
+      const qz = cz - az;
+      const t = (qx * s.z - qz * s.x) / den;
+      const u = (qx * r.z - qz * r.x) / den;
+      if (t >= -0.02 && t <= 1.02 && u >= 0 && u <= 1) {
+        return { x: ax + r.x * t, z: az + r.z * t, d: 0 };
+      }
+    }
+    // Nearly parallel roads: a close pass under the bridge also counts.
+    const pointSeg = (
+      px: number,
+      pz: number,
+      sx: number,
+      sz: number,
+      ex: number,
+      ez: number,
+    ): { d: number; x: number; z: number } => {
+      const vx = ex - sx;
+      const vz = ez - sz;
+      const len2 = vx * vx + vz * vz || 1;
+      const t = Math.min(1, Math.max(0, ((px - sx) * vx + (pz - sz) * vz) / len2));
+      const x = sx + vx * t;
+      const z = sz + vz * t;
+      return { d: Math.hypot(px - x, pz - z), x, z };
+    };
+    const points = [
+      pointSeg(cx, cz, ax, az, bx, bz),
+      pointSeg(dx, dz, ax, az, bx, bz),
+      pointSeg(ax, az, cx, cz, dx, dz),
+      pointSeg(bx, bz, cx, cz, dx, dz),
+    ];
+    let best = points[0];
+    for (const p of points) if (p.d < best.d) best = p;
+    return best.d < 2 ? { x: best.x, z: best.z, d: best.d } : null;
+  };
+
+  const dips: Array<{ edgeId: number; x: number; z: number; depth: number }> = [];
+  const scan = (
+    line: WorldPoint[],
+    skipEdgeId: number | null,
+    skipWayId: number | null,
+    skipNodes: Set<number>,
+    depth: number,
+  ): void => {
+    for (let i = 0; i + 1 < line.length; i++) {
+      const a = line[i];
+      const b = line[i + 1];
+      const x0 = Math.floor((Math.min(a.x, b.x) - 3) / CELL);
+      const x1 = Math.floor((Math.max(a.x, b.x) + 3) / CELL);
+      const z0 = Math.floor((Math.min(a.z, b.z) - 3) / CELL);
+      const z1 = Math.floor((Math.max(a.z, b.z) + 3) / CELL);
+      const seen = new Set<number>();
+      for (let cx = x0; cx <= x1; cx++) {
+        for (let cz = z0; cz <= z1; cz++) {
+          for (const index of cells.get(`${cx},${cz}`) ?? []) {
+            if (seen.has(index)) continue;
+            seen.add(index);
+            const seg = segs[index];
+            if (seg.edgeId === skipEdgeId || seg.wayId === skipWayId) continue;
+            if (skipNodes.has(seg.na ?? -1) || skipNodes.has(seg.nb ?? -1)) continue;
+            const hit = crossing(a.x, a.z, b.x, b.z, seg.ax, seg.az, seg.bx, seg.bz);
+            if (!hit) continue;
+            dips.push({ edgeId: seg.edgeId, x: hit.x, z: hit.z, depth });
+          }
+        }
+      }
+    }
+  };
+
+  // Road bridges over roads.
+  for (const edge of graph.edges) {
+    if (!edge.bridge) continue;
+    scan(edge.pts, edge.id, edge.wayId, new Set([edge.a, edge.b]), 5.2);
+  }
+  // One dip per road, at the deepest crossing, so a road under two bridges is
+  // not cut twice in the same place.
+  const chosen = new Map<number, { x: number; z: number; depth: number }>();
+  for (const dip of dips) {
+    const prev = chosen.get(dip.edgeId);
+    if (!prev || dip.depth > prev.depth) chosen.set(dip.edgeId, dip);
+  }
+  for (const [edgeId, dip] of chosen) {
+    hf.lowerShelf(edgeId, dip.x, dip.z, dip.depth, 90);
+  }
+}
 
 /** The roads, rails and rivers that a deck must stay above. */
 export class UnderWorld {

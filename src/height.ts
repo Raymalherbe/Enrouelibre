@@ -3,18 +3,33 @@
 
 import { BridgeDeck, deckHeightAt, RoadRamp } from './decks';
 import { ElevationService } from './elevation';
-import { GeoPoint, LocalProjection, bearingXZ } from './geo';
+import { GeoPoint, LocalProjection, WorldPoint, bearingXZ } from './geo';
 
 /** Spatial cell of the bridge-deck lookup, in metres. */
 const DECK_CELL = 48;
 /** Spatial cell of the road-shelf lookup, in metres. */
 const SHELF_CELL = 48;
+/** Spatial cell of the river-bed lookup, in metres. */
+const RIVER_CELL = 64;
+/** The bank rises from the bed to the natural ground over this distance. */
+const RIVER_BANK = 35;
+/** Bed under the water line: the ribbon is drawn 18 cm over this. */
+const RIVER_DEPTH = 0.6;
 /**
  * The terrain blends from the road level to the natural ground over this. Wide
  * enough for the road level to sit a few metres off the DEM at a hairpin
  * without leaving a wall along the carriageway.
  */
 export const SHELF_APRON = 10;
+/**
+ * Flat half width of the cut made at an underpass. The terrain mesh is sampled
+ * every few metres: a cut only as wide as the carriageway was bridged over by
+ * the ground, which then covered the road. A real underpass has a flat bottom
+ * wide enough for the ground to follow it.
+ */
+const CUT_HALF = 13;
+/** The cut opens back to the natural ground over this distance from the dip. */
+const CUT_REACH = 34;
 
 /**
  * A stretch of road level, cut into the terrain as a flat shelf. A mountain
@@ -35,6 +50,17 @@ export interface RoadShelf {
   y1: number;
   /** Half width of the carriageway plus its kerb. */
   halfWidth: number;
+  /** Shelf of the road cut by an underpass: the terrain must follow it. */
+  cut?: boolean;
+}
+
+interface RiverSegment {
+  ax: number;
+  az: number;
+  bx: number;
+  bz: number;
+  half: number;
+  bed: number;
 }
 
 interface RampSegment {
@@ -55,6 +81,8 @@ export class HeightField {
   private shelfCells = new Map<string, number[]>();
   private rampSegments: RampSegment[] = [];
   private rampCells = new Map<string, number[]>();
+  private riverSegments: RiverSegment[] = [];
+  private riverCells = new Map<string, number[]>();
 
   constructor(
     private elev: ElevationService,
@@ -62,8 +90,8 @@ export class HeightField {
   ) {}
 
   /**
-   * Register the bridge decks. The ground stays the DEM: terrain, buildings and
-   * water keep reading `groundAt`, while the roads and the rider read `at` and
+   * Register the bridge decks. The ground stays the DEM: buildings and water
+   * keep reading `groundAt`, while the roads and the rider read `at` and
    * therefore ride on the deck.
    */
   setDecks(decks: BridgeDeck[]): void {
@@ -95,12 +123,94 @@ export class HeightField {
     this.deckCells.clear();
   }
 
+  /**
+   * Cut a road into a dip under a bridge. The shelf decides the road ribbon
+   * and the terrain, so the lower road really goes down; the bridge above can
+   * then keep the grade of its own road instead of climbing over a road that
+   * the DEM left at the same level.
+   */
+  lowerShelf(edgeId: number, x: number, z: number, depth: number, reach = 90): void {
+    const falloff = (px: number, pz: number): number => {
+      const d = Math.hypot(px - x, pz - z);
+      if (d >= reach) return 0;
+      const t = 1 - d / reach;
+      return t * t * (3 - 2 * t);
+    };
+    // The flat core grows around the dip, then narrows back to the road width.
+    const widen = (px: number, pz: number): number => {
+      const d = Math.hypot(px - x, pz - z);
+      if (d >= CUT_REACH) return 0;
+      const t = 1 - d / CUT_REACH;
+      return t * t * (3 - 2 * t);
+    };
+    for (const shelf of this.shelves) {
+      if (shelf.edgeId !== edgeId) continue;
+      shelf.y0 -= depth * falloff(shelf.ax, shelf.az);
+      shelf.y1 -= depth * falloff(shelf.bx, shelf.bz);
+      const extra = CUT_HALF * Math.max(widen(shelf.ax, shelf.az), widen(shelf.bx, shelf.bz));
+      if (extra > shelf.halfWidth) shelf.halfWidth = extra;
+      // The terrain must go down with the road even where another road's own
+      // shelf is nearer (a short, skewed bridge puts the upper approach within
+      // a few metres of the dip).
+      shelf.cut = true;
+    }
+  }
+
+  /**
+   * Road level of the underpass cut covering this point, with the shelf weight
+   * (1 on the lowered carriageway, 0 off its apron).
+   */
+  private cutAt(x: number, z: number): { level: number; weight: number } | null {
+    const list = this.shelfCells.get(
+      `${Math.floor(x / SHELF_CELL)},${Math.floor(z / SHELF_CELL)}`,
+    );
+    if (!list) return null;
+    let best: { level: number; weight: number } | null = null;
+    for (const index of list) {
+      const shelf = this.shelves[index];
+      if (!shelf.cut) continue;
+      const vx = shelf.bx - shelf.ax;
+      const vz = shelf.bz - shelf.az;
+      const len2 = vx * vx + vz * vz || 1;
+      const t = Math.min(1, Math.max(0, ((x - shelf.ax) * vx + (z - shelf.az) * vz) / len2));
+      const d = Math.hypot(x - (shelf.ax + vx * t), z - (shelf.az + vz * t));
+      if (d > shelf.halfWidth + SHELF_APRON) continue;
+      const raw = d <= shelf.halfWidth ? 1 : 1 - (d - shelf.halfWidth) / SHELF_APRON;
+      const weight = raw * raw * (3 - 2 * raw);
+      const level = shelf.y0 + (shelf.y1 - shelf.y0) * t;
+      if (
+        best === null ||
+        level < best.level - 1e-6 ||
+        (Math.abs(level - best.level) <= 1e-6 && weight > best.weight)
+      ) {
+        best = { level, weight };
+      }
+    }
+    return best;
+  }
+
+  /**
+   * Ground read by the terrain mesh: the normal ground, cut down towards the
+   * road under an underpass. The cut only ever lowers the terrain, so the
+   * upper road keeps its own shelf and ramp; the mesh cannot bridge over the
+   * passage from a nearby abutment.
+   */
+  terrainAt(x: number, z: number): number | null {
+    const h = this.groundAt(x, z);
+    if (h === null) return null;
+    const cut = this.cutAt(x, z);
+    if (!cut) return h;
+    const target = h + (cut.level - h) * cut.weight;
+    return target < h ? target : h;
+  }
+
   /** Register the road shelves the terrain has to follow. */
   setShelf(shelves: RoadShelf[]): void {
     this.shelves = shelves;
     this.shelfCells.clear();
     shelves.forEach((shelf, index) => {
-      const pad = shelf.halfWidth + SHELF_APRON;
+      // A shelf widened at an underpass must still be found from its new edge.
+      const pad = Math.max(shelf.halfWidth, CUT_HALF) + SHELF_APRON;
       const x0 = Math.floor((Math.min(shelf.ax, shelf.bx) - pad) / SHELF_CELL);
       const x1 = Math.floor((Math.max(shelf.ax, shelf.bx) + pad) / SHELF_CELL);
       const z0 = Math.floor((Math.min(shelf.az, shelf.bz) - pad) / SHELF_CELL);
@@ -176,6 +286,7 @@ export class HeightField {
     const geo = this.proj.toGeo(x, z);
     let h = this.elev.sample(geo.lon, geo.lat);
     if (h === null) return null;
+    if (this.riverSegments.length > 0) h = this.carveRiver(x, z, h);
     const shelf = this.shelves.length > 0 ? this.shelfAt(x, z) : null;
     if (shelf) h += (shelf.level - h) * shelf.weight;
     if (this.rampSegments.length > 0) {
@@ -191,6 +302,67 @@ export class HeightField {
       }
     }
     return h;
+  }
+
+  /**
+   * Register the bed of every river. A 30 m DEM flattens the banks to the same
+   * height as the water: the 130 m ribbon of the Seine then shows only as a
+   * narrow thread between two hills of DEM. Cutting the bed under the whole
+   * ribbon makes the water visible from bank to bank; the natural ground rises
+   * again over RIVER_BANK metres outside it.
+   */
+  setRivers(rivers: Array<{ pts: WorldPoint[]; half: number }>): void {
+    this.riverSegments = [];
+    this.riverCells.clear();
+    const add = (segment: RiverSegment): void => {
+      const index = this.riverSegments.length;
+      this.riverSegments.push(segment);
+      const pad = segment.half + RIVER_BANK + 4;
+      const x0 = Math.floor((Math.min(segment.ax, segment.bx) - pad) / RIVER_CELL);
+      const x1 = Math.floor((Math.max(segment.ax, segment.bx) + pad) / RIVER_CELL);
+      const z0 = Math.floor((Math.min(segment.az, segment.bz) - pad) / RIVER_CELL);
+      const z1 = Math.floor((Math.max(segment.az, segment.bz) + pad) / RIVER_CELL);
+      for (let cx = x0; cx <= x1; cx++) {
+        for (let cz = z0; cz <= z1; cz++) {
+          const key = `${cx},${cz}`;
+          const list = this.riverCells.get(key);
+          if (list) list.push(index);
+          else this.riverCells.set(key, [index]);
+        }
+      }
+    };
+    for (const river of rivers) {
+      if (river.half < 2.5) continue;
+      for (let i = 0; i + 1 < river.pts.length; i++) {
+        const a = river.pts[i];
+        const b = river.pts[i + 1];
+        const level = this.rawGroundAt((a.x + b.x) / 2, (a.z + b.z) / 2);
+        if (level === null) continue;
+        add({ ax: a.x, az: a.z, bx: b.x, bz: b.z, half: river.half, bed: level - RIVER_DEPTH });
+      }
+    }
+  }
+
+  private carveRiver(x: number, z: number, h: number): number {
+    const list = this.riverCells.get(`${Math.floor(x / RIVER_CELL)},${Math.floor(z / RIVER_CELL)}`);
+    if (!list) return h;
+    let best: { bed: number; half: number; distance: number } | null = null;
+    for (const index of list) {
+      const river = this.riverSegments[index];
+      const vx = river.bx - river.ax;
+      const vz = river.bz - river.az;
+      const len2 = vx * vx + vz * vz || 1;
+      const t = Math.min(1, Math.max(0, ((x - river.ax) * vx + (z - river.az) * vz) / len2));
+      const d = Math.hypot(x - (river.ax + vx * t), z - (river.az + vz * t));
+      if (d > river.half + RIVER_BANK) continue;
+      if (!best || d < best.distance) best = { bed: river.bed, half: river.half, distance: d };
+    }
+    if (!best) return h;
+    if (best.distance <= best.half) return Math.min(h, best.bed);
+    const t = (best.distance - best.half) / RIVER_BANK;
+    const k = t * t * (3 - 2 * t);
+    const target = best.bed + (h - best.bed) * k;
+    return Math.min(h, target);
   }
 
   /** The DEM alone: no deck, no road shelf. Used to plan the shelf itself. */

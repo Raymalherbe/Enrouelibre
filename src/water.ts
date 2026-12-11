@@ -2,8 +2,10 @@
 // ribbon drawn for it must be as wide as the real bed, or every watercourse
 // looks like the same blue thread across the landscape.
 
-/** Widest half width accepted, so a mis-tagged river cannot flood a valley. */
-const MAX_HALF = 40;
+/** Widest half width accepted from a `width` tag, in metres. */
+const MAX_TAGGED_HALF = 40;
+/** Half width of a navigable river with mapped banks, in metres. */
+const NAVIGABLE_HALF = 65;
 
 /**
  * Half width of the water ribbon for a `waterway` way, in metres.
@@ -15,10 +17,15 @@ const MAX_HALF = 40;
 export function waterHalfWidth(tags: Record<string, string>): number {
   const tagged = Number.parseFloat((tags.width ?? '').replace(',', '.'));
   if (Number.isFinite(tagged) && tagged > 0) {
-    return Math.max(0.5, Math.min(MAX_HALF, tagged / 2));
+    return Math.max(0.5, Math.min(MAX_TAGGED_HALF, tagged / 2));
   }
   switch (tags.waterway) {
     case 'river':
+      // The Seine, the Loire and the Rhine are mapped as a centreline with
+      // their banks as a separate water polygon: no `width` tag, yet 100 m of
+      // water. A navigable river with mapped banks gets a wide bed instead of
+      // the 18 m ribbon that made the Seine disappear under the bridges.
+      if (tags.boat === 'yes' || tags.CEMT || tags.have_riverbank === 'yes') return NAVIGABLE_HALF;
       return 9;
     case 'canal':
       return 5.5;

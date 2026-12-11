@@ -21,6 +21,7 @@ import { angleDiffDeg, bearingXZ, LocalProjection } from '../src/geo';
 import { gpxFileName, RideTrack, toGpx } from '../src/gpx';
 import { RoadGraph, ROAD_EDGE } from '../src/graph';
 import { HeightField } from '../src/height';
+import { lowerUnderpasses } from '../src/under';
 import { RidePhysics } from '../src/physics';
 import { RideController } from '../src/ride';
 import { classify, type RawWay } from '../src/osm';
@@ -846,6 +847,148 @@ function runUnderpassShelfCheck(): void {
 }
 
 /**
+ * The terrain mesh must never cover the road of an underpass. At medium quality
+ * the mesh reads `groundAt` every 8 m: when the flat bottom of the cut was only
+ * as wide as the carriageway, the first vertex stood above the ribbon and the
+ * triangles bridged over the passage. Build the same 8 m mesh from the height
+ * field and walk the road under the bridge.
+ *
+ * `ROAD_LIFT` is copied from `src/roads3d.ts`: that module owns Three.js, and
+ * this check stays free of it.
+ */
+function runUnderpassTerrainCheck(): void {
+  const DEM = 100;
+  const DEPTH = 5.2;
+  const GRID = 8;
+  const ROAD_LIFT = 0.22;
+  // A short, skewed bridge: its abutment sits a few metres from the crossing,
+  // as at the N13 underpasses, and the upper road keeps its shelf and ramp
+  // right beside the cut.
+  const graph = RoadGraph.build(
+    ways([
+      { id: 120, pts: [[-30, 0], [2, 0]], tags: { highway: 'trunk', bridge: 'yes' } },
+      { id: 122, pts: [[2, 0], [120, 0]], tags: { highway: 'trunk' } },
+      { id: 121, pts: [[0, -120], [0, 120]] },
+    ]),
+    PROJ,
+  );
+  const bridge = graph.edges.find((e) => e.bridge);
+  const under = graph.edges.find((e) => e.wayId === 121);
+  const upper = graph.edges.find((e) => e.wayId === 122);
+  if (!bridge || !under || !upper) throw new Error('terrain du passage : réseau de test incomplet');
+
+  const hf = new HeightField(
+    { sample: () => DEM } as unknown as ConstructorParameters<typeof HeightField>[0],
+    PROJ,
+  );
+  // The shelves `plan` would push under the bridge: none for the bridge edge,
+  // one every 3 m for the road below. Registered before the cut, as in the app.
+  const shelves: Parameters<HeightField['setShelf']>[0] = [];
+  for (let z = -120; z < 120; z += 3) {
+    shelves.push({
+      edgeId: under.id,
+      ax: 0,
+      az: z,
+      bx: 0,
+      bz: Math.min(120, z + 3),
+      y0: DEM,
+      y1: DEM,
+      halfWidth: under.width / 2 + ROAD_EDGE,
+    });
+  }
+  for (let x = 2; x < 120; x += 3) {
+    shelves.push({
+      edgeId: upper.id,
+      ax: x,
+      az: 0,
+      bx: Math.min(120, x + 3),
+      bz: 0,
+      y0: DEM,
+      y1: DEM,
+      halfWidth: upper.width / 2 + ROAD_EDGE,
+    });
+  }
+  hf.setShelf(shelves);
+  lowerUnderpasses(graph, hf);
+  // The bridge approach spreads its lift onto the upper road: this is the
+  // shelf that used to win near the abutment and bridge the terrain over the
+  // passage.
+  hf.setRamps([
+    {
+      edgeId: upper.id,
+      edgeIds: [upper.id],
+      pts: [
+        { x: 2, z: 0 },
+        { x: 120, z: 0 },
+      ],
+      ys: [DEM + 3, DEM + 3],
+      halfWidth: upper.width / 2 + ROAD_EDGE,
+    },
+  ]);
+  const lifted = hf.groundAt(8, 0);
+  if (lifted === null || lifted < DEM + 2.5) {
+    throw new Error(`terrain du passage : la route du dessus ne monte plus (${String(lifted)} m)`);
+  }
+
+  const roadAt = (z: number): number => hf.groundAt(0, z) ?? NaN;
+  const level = roadAt(3);
+  if (!(Math.abs(level - (DEM - DEPTH)) < 0.1)) {
+    throw new Error(
+      `terrain du passage : la route descend à ${level.toFixed(1)} m, attendu ${(DEM - DEPTH).toFixed(1)} m`,
+    );
+  }
+
+  // The medium preset samples a 320 m chunk with 40 segments: one vertex every
+  // 8 m. Read the vertices through `terrainAt` (what the mesh uses), then
+  // interpolate on the two triangles the terrain layer builds (a-c-b and b-c-d).
+  const vertex = (ix: number, iz: number): number => hf.terrainAt(ix * GRID, iz * GRID) ?? NaN;
+  const meshAt = (x: number, z: number): number => {
+    const ix = Math.floor(x / GRID);
+    const iz = Math.floor(z / GRID);
+    const u = x / GRID - ix;
+    const v = z / GRID - iz;
+    const ha = vertex(ix, iz);
+    const hb = vertex(ix + 1, iz);
+    const hc = vertex(ix, iz + 1);
+    const hd = vertex(ix + 1, iz + 1);
+    return u + v <= 1
+      ? ha + u * (hb - ha) + v * (hc - ha)
+      : hd + (1 - u) * (hc - hd) + (1 - v) * (hb - hd);
+  };
+
+  // The check covers the road where it passes under the deck: that is where
+  // the mesh used to bridge over the passage. The open cutting either side is
+  // left to the shelf apron.
+  const half = under.width / 2;
+  const span = bridge.width / 2 + 2;
+  let worst = Infinity;
+  let worstAt = '';
+  for (let z = -span; z <= span; z += 0.5) {
+    const ribbon = roadAt(z) + ROAD_LIFT;
+    for (let x = -half; x <= half; x += 0.5) {
+      const margin = ribbon - meshAt(x, z);
+      if (margin < worst) {
+        worst = margin;
+        worstAt = `x=${x.toFixed(1)} m, z=${z} m`;
+      }
+    }
+  }
+  if (worst < 0.05) {
+    throw new Error(
+      `terrain du passage : le terrain monte à ${(-worst).toFixed(2)} m au-dessus de la route (${worstAt})`,
+    );
+  }
+  // Without the cut the natural ground would sit above the road: the bench
+  // would pass even if the terrain did not follow it.
+  if (DEM - level < DEPTH / 2) {
+    throw new Error('terrain du passage : le terrain naturel ne domine pas la route, le test ne prouve rien');
+  }
+  console.log(
+    `terrain du passage : OK (maille de ${GRID} m, ${worst.toFixed(2)} m de marge sous la route, route ${(DEM - level).toFixed(1)} m sous le terrain naturel, approche voisine à ${lifted.toFixed(1)} m)`,
+  );
+}
+
+/**
  * Walls, hedges and fences: only real barrier types get a volume, and every
  * volume is pushed off the carriageway and stays on the ground.
  */
@@ -1360,6 +1503,7 @@ runSignChoiceCheck();
 runBridgeDeckCheck();
 runBridgeRampCheck();
 runUnderpassShelfCheck();
+runUnderpassTerrainCheck();
 runBarrierChecks();
 runGpxChecks();
 runWaterChecks();

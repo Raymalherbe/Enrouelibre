@@ -28,6 +28,7 @@ import { RawWay, WorldData } from './osm';
 import { resamplePolyline } from './polyline';
 import { BuildingBox, cameraPoint, CAMERA_MARGIN, Point3 } from './occluders';
 import { waterHalfWidth } from './water';
+import { inLandmarkFootprint } from './landmarks';
 
 const CELL = 300;
 /** Detail cells built per frame, so a region change never stalls the ride. */
@@ -555,6 +556,9 @@ export class DetailLayer {
       cz /= safe.length;
       const road = roads.nearest(cx, cz);
       if (road && road.dist < road.half + ROAD_EDGE) continue;
+      // The Arc is mapped as a building and the tower has kiosks under it:
+      // the procedural monuments stand there instead.
+      if (inLandmarkFootprint(cx, cz, proj)) continue;
 
       const seed = hash(Math.round(cx), Math.round(cz), way.id);
       const levels = Number.parseFloat(way.tags['building:levels'] ?? '');

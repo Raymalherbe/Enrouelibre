@@ -8,11 +8,15 @@ import { SEA_LEVEL, SeaMask } from './seamask';
 
 /** How far the open sea is extended past the loaded coast, in metres. */
 const SEA_APRON = 4000;
+/** Width of the breaking foam along the shore, in metres. */
+const FOAM_WIDTH = 8;
 
 export class SeaLayer {
   readonly group = new THREE.Group();
   private mesh: THREE.Mesh;
+  private foam: THREE.Mesh;
   private material: THREE.MeshStandardMaterial;
+  private foamMaterial: THREE.ShaderMaterial;
   private uniforms = { uTime: { value: 0 } };
   private time = 0;
 
@@ -77,14 +81,52 @@ export class SeaLayer {
     this.mesh = new THREE.Mesh(geometry, this.material);
     this.mesh.name = 'sea';
     this.mesh.frustumCulled = false;
+
+    // The foam of the breaking waves: a narrow ribbon on every sea edge that
+    // touches the land, with a moving alpha so the line breathes on the sand.
+    this.foamMaterial = new THREE.ShaderMaterial({
+      uniforms: { uTime: this.uniforms.uTime },
+      vertexShader: `
+        attribute float aFoam;
+        varying float vFoam;
+        varying vec2 vWorld;
+        void main() {
+          vFoam = aFoam;
+          vWorld = position.xz;
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        }`,
+      fragmentShader: `
+        uniform float uTime;
+        varying float vFoam;
+        varying vec2 vWorld;
+        void main() {
+          float pulse = 0.5 + 0.5 * sin(vWorld.x * 0.32 + vWorld.y * 0.24 + uTime * 1.7);
+          float alpha = vFoam * (0.42 + 0.5 * pulse);
+          if (alpha < 0.02) discard;
+          gl_FragColor = vec4(0.94, 0.97, 0.96, alpha);
+        }`,
+      transparent: true,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    this.foam = new THREE.Mesh(new THREE.BufferGeometry(), this.foamMaterial);
+    this.foam.name = 'sea-foam';
+    // Both are transparent: draw the sea first, then the foam on top, or the
+    // water hides the white line it is supposed to break against the sand.
+    this.mesh.renderOrder = 1;
+    this.foam.renderOrder = 2;
+    this.foam.frustumCulled = false;
     this.group.name = 'sea';
-    this.group.add(this.mesh);
+    this.group.add(this.mesh, this.foam);
     this.group.visible = false;
   }
 
   /** Cut the water surface for a loaded region from its coastline mask. */
   build(mask: SeaMask): void {
     this.mesh.geometry.dispose();
+    this.foam.geometry.dispose();
+    const foamPositions: number[] = [];
+    const foamShore: number[] = [];
     const n = mask.cells;
     const step = mask.step;
     const half = mask.halfSize;
@@ -140,6 +182,43 @@ export class SeaLayer {
     geometry.setIndex(indices);
     geometry.computeBoundingSphere();
     this.mesh.geometry = geometry;
+
+    // Foam only where the mask still has land: the far border is open sea.
+    const land = (ix: number, iz: number): boolean =>
+      ix >= 0 && iz >= 0 && ix < n && iz < n && !mask.cellIsSea(ix, iz);
+    const quad = (a: number[], b: number[], c: number[], d: number[]): void => {
+      for (const [x, z, shore] of [a, b, c, a, c, d]) {
+        foamPositions.push(x, SEA_LEVEL + 0.09, z);
+        foamShore.push(shore);
+      }
+    };
+    for (let iz = 0; iz < n; iz++) {
+      for (let ix = 0; ix < n; ix++) {
+        if (!mask.cellIsSea(ix, iz)) continue;
+        const x0 = -half + ix * step;
+        const x1 = x0 + step;
+        const z0 = -half + iz * step;
+        const z1 = z0 + step;
+        const w = Math.min(FOAM_WIDTH, step);
+        if (land(ix, iz - 1)) {
+          quad([x0, z0, 1], [x1, z0, 1], [x1, z0 + w, 0], [x0, z0 + w, 0]);
+        }
+        if (land(ix, iz + 1)) {
+          quad([x1, z1, 1], [x0, z1, 1], [x0, z1 - w, 0], [x1, z1 - w, 0]);
+        }
+        if (land(ix - 1, iz)) {
+          quad([x0, z1, 1], [x0, z0, 1], [x0 + w, z0, 0], [x0 + w, z1, 0]);
+        }
+        if (land(ix + 1, iz)) {
+          quad([x1, z0, 1], [x1, z1, 1], [x1 - w, z1, 0], [x1 - w, z0, 0]);
+        }
+      }
+    }
+    const foamGeometry = new THREE.BufferGeometry();
+    foamGeometry.setAttribute('position', new THREE.Float32BufferAttribute(foamPositions, 3));
+    foamGeometry.setAttribute('aFoam', new THREE.Float32BufferAttribute(foamShore, 1));
+    foamGeometry.computeBoundingSphere();
+    this.foam.geometry = foamGeometry;
   }
 
   /** Advance the waves; the geometry is fixed for the loaded region. */
@@ -150,6 +229,8 @@ export class SeaLayer {
 
   dispose(): void {
     this.mesh.geometry.dispose();
+    this.foam.geometry.dispose();
     this.material.dispose();
+    this.foamMaterial.dispose();
   }
 }

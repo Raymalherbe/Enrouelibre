@@ -146,6 +146,25 @@ export class SeaMask {
     return this.cellIsSea(ix, iz);
   }
 
+  /**
+   * True on land within `width` metres of a sea cell. The terrain paints the
+   * beach from this, so the sand follows the real coastline instead of a hand
+   * drawn strip.
+   */
+  nearShore(x: number, z: number, width = 30): boolean {
+    if (this.isSea(x, z)) return false;
+    const reach = Math.max(1, Math.ceil(width / this.step));
+    const ix = Math.floor((x + this.halfSize) / this.step);
+    const iz = Math.floor((z + this.halfSize) / this.step);
+    for (let dz = -reach; dz <= reach; dz++) {
+      for (let dx = -reach; dx <= reach; dx++) {
+        if (Math.hypot(dx * this.step, dz * this.step) > width) continue;
+        if (this.cellIsSea(ix + dx, iz + dz)) return true;
+      }
+    }
+    return false;
+  }
+
   get seaCells(): number {
     let count = 0;
     for (const cell of this.water) if (cell === 1) count++;
