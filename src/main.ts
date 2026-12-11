@@ -2505,8 +2505,9 @@ function bindSignTaps(): void {
 /**
  * The 3D view answers the fingers: sliding one finger turns around the cyclist
  * (up and down tilts the view), two fingers pinch to zoom or twist to turn.
- * The view stays where the fingers left it; the Recentrer button in the
- * settings, or leaving the handlebar view, brings the chase camera back.
+ * The pinch comes right up behind the rider before a second squeeze passes to
+ * the handlebar view. The view stays where the fingers left it; the Recentrer
+ * button in the settings brings the chase camera back.
  */
 function bindViewGestures(): void {
   const el = canvas;
@@ -2541,6 +2542,7 @@ function bindViewGestures(): void {
       const m = measure();
       spread = m.spread;
       angle = m.angle;
+      scene.beginPinch();
     }
   });
 

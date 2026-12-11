@@ -177,7 +177,7 @@ En arrivant à 60 % du rayon, la zone suivante est automatiquement rechargée
 | ↰ ↑ ↱ | verrouille une direction pour tous les carrefours |
 | Carte | panneau MapLibre synchronisé, repliable |
 | Glisser un doigt | fait le tour du cycliste (à gauche / à droite) ; vers le bas la caméra monte au-dessus de lui, vers le haut elle redescend et la vue se redresse vers le ciel. Un tap reste un tap : les panneaux de direction se touchent toujours. |
-| Pincement | deux doigts sur la vue 3D : les écarter rapproche la caméra du cycliste (les serrer l'éloigne), les tourner fait aussi le tour du cycliste. Pincer à fond vers l'intérieur passe à la **vue guidon**, un pincement large la quitte. |
+| Pincement | deux doigts sur la vue 3D : les écarter rapproche la caméra du cycliste (les serrer l'éloigne), les tourner fait aussi le tour du cycliste. Le pincement rapproche d'abord la caméra jusqu'à environ 1 m derrière le cycliste, et la baisse en même temps que la distance ; un second pincement depuis cette position passe à la **vue guidon**, un pincement large la quitte. |
 | ⚙ | qualité graphique, caméra (recul / hauteur / angle / FOV), ombres, bocage photo IGN, consignes vocales, téléchargement GPX, home trainer |
 | Séance chargée | panneau sous les stats : nom, bloc en cours, puissance cible, temps restant, bloc suivant ; ✕ retire l'entraînement |
 | Profil cycliste | le poids entre dans la masse du modèle physique (cycliste + vélo + équipement) et dans l'épaisseur du corps, la taille dans ses proportions et dans la hauteur de selle, la hauteur de jante et les couleurs dans le modèle 3D ; le casque et le maillot téléchargés remplacent ceux qui sont dessinés |

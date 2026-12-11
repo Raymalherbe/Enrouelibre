@@ -57,6 +57,14 @@ const BAR_PITCH = (15 * Math.PI) / 180;
 /** The chase camera keeps walls out; the bar view needs the near arms in view. */
 const CHASE_NEAR = 0.25;
 const BAR_NEAR = 0.05;
+/**
+ * The pinch of the chase camera: 1 is the resting view, the low end comes right
+ * up behind the rider (about 1 m), the high end pulls back for a wide shot.
+ */
+const CHASE_ZOOM_NEAR = 0.2;
+const CHASE_ZOOM_FAR = 2.6;
+/** A wide pinch out of the handlebar view brings the chase camera back. */
+const BAR_ZOOM_BACK = 1.35;
 
 interface WorldRefs {
   graph: RoadGraph;
@@ -116,6 +124,10 @@ export class Scene3D {
   private tilt = 0;
   private zoomWanted = 1;
   private zoom = 1;
+  /** The pinch began on the closest chase view: one more squeeze takes the bar. */
+  private pinchAtClose = false;
+  /** Share of the squeeze done since that pinch began, 1 at its start. */
+  private pinchSqueeze = 1;
   /** Speed shown on the bar computer, smoothed from the distance covered. */
   private barSpeed = 0;
   private barDistance = 0;
@@ -623,8 +635,13 @@ export class Scene3D {
     const restPitch = (s.pitch * Math.PI) / 180;
     const elev = restPitch + this.tilt;
     // The pinch is a view, not a setting: it scales the chase camera only.
-    const distance = s.distance * this.zoom;
-    const height = s.height * (0.6 + 0.4 * this.zoom);
+    // It also lowers the camera as it comes in, so the close view sits at the
+    // rider's height instead of looking down on him; zooming out lifts it.
+    // Never inside the rider, even with a short "recul" set in the settings.
+    const distance = Math.max(0.9, s.distance * this.zoom);
+    const height =
+      s.height *
+      (this.zoom < 1 ? 0.45 + 0.55 * this.zoom : 1 + 0.4 * (this.zoom - 1));
 
     const anchorY = pose.altitude + 1.35;
     const wantedX = pose.x - fx * distance;
@@ -780,19 +797,43 @@ export class Scene3D {
   }
 
   /**
-   * Pinch of two fingers: 1 keeps the view, below 1 comes closer. Pinching right
-   * in passes to the handlebar view; a wide pinch out brings the chase camera
-   * back, so the two views are one gesture apart.
+   * A pinch with two fingers begins. Starting it on the closest chase view arms
+   * the handlebar view: the rider first sees the camera come right up behind
+   * him, and a second squeeze is what steps onto the bar.
+   */
+  beginPinch(): void {
+    this.pinchAtClose = this.view === 'chase' && this.zoomWanted <= CHASE_ZOOM_NEAR + 0.02;
+    this.pinchSqueeze = 1;
+  }
+
+  /**
+   * Pinch of two fingers: 1 keeps the view, below 1 comes closer. The camera
+   * stops about a metre behind the rider; a new pinch from there passes to the
+   * handlebar view, and a wide pinch out brings the chase camera back.
    */
   zoomBy(factor: number): void {
-    this.zoomWanted = Math.max(0.35, Math.min(2.6, this.zoomWanted * factor));
-    if (this.view === 'chase' && this.zoomWanted <= 0.5) {
-      this.setView('handlebar');
-      this.onViewChange?.('handlebar');
-    } else if (this.view === 'handlebar' && this.zoomWanted >= 1.35) {
-      this.setView('chase');
-      this.onViewChange?.('chase');
+    if (this.view === 'handlebar') {
+      this.zoomWanted = Math.min(CHASE_ZOOM_FAR, this.zoomWanted * factor);
+      if (this.zoomWanted >= BAR_ZOOM_BACK) {
+        this.setView('chase');
+        this.onViewChange?.('chase');
+      }
+      return;
     }
+    // A pinch begun at the closest view must squeeze on by a good third before
+    // the bar comes: a small twist of the fingers never swaps the view.
+    if (this.pinchAtClose) {
+      this.pinchSqueeze *= factor;
+      if (this.pinchSqueeze <= 0.7) {
+        this.setView('handlebar');
+        this.onViewChange?.('handlebar');
+        return;
+      }
+    }
+    this.zoomWanted = Math.max(
+      CHASE_ZOOM_NEAR,
+      Math.min(CHASE_ZOOM_FAR, this.zoomWanted * factor),
+    );
   }
 
   /**
@@ -814,6 +855,7 @@ export class Scene3D {
     this.orbitWanted = 0;
     this.tiltWanted = 0;
     this.zoomWanted = 1;
+    this.pinchAtClose = false;
   }
 
   setCameraSettings(settings: Partial<CameraSettings>): void {
