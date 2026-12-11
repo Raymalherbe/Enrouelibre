@@ -59,9 +59,10 @@ const CHASE_NEAR = 0.25;
 const BAR_NEAR = 0.05;
 /**
  * The pinch of the chase camera: 1 is the resting view, the low end comes right
- * up behind the rider (about 1 m), the high end pulls back for a wide shot.
+ * up behind the rider (less than a metre), the high end pulls back for a wide
+ * shot.
  */
-const CHASE_ZOOM_NEAR = 0.2;
+const CHASE_ZOOM_NEAR = 0.14;
 const CHASE_ZOOM_FAR = 2.6;
 /** A wide pinch out of the handlebar view brings the chase camera back. */
 const BAR_ZOOM_BACK = 1.35;
@@ -638,10 +639,17 @@ export class Scene3D {
     // It also lowers the camera as it comes in, so the close view sits at the
     // rider's height instead of looking down on him; zooming out lifts it.
     // Never inside the rider, even with a short "recul" set in the settings.
-    const distance = Math.max(0.9, s.distance * this.zoom);
+    // Close in, the camera may touch the rider's back, but never his face: in
+    // front of him it keeps a couple of metres, or his head leaves the frame.
+    const distance = Math.max(
+      0.55 + 0.825 * (1 - Math.cos(this.orbit)),
+      s.distance * this.zoom,
+    );
+    // Close in, the eye stays high enough to look over the rider's back instead
+    // of staring at his hips.
     const height =
       s.height *
-      (this.zoom < 1 ? 0.45 + 0.55 * this.zoom : 1 + 0.4 * (this.zoom - 1));
+      (this.zoom < 1 ? 0.55 + 0.45 * this.zoom : 1 + 0.4 * (this.zoom - 1));
 
     const anchorY = pose.altitude + 1.35;
     const wantedX = pose.x - fx * distance;
@@ -673,10 +681,13 @@ export class Scene3D {
     // staying 7 m up the road: that is what makes him turn under the fingers.
     // A tilted view aims at him too, otherwise the raised camera would stare at
     // the tarmac and the cyclist would slide out of the frame.
+    // A close pinch looks at the rider himself: the aim point comes back from
+    // 8 m up the road to a few metres, or his head would leave the frame.
     const ahead =
       (6 + s.distance * 0.4) *
       Math.max(0.05, Math.cos(this.orbit)) *
-      Math.max(0.12, 1 - Math.abs(this.tilt) / 0.7);
+      Math.max(0.12, 1 - Math.abs(this.tilt) / 0.7) *
+      Math.max(0.4, Math.min(1, this.zoom + 0.3));
 
     if (!this.camInitialised) {
       this.camera.position.set(desiredX, desiredY, desiredZ);
@@ -690,7 +701,10 @@ export class Scene3D {
       this.camera.position.z += (desiredZ - this.camera.position.z) * k;
 
       const lookX = pose.x + fx * ahead;
-      const lookY = pose.altitude + 1.25 - Math.tan(restPitch) * 6 * Math.cos(this.orbit);
+      // Beside or in front of him, the aim drops onto the rider: the resting
+      // angle only lifts the far look point when the camera is behind.
+      const lookY =
+        pose.altitude + 1.35 - Math.tan(restPitch) * 6 * Math.max(0, Math.cos(this.orbit));
       const lookZ = pose.z + fz * ahead;
       const lk = 1 - Math.exp(-9 * dt);
       this.camLook.x += (lookX - this.camLook.x) * lk;
@@ -787,13 +801,14 @@ export class Scene3D {
 
   /**
    * One finger sliding on the 3D view: sideways turns around the cyclist, up
-   * and down lifts or lowers the camera around him. The scene follows the
-   * finger: sliding down pulls the rider down, so the camera rises over him and
-   * the ride is seen from above; sliding up looks at him from lower down.
+   * and down lifts or lowers the camera around him. Sliding up raises the
+   * camera over the rider, so the ride is seen from above; sliding down brings
+   * it low and looks at him from underneath. One full swipe across the screen
+   * is enough to pass from behind to in front of him.
    */
   dragView(dx: number, dy: number): void {
-    this.orbitBy(dx * 0.006);
-    this.tiltWanted = Math.max(-0.7, Math.min(0.7, this.tiltWanted + dy * 0.004));
+    this.orbitBy(dx * 0.011);
+    this.tiltWanted = Math.max(-0.7, Math.min(0.7, this.tiltWanted - dy * 0.004));
   }
 
   /**
@@ -808,7 +823,7 @@ export class Scene3D {
 
   /**
    * Pinch of two fingers: 1 keeps the view, below 1 comes closer. The camera
-   * stops about a metre behind the rider; a new pinch from there passes to the
+   * stops a hand's width behind the rider; a new pinch from there passes to the
    * handlebar view, and a wide pinch out brings the chase camera back.
    */
   zoomBy(factor: number): void {
