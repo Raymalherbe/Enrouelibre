@@ -370,13 +370,30 @@
                   <input id="rd-jersey-cut" type="checkbox" checked />
                   Détacher le fond
                 </label>
+                <div id="rd-jersey-board-box" class="hidden">
+                  <div class="jersey-board-sides">
+                    <button type="button" data-jersey-side="front" class="on">Devant</button>
+                    <button type="button" data-jersey-side="back">Dos</button>
+                  </div>
+                  <canvas
+                    id="rd-jersey-board"
+                    width="512"
+                    height="512"
+                    aria-label="Patron du maillot"
+                  ></canvas>
+                  <p class="hint">
+                    Le patron montre les trois zones du maillot : le corps au centre, une
+                    manche par bord. Glisse l'image pour l'aligner dessus, pince à deux
+                    doigts pour la redimensionner : le cycliste suit en même temps.
+                  </p>
+                </div>
                 <label class="slider-row">
                   <span>Zoom du maillot <b id="rd-jersey-zoom-val">100</b> %</span>
                   <input id="rd-jersey-zoom" type="range" min="60" max="400" step="5" value="100" />
                 </label>
                 <label class="slider-row">
                   <span>Hauteur du maillot <b id="rd-jersey-shift-val">0</b> %</span>
-                  <input id="rd-jersey-shift" type="range" min="-20" max="20" step="1" value="0" />
+                  <input id="rd-jersey-shift" type="range" min="-35" max="35" step="1" value="0" />
                 </label>
                 <button id="rd-jersey-pattern" class="wide">Télécharger le patron vierge</button>
                 <p class="hint">

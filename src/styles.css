@@ -1412,6 +1412,43 @@ code {
   color: var(--dim);
 }
 
+/* Le patron : l'image posée dessus, à glisser au doigt pour l'aligner. */
+.jersey-board-sides {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+  margin: 8px 0 6px;
+}
+
+.jersey-board-sides button {
+  font-size: 12px;
+  padding: 7px 6px;
+  min-height: 34px;
+}
+
+.jersey-board-sides button.on {
+  background: rgba(182, 242, 74, 0.18);
+  border-color: rgba(182, 242, 74, 0.6);
+  color: var(--accent);
+}
+
+#rd-jersey-board {
+  display: block;
+  width: 100%;
+  height: auto;
+  aspect-ratio: 1;
+  border: 1px solid var(--panel-b);
+  border-radius: 10px;
+  background: #0b1017;
+  /* Le glissement de l'image ne fait pas défiler la page. */
+  touch-action: none;
+  cursor: grab;
+}
+
+#rd-jersey-board:active {
+  cursor: grabbing;
+}
+
 /* ------------------------------- dressing -------------------------------- */
 
 /* Un placard sombre : une tringle en haut, les maillots sur des cintres, les

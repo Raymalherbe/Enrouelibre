@@ -104,10 +104,17 @@ bouton **« Télécharger le patron vierge »** rend ce plan en PNG (corps au
 centre, les deux manches dans les coins, coutures en pointillés) pour y peindre
 le maillot avant de l'importer. **Rien à recadrer** : l'app détoure le fond toute seule (fond
 uni ou quadrillage gris/blanc, lu sur le bord de l'image, jamais la couleur du
-milieu), puis cadre le maillot sur ce qui reste. Deux curseurs — **zoom**
-(jusqu'à 400 %) et **hauteur** — suffisent si le cadrage automatique ne tombe
-pas juste, et une case rend le fond quand on préfère l'image telle quelle. Les
-images restent sur l'appareil (IndexedDB) et suivent le cycliste de la balade.
+milieu), puis cadre le maillot sur ce qui reste.
+
+Si le cadrage automatique ne tombe pas juste, un **patron** s'affiche sous les
+images : le corps au centre, une manche par bord, avec les coutures en
+pointillés. L'image détourée est posée dessus, et on la **fait glisser au doigt**
+pour l'aligner sur le corps et les manches ; un **pincement à deux doigts** la
+redimensionne. Le **cycliste de l'aperçu suit en même temps**, et l'onglet
+**Devant / Dos** montre chaque face. Deux curseurs — **zoom** (jusqu'à 400 %) et
+**hauteur** — font la même chose au doigt, et une case rend le fond quand on
+préfère l'image telle quelle. Les images restent sur l'appareil (IndexedDB) et
+suivent le cycliste de la balade.
 
 Chaque **nouvelle image de devant** accroche un **nouveau maillot** au dressing
 (les huit derniers sont gardés) : une image de dos complète le maillot porté.
@@ -391,17 +398,17 @@ reste sur son cintre mais n'est plus porté.
 - **Maillot téléchargé : deux images, peintes sur le torse** : le devant et le
 dos sont étirés sur leur moitié du corps, donc une photo très large se déforme
 sur les flancs ; le torse ne prend que la **bande du corps** du patron, les
-manches la **bande de leur bord**, elles suivent donc le maillot mais ni le zoom
-ni la hauteur (ce sont des pièces du patron, pas la même vue), et le col garde
-la couleur du maillot. Une photo de maillot **à plat** tombe juste ; sur un
+manches la **bande de leur bord** ; le zoom et la hauteur déplacent tout le
+dessin d'un seul tenant, corps et manches ensemble, et le col garde la couleur
+du maillot. Une photo de maillot **à plat** tombe juste ; sur un
 mannequin, les bords sont les flancs du corps et les manches reprennent donc ce
 tissu-là — le patron vierge évite de deviner.
 Le détourage est **automatique** : il enlève les couleurs présentes sur
 le bord de l'image, sauf celle du milieu. Une photo dont le maillot touche le
 bord, ou dont le maillot est de la même couleur que le fond, peut donc perdre
-un peu de tissu : il suffit alors de décocher « Détacher le fond » et de servir
-du zoom et de la hauteur pour recadrer à la main. Les images ne quittent pas
-l'appareil.
+un peu de tissu : il suffit alors de décocher « Détacher le fond » et de faire
+glisser l'image sur le patron, ou de servir du zoom et de la hauteur, pour
+recadrer à la main. Les images ne quittent pas l'appareil.
 - **Casque téléchargé : glTF seulement, et calé sur la tête par sa boîte
   englobante** : les `.glb` sont les plus sûrs (un `.gltf` doit embarquer ses
   textures et son binaire), le modèle est mis à l'échelle de 23,5 cm et centré

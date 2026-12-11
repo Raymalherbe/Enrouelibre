@@ -5,8 +5,10 @@
 // table with a background — often the grey checkerboard used to fake
 // transparency. No cropping by hand: the background is read on the border of
 // the picture and keyed out, and the jersey is framed automatically on what is
-// left. Two sliders (zoom, height) are the only adjustment, and most pictures
-// need none at all.
+// left. A pattern board in the Personnalisation tab lays the cut-out on the
+// three zones the app reads, and the picture is dragged and pinched on it; the
+// two sliders say the same framing for a steady hand. Most pictures need none
+// at all.
 
 import * as THREE from 'three';
 import { openModelDb } from './helmet';
@@ -27,6 +29,8 @@ export interface JerseyRecord {
   zoom: number;
   /** Vertical offset of the picture, as a fraction of the panel height. */
   shift: number;
+  /** Horizontal offset of the picture, as a fraction of the panel width. */
+  shiftX: number;
 }
 
 export interface WardrobeItem extends JerseyRecord {
@@ -62,6 +66,8 @@ const MAX_SIDE = 1024;
 const KEEP_BYTES = 320 * 1024;
 /** How far a pixel may differ from a border colour, in percent. */
 const TOLERANCE = 16;
+/** How far the picture may be dragged off centre, as a fraction of the panel. */
+export const SHIFT_LIMIT = 0.35;
 
 function bounded(value: unknown, fallback: number, min: number, max: number): number {
   return typeof value === 'number' && Number.isFinite(value)
@@ -94,7 +100,8 @@ export function normalizeJersey(raw: Partial<JerseyRecord> | null | undefined): 
         ? raw.cutBackground
         : legacy?.cutBackground !== false,
     zoom: bounded(raw.zoom ?? legacy?.zoom, 1, 0.6, 4),
-    shift: bounded(raw.shift ?? legacy?.shift, 0, -0.2, 0.2),
+    shift: bounded(raw.shift ?? legacy?.shift, 0, -SHIFT_LIMIT, SHIFT_LIMIT),
+    shiftX: bounded(raw.shiftX, 0, -SHIFT_LIMIT, SHIFT_LIMIT),
   };
   return record.front || record.back ? record : null;
 }
@@ -321,7 +328,13 @@ export async function sockThumb(image: JerseyImage, size = 256): Promise<string>
   canvas.height = size;
   const ctx = canvas.getContext('2d');
   if (!ctx) throw new Error('canvas 2D indisponible');
-  await paintPanel(ctx, image, 0, { front: image, back: null, cutBackground: true, zoom: 1, shift: 0 }, size);
+  await paintPanel(
+    ctx,
+    image,
+    0,
+    { front: image, back: null, cutBackground: true, zoom: 1, shift: 0, shiftX: 0 },
+    size,
+  );
   return canvas.toDataURL('image/png');
 }
 
@@ -531,27 +544,8 @@ async function paintPanel(
   size = PANEL,
 ): Promise<void> {
   if (!image) return;
-  const bitmap = await decodeJersey(image);
-  const panel = document.createElement('canvas');
-  panel.width = size;
-  panel.height = size;
-  const paint = panel.getContext('2d');
-  if (!paint) return;
-  // The picture is laid out whole, then the background is keyed out: what
-  // remains is the garment, whose bounding box gives the framing — no crop to
-  // drag by hand.
-  const scale = Math.min(size / bitmap.width, size / bitmap.height);
-  const width = bitmap.width * scale;
-  const height = bitmap.height * scale;
-  paint.drawImage(bitmap, (size - width) / 2, (size - height) / 2, width, height);
-  if (record.cutBackground) cutBorderColours(paint, size, TOLERANCE);
-
-  const box = alphaBox(paint, size);
-  const fit = Math.min(size / box.w, size / box.h) * record.zoom;
-  const drawnWidth = box.w * fit;
-  const drawnHeight = box.h * fit;
-  const x = left + (size - drawnWidth) / 2;
-  const y = (size - drawnHeight) / 2 + record.shift * size;
+  const cut = await cutout(image, record.cutBackground, size);
+  const spot = framed(cut.box, size, record);
 
   // The panel is clipped: a zoomed picture must never spill into the other
   // half of the atlas (the back would wear the front).
@@ -559,7 +553,201 @@ async function paintPanel(
   ctx.beginPath();
   ctx.rect(left, 0, size, size);
   ctx.clip();
-  ctx.drawImage(panel, box.x, box.y, box.w, box.h, x, y, drawnWidth, drawnHeight);
+  ctx.drawImage(
+    cut.canvas,
+    cut.box.x,
+    cut.box.y,
+    cut.box.w,
+    cut.box.h,
+    left + spot.x,
+    spot.y,
+    spot.w,
+    spot.h,
+  );
+  ctx.restore();
+}
+
+/** The cut-out picture on a transparent square, and the part it covers. */
+interface Cutout {
+  canvas: HTMLCanvasElement;
+  box: { x: number; y: number; w: number; h: number };
+}
+
+/**
+ * Cut-outs already read, so dragging the picture keys the background out once
+ * instead of on every move: the same image, cut the same way, gives the same
+ * square.
+ */
+const cutouts = new WeakMap<JerseyImage, Map<string, Promise<Cutout>>>();
+
+function cutout(image: JerseyImage, cutBackground: boolean, size: number): Promise<Cutout> {
+  let known = cutouts.get(image);
+  if (!known) {
+    known = new Map();
+    cutouts.set(image, known);
+  }
+  const key = `${cutBackground ? 'cut' : 'plain'}|${size}`;
+  const cached = known.get(key);
+  if (cached) return cached;
+  const work = readCutout(image, cutBackground, size);
+  known.set(key, work);
+  work.catch(() => known.delete(key));
+  return work;
+}
+
+async function readCutout(
+  image: JerseyImage,
+  cutBackground: boolean,
+  size: number,
+): Promise<Cutout> {
+  const bitmap = await decodeJersey(image);
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const paint = canvas.getContext('2d');
+  if (!paint) throw new Error('canvas 2D indisponible');
+  // The picture is laid out whole, then the background is keyed out: what
+  // remains is the garment, whose bounding box gives the framing.
+  const scale = Math.min(size / bitmap.width, size / bitmap.height);
+  const width = bitmap.width * scale;
+  const height = bitmap.height * scale;
+  paint.drawImage(bitmap, (size - width) / 2, (size - height) / 2, width, height);
+  bitmap.close();
+  if (cutBackground) cutBorderColours(paint, size, TOLERANCE);
+  return { canvas, box: alphaBox(paint, size) };
+}
+
+/** Where the cut-out lands in its square panel, for the kept framing. */
+function framed(
+  box: { x: number; y: number; w: number; h: number },
+  size: number,
+  record: JerseyRecord,
+): { x: number; y: number; w: number; h: number } {
+  const fit = Math.min(size / box.w, size / box.h) * record.zoom;
+  const w = box.w * fit;
+  const h = box.h * fit;
+  return {
+    x: (size - w) / 2 + record.shiftX * size,
+    y: (size - h) / 2 + record.shift * size,
+    w,
+    h,
+  };
+}
+
+/**
+ * The pattern board of the Personnalisation tab: the three zones the app reads
+ * (body in the middle, one sleeve on each edge) under the cut-out picture, laid
+ * on it with the framing kept in the record — the same framing the texture
+ * uses, so the cyclist of the preview follows the drag.
+ */
+export async function paintJerseyBoard(
+  canvas: HTMLCanvasElement,
+  record: JerseyRecord,
+  side: 'front' | 'back',
+  baseColour: string,
+  stillWanted: () => boolean = () => true,
+): Promise<void> {
+  const size = canvas.width;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return;
+  ctx.clearRect(0, 0, size, size);
+  ctx.fillStyle = baseColour;
+  ctx.fillRect(0, 0, size, size);
+  drawJerseyZones(ctx, size);
+
+  const image = side === 'front' ? record.front : record.back;
+  if (!image) return;
+  const cut = await cutout(image, record.cutBackground, size);
+  if (!stillWanted()) return;
+  const spot = framed(cut.box, size, record);
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(0, 0, size, size);
+  ctx.clip();
+  ctx.drawImage(
+    cut.canvas,
+    cut.box.x,
+    cut.box.y,
+    cut.box.w,
+    cut.box.h,
+    spot.x,
+    spot.y,
+    spot.w,
+    spot.h,
+  );
+  ctx.restore();
+  // The seams and their names stay on top: a jersey that covers the whole
+  // square must not hide the pattern it is being lined up on.
+  drawJerseyLines(ctx, size);
+}
+
+/** The three pieces, tinted under the picture. */
+function drawJerseyZones(ctx: CanvasRenderingContext2D, size: number): void {
+  const band = Math.round(JERSEY_PATTERN.sleeveBand * size);
+  const top = Math.round((1 - JERSEY_PATTERN.sleeveTop) * size);
+  const bottom = Math.round((1 - JERSEY_PATTERN.sleeveBottom) * size);
+  ctx.save();
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.1)';
+  ctx.fillRect(band, 0, size - band * 2, size);
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.16)';
+  ctx.fillRect(0, top, band, bottom - top);
+  ctx.fillRect(size - band, top, band, bottom - top);
+  ctx.restore();
+}
+
+/** The sewing lines and the names of the pieces, over the picture. */
+function drawJerseyLines(ctx: CanvasRenderingContext2D, size: number): void {
+  const band = Math.round(JERSEY_PATTERN.sleeveBand * size);
+  const top = Math.round((1 - JERSEY_PATTERN.sleeveTop) * size);
+  const bottom = Math.round((1 - JERSEY_PATTERN.sleeveBottom) * size);
+  ctx.save();
+  // A dark edge keeps a white line readable on a white jersey.
+  ctx.strokeStyle = 'rgba(0, 0, 0, 0.35)';
+  ctx.lineWidth = Math.max(4, size * 0.007);
+  ctx.setLineDash([size * 0.018, size * 0.012]);
+  const seams = (): void => {
+    ctx.beginPath();
+    for (const x of [band, size - band]) {
+      ctx.moveTo(x + 0.5, 0);
+      ctx.lineTo(x + 0.5, size);
+    }
+    for (const [from, to] of [
+      [0, band],
+      [size - band, size],
+    ]) {
+      ctx.moveTo(from, top + 0.5);
+      ctx.lineTo(to, top + 0.5);
+      ctx.moveTo(from, bottom + 0.5);
+      ctx.lineTo(to, bottom + 0.5);
+    }
+    ctx.stroke();
+  };
+  seams();
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.9)';
+  ctx.lineWidth = Math.max(2, size * 0.004);
+  seams();
+  ctx.setLineDash([]);
+
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.shadowColor = 'rgba(0, 0, 0, 0.55)';
+  ctx.shadowBlur = size * 0.012;
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.94)';
+  ctx.font = `600 ${Math.round(size * 0.048)}px system-ui, sans-serif`;
+  ctx.fillText('CORPS', size / 2, size / 2);
+  ctx.font = `600 ${Math.round(size * 0.028)}px system-ui, sans-serif`;
+  for (const [x, side] of [
+    [band / 2, 'bras droit'],
+    [size - band / 2, 'bras gauche'],
+  ] as const) {
+    ctx.save();
+    ctx.translate(x, (top + bottom) / 2);
+    ctx.rotate(-Math.PI / 2);
+    ctx.fillText('MANCHE', 0, -Math.round(size * 0.014));
+    ctx.font = `400 ${Math.round(size * 0.022)}px system-ui, sans-serif`;
+    ctx.fillText(`(${side})`, 0, Math.round(size * 0.012));
+    ctx.restore();
+  }
   ctx.restore();
 }
 

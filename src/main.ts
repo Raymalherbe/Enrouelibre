@@ -421,7 +421,7 @@ function boot(): void {
     onGlassesClear: () => void removeGlasses(),
     onJerseyFile: (side, file) => void importJersey(side, file),
     onJerseyPattern: () => downloadJerseyPattern(),
-    onJerseyAdjust: (zoom, shift) => setJerseyAdjust(zoom, shift),
+    onJerseyAdjust: (zoom, shift, shiftX) => setJerseyAdjust(zoom, shift, shiftX),
     onJerseyOptions: (cutBackground) => setJerseyOptions(cutBackground),
     onJerseyClear: () => void removeJersey(),
     onJerseyPick: (id) => void pickJersey(id),
@@ -1862,6 +1862,7 @@ async function importJersey(side: 'front' | 'back', file: File): Promise<void> {
         cutBackground: true,
         zoom: 1,
         shift: 0,
+        shiftX: 0,
         added: Date.now(),
         [side]: image,
       };
@@ -1914,7 +1915,12 @@ async function pickJersey(id: string | null): Promise<void> {
 }
 
 /** Keep the framing change in the wardrobe, so the hanger keeps it too. */
-function updateWorn(patch: { zoom?: number; shift?: number; cutBackground?: boolean }): void {
+function updateWorn(patch: {
+  zoom?: number;
+  shift?: number;
+  shiftX?: number;
+  cutBackground?: boolean;
+}): void {
   if (!jerseyRecord) return;
   const item: WardrobeItem = { ...jerseyRecord, ...patch };
   jerseyRecord = item;
@@ -1927,8 +1933,8 @@ function updateWorn(patch: { zoom?: number; shift?: number; cutBackground?: bool
   void saveWardrobe(wardrobe);
 }
 
-function setJerseyAdjust(zoom: number, shift: number): void {
-  updateWorn({ zoom, shift });
+function setJerseyAdjust(zoom: number, shift: number, shiftX: number): void {
+  updateWorn({ zoom, shift, shiftX });
 }
 
 function setJerseyOptions(cutBackground: boolean): void {

@@ -14,7 +14,7 @@ import {
   IcuEvent,
   plainDescription,
 } from './intervals';
-import { JerseyRecord } from './jersey';
+import { JerseyRecord, paintJerseyBoard, SHIFT_LIMIT } from './jersey';
 import { DEFAULT_RIDER, hrZones, RiderProfile } from './rider';
 import { buildWorkout, formatStepDuration, formatStepHeart, formatStepPower } from './workout';
 import {
@@ -263,8 +263,8 @@ export interface UiHandlers {
   onJerseyFile(side: 'front' | 'back', file: File): void;
   /** Save the blank pattern of a jersey picture. */
   onJerseyPattern(): void;
-  /** Framing of the cut-out jersey: zoom, then vertical offset. */
-  onJerseyAdjust(zoom: number, shift: number): void;
+  /** Framing of the cut-out jersey: zoom, vertical offset, horizontal offset. */
+  onJerseyAdjust(zoom: number, shift: number, shiftX: number): void;
   onJerseyOptions(cutBackground: boolean): void;
   onJerseyClear(): void;
   /** Wear a jersey of the dressing (null: the plain jersey colour). */
@@ -465,7 +465,19 @@ export class Ui {
   private rdJerseyPattern = must<HTMLButtonElement>('rd-jersey-pattern');
   private rdJerseyClear = must<HTMLButtonElement>('rd-jersey-clear');
   private rdJerseyNote = must('rd-jersey-note');
+  private rdJerseyBoardBox = must('rd-jersey-board-box');
+  private rdJerseyBoard = must<HTMLCanvasElement>('rd-jersey-board');
   private jerseyRecord: JerseyRecord | null = null;
+  /** Which side the pattern board shows, and the picture's own drag state. */
+  private jerseySide: 'front' | 'back' = 'front';
+  private jerseyShiftX = 0;
+  private boardPointers = new Map<number, { x: number; y: number }>();
+  private boardSpread = 0;
+  private boardZoomStart = 1;
+  /** Counts board paints, so a slow cut-out never lands over a newer one. */
+  private boardPaint = 0;
+  /** When the framing was last changed by hand, so a slow repaint cannot undo it. */
+  private jerseyTouch = 0;
 
   // Le dressing : les maillots sur des cintres, chaussettes et chaussures au sol.
   private rdDressing = must('rider-dressing');
@@ -1423,6 +1435,7 @@ export class Ui {
     );
     this.rdJerseyZoom.addEventListener('input', () => this.applyJerseyAdjust());
     this.rdJerseyShift.addEventListener('input', () => this.applyJerseyAdjust());
+    this.bindJerseyBoard();
     this.rdJerseyPattern.addEventListener('click', () => this.handlers.onJerseyPattern());
     this.rdJerseyClear.addEventListener('click', () => this.handlers.onJerseyClear());
     this.paintZones(Number(this.rdFcMax.value));
@@ -1527,16 +1540,35 @@ export class Ui {
     const front = Boolean(record?.front);
     const back = Boolean(record?.back);
     this.rdJerseyClear.classList.toggle('hidden', !front && !back);
+    this.rdJerseyBoardBox.classList.toggle('hidden', !front && !back);
     const sides = [front ? 'avant' : '', back ? 'dos' : ''].filter((side) => side !== '');
     this.rdJerseyNote.textContent = sides.length
       ? `Maillot téléchargé : ${sides.join(' + ')}.`
       : 'Aucun maillot téléchargé : la couleur du maillot est utilisée.';
     if (!record) return;
     this.rdJerseyCut.checked = record.cutBackground;
-    this.rdJerseyZoom.value = String(Math.round(record.zoom * 100));
-    this.rdJerseyZoomVal.textContent = String(Math.round(record.zoom * 100));
-    this.rdJerseyShift.value = String(Math.round(record.shift * 100));
-    this.rdJerseyShiftVal.textContent = String(Math.round(record.shift * 100));
+    // The board stays on a side that has a picture.
+    if (this.jerseySide === 'front' && !front) this.jerseySide = 'back';
+    if (this.jerseySide === 'back' && !back) this.jerseySide = 'front';
+    for (const button of Array.from(
+      this.rdJerseyBoardBox.querySelectorAll<HTMLButtonElement>('[data-jersey-side]'),
+    )) {
+      const side = button.dataset.jerseySide === 'back' ? 'back' : 'front';
+      button.classList.toggle('hidden', side === 'front' ? !front : !back);
+      button.classList.toggle('on', side === this.jerseySide);
+    }
+    // A texture painted from a slightly older record can land while the hand
+    // still moves on the board: the framing on screen must not jump back.
+    if (Date.now() - this.jerseyTouch > 400) {
+      this.jerseyShiftX = record.shiftX;
+      const zoom = Math.round(record.zoom * 100);
+      const shift = Math.round(record.shift * 100);
+      this.rdJerseyZoom.value = String(zoom);
+      this.rdJerseyZoomVal.textContent = String(zoom);
+      this.rdJerseyShift.value = String(shift);
+      this.rdJerseyShiftVal.textContent = String(shift);
+    }
+    this.redrawJerseyBoard();
   }
 
   /** The dressing: what hangs in it, and which jersey is worn. */
@@ -1616,7 +1648,111 @@ export class Ui {
     const shift = Number(this.rdJerseyShift.value) / 100;
     this.rdJerseyZoomVal.textContent = this.rdJerseyZoom.value;
     this.rdJerseyShiftVal.textContent = this.rdJerseyShift.value;
-    this.handlers.onJerseyAdjust(zoom, shift);
+    this.jerseyTouch = Date.now();
+    this.handlers.onJerseyAdjust(zoom, shift, this.jerseyShiftX);
+    this.redrawJerseyBoard();
+  }
+
+  /**
+   * The pattern board: one finger drags the picture over the pattern, two
+   * fingers change its size. Both write the same framing the sliders hold, so
+   * the cyclist of the preview wears it as it changes.
+   */
+  private bindJerseyBoard(): void {
+    const board = this.rdJerseyBoard;
+    const limit = (value: number): number =>
+      Math.min(SHIFT_LIMIT, Math.max(-SHIFT_LIMIT, value));
+    const spread = (): number => {
+      const points = [...this.boardPointers.values()];
+      if (points.length < 2) return 0;
+      return Math.hypot(points[0].x - points[1].x, points[0].y - points[1].y);
+    };
+
+    board.addEventListener('pointerdown', (event) => {
+      if (!this.jerseyRecord) return;
+      event.preventDefault();
+      try {
+        board.setPointerCapture(event.pointerId);
+      } catch {
+        // A pointer the browser no longer tracks still drags: the map holds it.
+      }
+      this.boardPointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
+      if (this.boardPointers.size === 2) {
+        this.boardSpread = spread();
+        this.boardZoomStart = Number(this.rdJerseyZoom.value) / 100;
+      }
+    });
+
+    board.addEventListener('pointermove', (event) => {
+      const previous = this.boardPointers.get(event.pointerId);
+      if (!previous || !this.jerseyRecord) return;
+      event.preventDefault();
+      this.boardPointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
+
+      if (this.boardPointers.size >= 2) {
+        const open = spread();
+        if (this.boardSpread > 0 && open > 0) {
+          const zoom = Math.min(4, Math.max(0.6, this.boardZoomStart * (open / this.boardSpread)));
+          this.rdJerseyZoom.value = String(Math.round(zoom * 100));
+          this.applyJerseyAdjust();
+        }
+        return;
+      }
+
+      const rect = board.getBoundingClientRect();
+      if (rect.width === 0 || rect.height === 0) return;
+      this.jerseyShiftX = limit(this.jerseyShiftX + (event.clientX - previous.x) / rect.width);
+      const shift = limit(
+        Number(this.rdJerseyShift.value) / 100 + (event.clientY - previous.y) / rect.height,
+      );
+      this.rdJerseyShift.value = String(Math.round(shift * 100));
+      this.applyJerseyAdjust();
+    });
+
+    const release = (event: PointerEvent): void => {
+      this.boardPointers.delete(event.pointerId);
+      if (this.boardPointers.size < 2) this.boardSpread = 0;
+    };
+    board.addEventListener('pointerup', release);
+    board.addEventListener('pointercancel', release);
+    board.addEventListener('lostpointercapture', release);
+
+    // Devant / Dos: the same framing paints both pictures.
+    this.rdJerseyBoardBox.addEventListener('click', (event) => {
+      const button = (event.target as HTMLElement).closest<HTMLButtonElement>(
+        '[data-jersey-side]',
+      );
+      if (!button || button.classList.contains('hidden')) return;
+      this.jerseySide = button.dataset.jerseySide === 'back' ? 'back' : 'front';
+      for (const other of Array.from(
+        this.rdJerseyBoardBox.querySelectorAll<HTMLButtonElement>('[data-jersey-side]'),
+      )) {
+        other.classList.toggle('on', other === button);
+      }
+      this.redrawJerseyBoard();
+    });
+  }
+
+  /** Paint the board with the framing now on screen. */
+  private redrawJerseyBoard(): void {
+    const record = this.jerseyRecord;
+    if (!record) return;
+    const paint = ++this.boardPaint;
+    const framed: JerseyRecord = {
+      ...record,
+      zoom: Number(this.rdJerseyZoom.value) / 100 || 1,
+      shift: Number(this.rdJerseyShift.value) / 100,
+      shiftX: this.jerseyShiftX,
+    };
+    void paintJerseyBoard(
+      this.rdJerseyBoard,
+      framed,
+      this.jerseySide,
+      this.rdJersey.value,
+      () => paint === this.boardPaint,
+    ).catch(() => {
+      // An unreadable picture is already reported by the import toast.
+    });
   }
 
   /** Summary of the imported GPX track, or the default hint when none is loaded. */
