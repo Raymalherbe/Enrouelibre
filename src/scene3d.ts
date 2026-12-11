@@ -307,6 +307,12 @@ export class Scene3D {
     rails.build(world.railways ?? [], proj, hf, under);
     await this.breathe();
 
+    // The new projection is centred on the rider: build the ground and the
+    // buildings around him before the swap. The layers stream the rest over
+    // the next frames, but no hole may open where he stands.
+    await terrain.warmup(0, 0, 640, () => this.breathe());
+    await details.warmup(0, 0, 480, () => this.breathe());
+
     // Swap once everything is ready: the old world is disposed here, not
     // before, so nothing disappears from the screen during the build.
     this.scene.remove(

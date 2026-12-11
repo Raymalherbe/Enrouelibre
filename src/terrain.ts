@@ -143,6 +143,45 @@ export class TerrainLayer {
     }
   }
 
+  /**
+   * Build the chunks around a point before the layer is shown. The world swap
+   * must not leave a hole under the rider while the first frames stream in:
+   * the near ground is ready when the new region appears, the rest follows.
+   */
+  async warmup(
+    px: number,
+    pz: number,
+    metres: number,
+    breathe?: () => Promise<void>,
+  ): Promise<void> {
+    const reach = Math.min(metres, this.quality.viewRadius * CHUNK_SIZE);
+    const cx0 = Math.floor(px / CHUNK_SIZE);
+    const cz0 = Math.floor(pz / CHUNK_SIZE);
+    const ring = Math.ceil(reach / CHUNK_SIZE);
+    const jobs: Array<{ cx: number; cz: number; key: string; d: number }> = [];
+
+    for (let dz = -ring; dz <= ring; dz++) {
+      for (let dx = -ring; dx <= ring; dx++) {
+        const d = Math.hypot(dx, dz) * CHUNK_SIZE;
+        if (d > reach) continue;
+        const cx = cx0 + dx;
+        const cz = cz0 + dz;
+        const key = `${cx},${cz}`;
+        if (this.chunks.has(key) || this.building.has(key)) continue;
+        jobs.push({ cx, cz, key, d });
+      }
+    }
+
+    // Nearest first: the ground at the rider's feet is what must not blink.
+    jobs.sort((a, b) => a.d - b.d);
+    let done = 0;
+    for (const job of jobs) {
+      this.building.add(job.key);
+      await this.buildChunk(job.cx, job.cz, job.key);
+      if (++done % 2 === 0 && breathe) await breathe();
+    }
+  }
+
   private async buildChunk(cx: number, cz: number, key: string): Promise<void> {
     const size = CHUNK_SIZE;
     const x0 = cx * size;

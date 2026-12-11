@@ -811,7 +811,9 @@ export class DetailLayer {
     for (const key of touched) {
       this.photoCells.add(key);
       const cell = this.cells.get(key);
-      if (cell) this.removeCell(key, cell);
+      // Rebuild in the background: the old hedges and buildings stay until
+      // the new group is ready, so the scenery never blinks out.
+      if (cell) void this.refreshCell(key);
     }
     this.hedgeDetailDirty = true;
     return touched.size;
@@ -1007,11 +1009,48 @@ export class DetailLayer {
   }
 
   private async buildCell(key: string): Promise<void> {
-    const data = this.data.get(key);
-    if (!data) {
+    const made = await this.createCell(key);
+    if (!made) {
       this.building.delete(key);
       return;
     }
+    this.group.add(made.group);
+    this.cells.set(key, { group: made.group, geometries: made.geometries });
+    this.boxesByCell.set(key, made.boxes);
+    this.boxCache = null;
+    this.building.delete(key);
+  }
+
+  /**
+   * Rebuild a cell that is already on screen, without a hole: the old group is
+   * only removed once the new one is complete. Returns false when the data is
+   * gone, so nothing is swapped.
+   */
+  private async refreshCell(key: string): Promise<boolean> {
+    if (this.building.has(key)) return false;
+    this.building.add(key);
+    const made = await this.createCell(key);
+    this.building.delete(key);
+    if (!made) return false;
+    const old = this.cells.get(key);
+    if (old) this.removeCell(key, old);
+    this.group.add(made.group);
+    this.cells.set(key, { group: made.group, geometries: made.geometries });
+    this.boxesByCell.set(key, made.boxes);
+    this.boxCache = null;
+    return true;
+  }
+
+  /** Build one cell's geometry; the caller puts it on screen. */
+  private async createCell(
+    key: string,
+  ): Promise<{
+    group: THREE.Group;
+    geometries: THREE.BufferGeometry[];
+    boxes: BuildingBox[];
+  } | null> {
+    const data = this.data.get(key);
+    if (!data) return null;
     const [cxs, czs] = key.split(',').map(Number);
     await this.hf.ensure((cxs + 0.5) * CELL, (czs + 0.5) * CELL, CELL);
 
@@ -1047,11 +1086,42 @@ export class DetailLayer {
 
     this.addTrees(group, data.trees);
 
-    this.group.add(group);
-    this.cells.set(key, { group, geometries });
-    this.boxesByCell.set(key, boxes);
-    this.boxCache = null;
-    this.building.delete(key);
+    return { group, geometries, boxes };
+  }
+
+  /**
+   * Build the cells around a point before the layer is shown: the world swap
+   * must not open a hole where the rider stands. The rest streams after.
+   */
+  async warmup(
+    px: number,
+    pz: number,
+    metres: number,
+    breathe?: () => Promise<void>,
+  ): Promise<void> {
+    const reach = Math.min(metres, this.quality.detailRadius);
+    const cx0 = Math.floor(px / CELL);
+    const cz0 = Math.floor(pz / CELL);
+    const ring = Math.ceil(reach / CELL);
+    const jobs: Array<{ key: string; d: number }> = [];
+
+    for (let dz = -ring; dz <= ring; dz++) {
+      for (let dx = -ring; dx <= ring; dx++) {
+        const d = Math.hypot(dx, dz) * CELL;
+        if (d > reach + CELL * 0.5) continue;
+        const key = `${cx0 + dx},${cz0 + dz}`;
+        if (!this.data.has(key) || this.cells.has(key) || this.building.has(key)) continue;
+        jobs.push({ key, d });
+      }
+    }
+
+    jobs.sort((a, b) => a.d - b.d);
+    let done = 0;
+    for (const job of jobs) {
+      this.building.add(job.key);
+      await this.buildCell(job.key);
+      if (++done % 2 === 0 && breathe) await breathe();
+    }
   }
 
   private addBuildings(builder: Builder, items: BuildingItem[], boxes: BuildingBox[]): void {
