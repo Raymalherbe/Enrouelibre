@@ -219,6 +219,10 @@ input[type='password'] {
 }
 #summary-map {
   height: min(38vh, 300px);
+  /* The sheet is a flex column: without this, the map is squeezed to a few
+     pixels when the stats and the buttons need the room, and the route is
+     invisible. The sheet scrolls instead. */
+  flex: 0 0 auto;
   border-radius: 12px;
   overflow: hidden;
   border: 1px solid var(--panel-b);
