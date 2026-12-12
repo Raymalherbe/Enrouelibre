@@ -151,8 +151,8 @@ const SETTINGS_TEMPLATE = `
     <input data-set="camdist" type="range" min="2.5" max="12" step="0.1" value="5.5" />
   </div>
   <div class="slider-row">
-    <label>Caméra — hauteur <b data-val="camheight">2,1 m</b></label>
-    <input data-set="camheight" type="range" min="0.8" max="6" step="0.1" value="2.1" />
+    <label>Caméra — hauteur <b data-val="camheight">1,6 m</b></label>
+    <input data-set="camheight" type="range" min="0.3" max="6" step="0.1" value="1.6" />
   </div>
   <div class="slider-row">
     <label>Caméra — angle <b data-val="campitch">8°</b></label>

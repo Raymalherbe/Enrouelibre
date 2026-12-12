@@ -116,7 +116,7 @@ export class Scene3D {
   private camLook = new THREE.Vector3();
   private camInitialised = false;
   private clock = new THREE.Clock();
-  settings: CameraSettings = { distance: 5.5, height: 2.1, pitch: 8, fov: 68 };
+  settings: CameraSettings = { distance: 5.5, height: 1.6, pitch: 8, fov: 68 };
   private lastGroundY = 0;
   /** Gesture view: drag or twist orbits the cyclist, a pinch zooms in on him. */
   private orbitWanted = 0;
@@ -649,10 +649,9 @@ export class Scene3D {
       s.distance * this.zoom,
     );
     // Close in, the eye stays high enough to look over the rider's back instead
-    // of staring at his hips.
-    const height =
-      s.height *
-      (this.zoom < 1 ? 0.8 + 0.2 * this.zoom : 1 + 0.4 * (this.zoom - 1));
+    // of staring at his hips. Pulling back never lifts it: the height setting
+    // stays the height of the eye, whatever the pinch did.
+    const height = s.height * (this.zoom < 1 ? 0.8 + 0.2 * this.zoom : 1);
     // Close in, the camera also steps aside: the rider takes the right of the
     // frame, and the road ahead stays in view on the left.
     const side = 0.45 * Math.max(0, 1 - this.zoom);
@@ -662,16 +661,16 @@ export class Scene3D {
     const anchorY = pose.altitude + 1.35;
     const wantedX = pose.x - fx * distance + rightX * side;
     const wantedZ = pose.z - fz * distance + rightZ * side;
+    // The height setting is the height of the eye. The vertical slide moves the
+    // aim only (below), so it never lifts the camera above what the rider chose.
     let wantedY =
-      pose.altitude +
-      height +
-      Math.tan(restPitch) * distance * 0.35 +
-      Math.sin(this.tilt) * distance * 0.25;
+      pose.altitude + height + Math.tan(restPitch) * distance * 0.35;
 
-    // Never clip through the ground behind the rider.
+    // Never clip through the ground behind the rider. The eye may come down to
+    // the height of the wheel.
     const groundBehind = this.world?.hf.at(wantedX, wantedZ);
     const groundHere = this.world?.hf.at(pose.x, pose.z) ?? pose.altitude;
-    wantedY = Math.max(wantedY, Math.max(groundBehind ?? groundHere, groundHere) + 0.7);
+    wantedY = Math.max(wantedY, Math.max(groundBehind ?? groundHere, groundHere) + 0.35);
 
     // Inspecting the rider (dragged, twisted or zoomed in) lets the camera fly
     // through the scenery: a wall must not hide the model. The chase view, at
@@ -830,7 +829,7 @@ export class Scene3D {
    */
   liftBy(pixels: number): void {
     if (this.view === 'handlebar') return;
-    const next = Math.max(0.8, Math.min(6, this.settings.height + pixels * 0.012));
+    const next = Math.max(0.3, Math.min(6, this.settings.height + pixels * 0.016));
     if (Math.abs(next - this.settings.height) < 1e-3) return;
     this.settings = { ...this.settings, height: next };
     this.onCameraChange?.(this.settings);

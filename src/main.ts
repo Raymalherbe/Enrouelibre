@@ -164,7 +164,7 @@ function readCameraPrefs(): CameraPrefs | null {
         : fallback;
     return {
       distance: num(saved.distance, 2.5, 12, cameraPrefs.distance),
-      height: num(saved.height, 0.8, 6, cameraPrefs.height),
+      height: num(saved.height, 0.3, 6, cameraPrefs.height),
       pitch: num(saved.pitch, -10, 30, cameraPrefs.pitch),
       fov: num(saved.fov, 50, 90, cameraPrefs.fov),
       view: saved.view === 'handlebar' ? 'handlebar' : 'chase',
