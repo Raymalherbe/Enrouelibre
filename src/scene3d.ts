@@ -138,6 +138,8 @@ export class Scene3D {
   private view: CameraView = 'chase';
   /** Told when a pinch leaves the handlebar view, so the HUD follows. */
   onViewChange: ((view: CameraView) => void) | null = null;
+  /** Told when a gesture changes the camera height, so the settings follow. */
+  onCameraChange: ((settings: CameraSettings) => void) | null = null;
 
   constructor(canvas: HTMLCanvasElement, quality: QualityPreset) {
     this.quality = quality;
@@ -820,6 +822,18 @@ export class Scene3D {
   dragView(dx: number, dy: number): void {
     this.orbitBy(dx * 0.011);
     this.tiltWanted = Math.max(-0.7, Math.min(0.7, this.tiltWanted - dy * 0.004));
+  }
+
+  /**
+   * Two fingers sliding up or down together: the camera rises or drops, as the
+   * height slider does. The rider keeps the distance the pinch set.
+   */
+  liftBy(pixels: number): void {
+    if (this.view === 'handlebar') return;
+    const next = Math.max(0.8, Math.min(6, this.settings.height + pixels * 0.012));
+    if (Math.abs(next - this.settings.height) < 1e-3) return;
+    this.settings = { ...this.settings, height: next };
+    this.onCameraChange?.(this.settings);
   }
 
   /** A pinch with two fingers begins: its moves belong to one gesture. */

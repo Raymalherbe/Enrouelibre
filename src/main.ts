@@ -475,6 +475,11 @@ function boot(): void {
     ui.setCameraView(view);
     ui.toast(view === 'handlebar' ? 'Vue guidon' : 'Vue poursuite', 1400);
   };
+  // Two fingers sliding up or down set the camera height, like the slider.
+  scene.onCameraChange = (settings) => {
+    useCamera({ height: settings.height });
+    ui.setCameraValues(cameraPrefs);
+  };
   ui.setEnvironment(envChoice);
   if (envChoice.mode === 'live') void applyLiveEnvironment();
   else applyChosenEnvironment(envChoice);
@@ -2521,6 +2526,8 @@ function bindViewGestures(): void {
   const fingers = new Map<number, { x: number; y: number }>();
   let spread = 0;
   let angle = 0;
+  /** Middle of the two fingers: its rise or fall lifts or drops the camera. */
+  let midY = 0;
   /** Movement of the finger since it touched: a tap must stay a tap. */
   let dragged = 0;
 
@@ -2530,6 +2537,7 @@ function bindViewGestures(): void {
     return {
       spread: Math.hypot(a.x - b.x, a.y - b.y),
       angle: Math.atan2(b.y - a.y, b.x - a.x),
+      midY: (a.y + b.y) / 2,
     };
   };
 
@@ -2544,10 +2552,11 @@ function bindViewGestures(): void {
     }
     fingers.set(event.pointerId, { x: event.clientX, y: event.clientY });
     if (fingers.size === 1) dragged = 0;
-        if (fingers.size === 2) {
+    if (fingers.size === 2) {
       const m = measure();
       spread = m.spread;
       angle = m.angle;
+      midY = m.midY;
       scene.beginPinch();
     }
   });
@@ -2578,8 +2587,12 @@ function bindViewGestures(): void {
       // The cyclist turns with the fingers, not against them.
       scene.orbitBy(turn * 1.5);
     }
+    // Both fingers sliding up raise the camera, sliding down drop it: the
+    // height of the settings, without opening them.
+    scene.liftBy(midY - m.midY);
     spread = m.spread;
     angle = m.angle;
+    midY = m.midY;
   });
 
   const release = (event: PointerEvent) => {

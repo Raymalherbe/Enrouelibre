@@ -43,8 +43,6 @@ export interface EdgePose {
 
 /** A bend inside an edge is rounded over this length either side of its vertex. */
 const CORNER_HANDLE = 3; // m
-/** Bends sharper than this are rounded; below it the line is already smooth. */
-const CORNER_MIN_TURN = 12; // degrees
 
 /**
  * A rounded corner around vertex j: a quadratic from the incoming line to the
@@ -70,10 +68,10 @@ function cornerPose(
   const a = pts[j - 1];
   const v = pts[j];
   const b = pts[j + 1];
-  const turn = Math.abs(
-    angleDiffDeg(bearingXZ(b.x - v.x, b.z - v.z), bearingXZ(v.x - a.x, v.z - a.z)),
-  );
-  if (turn < CORNER_MIN_TURN) return null;
+  // Every vertex is rounded, even a two-degree wrinkle. OSM points sit a few
+  // metres apart and each one used to turn the bike in a single frame: at a
+  // high frame rate the rider shook on each vertex, and the bank, which reads
+  // the heading rate, flicked with it. The fillet keeps the heading continuous.
   const startX = v.x + ((a.x - v.x) * handle) / before;
   const startZ = v.z + ((a.z - v.z) * handle) / before;
   const endX = v.x + ((b.x - v.x) * handle) / after;
