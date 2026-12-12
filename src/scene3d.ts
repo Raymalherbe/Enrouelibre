@@ -125,16 +125,14 @@ export class Scene3D {
   private tilt = 0;
   private zoomWanted = 1;
   private zoom = 1;
-  /** The pinch began on the closest chase view: one more squeeze takes the bar. */
-  private pinchAtClose = false;
-  /** Share of the squeeze done since that pinch began, 1 at its start. */
-  private pinchSqueeze = 1;
+  /** A pinch left the handlebar view: the rest of that pinch must not zoom. */
+  private barLeft = false;
   /** Speed shown on the bar computer, smoothed from the distance covered. */
   private barSpeed = 0;
   private barDistance = 0;
   /** The view chosen: the chase camera, or the one from the handlebar. */
   private view: CameraView = 'chase';
-  /** Told when a pinch changes the view, so the settings and the HUD follow. */
+  /** Told when a pinch leaves the handlebar view, so the HUD follows. */
   onViewChange: ((view: CameraView) => void) | null = null;
 
   constructor(canvas: HTMLCanvasElement, quality: QualityPreset) {
@@ -639,9 +637,9 @@ export class Scene3D {
     // rider's height instead of looking down on him; zooming out lifts it.
     // Never inside the rider, even with a short "recul" set in the settings.
     // Close in, the camera may touch the rider's back, but never his face: in
-    // front of him it keeps a couple of metres, or his head leaves the frame.
+    // front of him it keeps a metre and a half, or his head leaves the frame.
     const distance = Math.max(
-      0.55 + 0.825 * (1 - Math.cos(this.orbit)),
+      0.7 + 0.45 * (1 - Math.cos(this.orbit)),
       s.distance * this.zoom,
     );
     // Close in, the eye stays high enough to look over the rider's back instead
@@ -815,40 +813,30 @@ export class Scene3D {
     this.tiltWanted = Math.max(-0.7, Math.min(0.7, this.tiltWanted - dy * 0.004));
   }
 
-  /**
-   * A pinch with two fingers begins. Starting it on the closest chase view arms
-   * the handlebar view: the rider first sees the camera come right up behind
-   * him, and a second squeeze is what steps onto the bar.
-   */
+  /** A pinch with two fingers begins: its moves belong to one gesture. */
   beginPinch(): void {
-    this.pinchAtClose = this.view === 'chase' && this.zoomWanted <= CHASE_ZOOM_NEAR + 0.05;
-    this.pinchSqueeze = 1;
+    this.barLeft = false;
   }
 
   /**
-   * Pinch of two fingers: 1 keeps the view, below 1 comes closer. The camera
-   * stops a hand's width behind the rider; a new pinch from there passes to the
-   * handlebar view, and a wide pinch out brings the chase camera back.
+   * Pinch of two fingers: 1 keeps the distance, below 1 comes closer, above 1
+   * pulls back. The pinch never leaves the chase camera, so the rider stays in
+   * view from behind and from the front; a pull of the fingers in the handlebar
+   * view brings the chase camera back, at its resting distance.
    */
   zoomBy(factor: number): void {
     if (this.view === 'handlebar') {
-      this.zoomWanted = Math.min(CHASE_ZOOM_FAR, this.zoomWanted * factor);
-      if (this.zoomWanted >= BAR_ZOOM_BACK) {
+      const next = Math.min(CHASE_ZOOM_FAR, this.zoomWanted * factor);
+      if (next >= BAR_ZOOM_BACK) {
+        this.barLeft = true;
         this.setView('chase');
         this.onViewChange?.('chase');
+      } else {
+        this.zoomWanted = next;
       }
       return;
     }
-    // A pinch begun at the closest view must squeeze on by a good third before
-    // the bar comes: a small twist of the fingers never swaps the view.
-    if (this.pinchAtClose) {
-      this.pinchSqueeze *= factor;
-      if (this.pinchSqueeze <= 0.7) {
-        this.setView('handlebar');
-        this.onViewChange?.('handlebar');
-        return;
-      }
-    }
+    if (this.barLeft) return;
     this.zoomWanted = Math.max(
       CHASE_ZOOM_NEAR,
       Math.min(CHASE_ZOOM_FAR, this.zoomWanted * factor),
@@ -874,7 +862,7 @@ export class Scene3D {
     this.orbitWanted = 0;
     this.tiltWanted = 0;
     this.zoomWanted = 1;
-    this.pinchAtClose = false;
+    this.barLeft = true;
   }
 
   setCameraSettings(settings: Partial<CameraSettings>): void {
