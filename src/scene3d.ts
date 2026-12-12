@@ -740,7 +740,8 @@ export class Scene3D {
   /**
    * The handlebar view: the camera rides on the stem, so the bar, the hoods and
    * the road ahead are in the same frame. It is rigid with the bike instead of
-   * smoothed, or the bar would swim under the eyes at every bump.
+   * smoothed, or the bar would swim under the eyes at every bump. The vertical
+   * slide tilts the gaze, as in the chase view.
    */
   private barCamera(pose: RidePose): void {
     const rad = (pose.bearing * Math.PI) / 180;
@@ -752,9 +753,13 @@ export class Scene3D {
     const eyeX = pose.x + fx * BAR_EYE_AHEAD;
     const eyeZ = pose.z + fz * BAR_EYE_AHEAD;
     this.camera.position.set(eyeX, eyeY, eyeZ);
+    // The finger raises or lowers the eyes in this view too: sliding up lifts
+    // the look to the sky, sliding down brings it onto the road just in front
+    // of the wheel. The bar and the hands stay in the frame either way.
+    const pitch = Math.max(-0.35, Math.min(0.9, BAR_PITCH - this.tilt * 0.7));
     this.camLook.set(
       eyeX + fx * BAR_LOOK_AHEAD,
-      eyeY - Math.tan(BAR_PITCH) * BAR_LOOK_AHEAD,
+      eyeY - Math.tan(pitch) * BAR_LOOK_AHEAD,
       eyeZ + fz * BAR_LOOK_AHEAD,
     );
     this.camera.lookAt(this.camLook);
