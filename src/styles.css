@@ -313,6 +313,11 @@ button.icon {
   text-overflow: ellipsis;
 }
 
+/* Vue guidon : le nom de la rue masquerait la route juste devant le guidon. */
+body.bar-view #road-badge {
+  display: none;
+}
+
 /* Séance intervals.icu en cours : sous la barre de stats, à gauche. */
 #workout {
   position: absolute;

@@ -634,7 +634,6 @@ export class Scene3D {
     // rider and sliding up really brings it down: one effect, not two that
     // cancel each other out.
     const restPitch = (s.pitch * Math.PI) / 180;
-    const elev = restPitch + this.tilt;
     // The pinch is a view, not a setting: it scales the chase camera only.
     // It also lowers the camera as it comes in, so the close view sits at the
     // rider's height instead of looking down on him; zooming out lifts it.
@@ -649,16 +648,21 @@ export class Scene3D {
     // of staring at his hips.
     const height =
       s.height *
-      (this.zoom < 1 ? 0.55 + 0.45 * this.zoom : 1 + 0.4 * (this.zoom - 1));
+      (this.zoom < 1 ? 0.8 + 0.2 * this.zoom : 1 + 0.4 * (this.zoom - 1));
+    // Close in, the camera also steps aside: the rider takes the right of the
+    // frame, and the road ahead stays in view on the left.
+    const side = 0.45 * Math.max(0, 1 - this.zoom);
+    const rightX = -fz;
+    const rightZ = fx;
 
     const anchorY = pose.altitude + 1.35;
-    const wantedX = pose.x - fx * distance;
-    const wantedZ = pose.z - fz * distance;
+    const wantedX = pose.x - fx * distance + rightX * side;
+    const wantedZ = pose.z - fz * distance + rightZ * side;
     let wantedY =
       pose.altitude +
       height +
-      Math.tan(elev) * distance * 0.35 +
-      Math.sin(this.tilt) * distance * 0.55;
+      Math.tan(restPitch) * distance * 0.35 +
+      Math.sin(this.tilt) * distance * 0.25;
 
     // Never clip through the ground behind the rider.
     const groundBehind = this.world?.hf.at(wantedX, wantedZ);
@@ -677,21 +681,28 @@ export class Scene3D {
     const desiredY = desired.y;
     const desiredZ = desired.z;
 
-    // Orbiting, the look target comes back onto the rider himself instead of
-    // staying 7 m up the road: that is what makes him turn under the fingers.
-    // A tilted view aims at him too, otherwise the raised camera would stare at
-    // the tarmac and the cyclist would slide out of the frame.
-    // A close pinch looks at the rider himself: the aim point comes back from
-    // 8 m up the road to a few metres, or his head would leave the frame.
+    // The aim sits far up the road: the rider stays in the lower part of the
+    // frame, and the road ahead keeps the rest of it. The vertical slide raises
+    // or lowers that aim, so sliding up really shows more road and sky.
+    // Orbiting, the aim comes back onto the rider, or he would turn out of the
+    // frame; a close pinch keeps most of the road ahead.
     const ahead =
-      (6 + s.distance * 0.4) *
+      (9 + s.distance * 0.7) *
       Math.max(0.05, Math.cos(this.orbit)) *
-      Math.max(0.12, 1 - Math.abs(this.tilt) / 0.7) *
       Math.max(0.4, Math.min(1, this.zoom + 0.3));
+
+    const lookX = pose.x + fx * ahead + rightX * side * 0.4;
+    // Beside or in front of him, the aim drops onto the rider himself.
+    const lookY =
+      pose.altitude +
+      1.35 +
+      0.2 * Math.max(0, Math.cos(this.orbit)) +
+      this.tilt * 4.5;
+    const lookZ = pose.z + fz * ahead + rightZ * side * 0.4;
 
     if (!this.camInitialised) {
       this.camera.position.set(desiredX, desiredY, desiredZ);
-      this.camLook.set(pose.x + fx * ahead, pose.altitude + 1.4, pose.z + fz * ahead);
+      this.camLook.set(lookX, lookY, lookZ);
       this.camInitialised = true;
     } else {
       const lambda = 7;
@@ -700,12 +711,6 @@ export class Scene3D {
       this.camera.position.y += (desiredY - this.camera.position.y) * k;
       this.camera.position.z += (desiredZ - this.camera.position.z) * k;
 
-      const lookX = pose.x + fx * ahead;
-      // Beside or in front of him, the aim drops onto the rider: the resting
-      // angle only lifts the far look point when the camera is behind.
-      const lookY =
-        pose.altitude + 1.35 - Math.tan(restPitch) * 6 * Math.max(0, Math.cos(this.orbit));
-      const lookZ = pose.z + fz * ahead;
       const lk = 1 - Math.exp(-9 * dt);
       this.camLook.x += (lookX - this.camLook.x) * lk;
       this.camLook.y += (lookY - this.camLook.y) * lk;
@@ -801,10 +806,9 @@ export class Scene3D {
 
   /**
    * One finger sliding on the 3D view: sideways turns around the cyclist, up
-   * and down lifts or lowers the camera around him. Sliding up raises the
-   * camera over the rider, so the ride is seen from above; sliding down brings
-   * it low and looks at him from underneath. One full swipe across the screen
-   * is enough to pass from behind to in front of him.
+   * and down raises or lowers the gaze. Sliding up lifts the eyes up the road,
+   * over the rider and the scenery; sliding down brings them back down on him.
+   * One full swipe across the screen is enough to pass behind to in front.
    */
   dragView(dx: number, dy: number): void {
     this.orbitBy(dx * 0.011);
@@ -817,7 +821,7 @@ export class Scene3D {
    * him, and a second squeeze is what steps onto the bar.
    */
   beginPinch(): void {
-    this.pinchAtClose = this.view === 'chase' && this.zoomWanted <= CHASE_ZOOM_NEAR + 0.02;
+    this.pinchAtClose = this.view === 'chase' && this.zoomWanted <= CHASE_ZOOM_NEAR + 0.05;
     this.pinchSqueeze = 1;
   }
 

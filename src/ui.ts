@@ -1283,6 +1283,9 @@ export class Ui {
         button.classList.toggle('on', button.dataset.view === view);
       }
     }
+    // La vue guidon regarde la route de près : le nom de la rue s'efface pour
+    // ne pas barrer l'horizon.
+    document.body.classList.toggle('bar-view', view === 'handlebar');
     this.btnView.title =
       view === 'handlebar' ? 'Vue guidon (revenir à la poursuite)' : 'Voir depuis le guidon';
     this.btnView.style.opacity = view === 'handlebar' ? '1' : '0.55';
