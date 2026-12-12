@@ -121,6 +121,8 @@ export class Scene3D {
   /** Gesture view: drag or twist orbits the cyclist, a pinch zooms in on him. */
   private orbitWanted = 0;
   private orbit = 0;
+  /** A finger rests on the view: no wall may stop the camera while it moves. */
+  private touched = false;
   private tiltWanted = 0;
   private tilt = 0;
   private zoomWanted = 1;
@@ -676,7 +678,10 @@ export class Scene3D {
     // through the scenery: a wall must not hide the model. The chase view, at
     // rest, still never crosses one.
     const inspecting =
-      Math.abs(this.orbit) > 0.2 || Math.abs(this.tilt) > 0.15 || this.zoom < 0.9;
+      this.touched ||
+      Math.abs(this.orbit) > 0.02 ||
+      Math.abs(this.tilt) > 0.02 ||
+      this.zoom < 0.995;
     const desired = inspecting
       ? { x: wantedX, y: wantedY, z: wantedZ }
       : this.clampCamera(pose.x, anchorY, pose.z, wantedX, wantedY, wantedZ);
@@ -799,6 +804,16 @@ export class Scene3D {
     return this.details.clampView(ax, ay, az, bx, by, bz);
   }
 
+  /** A finger lands on the 3D view: the camera flies freely until it leaves. */
+  holdFreely(): void {
+    this.touched = true;
+  }
+
+  /** The last finger leaves: the chase camera keeps out of the walls again. */
+  releaseFreely(): void {
+    this.touched = false;
+  }
+
   /** Twist of two fingers: turn the view around the cyclist. */
   orbitBy(delta: number): void {
     this.orbitWanted += delta;
@@ -814,13 +829,17 @@ export class Scene3D {
 
   /**
    * One finger sliding on the 3D view: sideways turns around the cyclist, up
-   * and down raises or lowers the gaze. Sliding up lifts the eyes up the road,
-   * over the rider and the scenery; sliding down brings them back down on him.
-   * One full swipe across the screen is enough to pass behind to in front.
+   * and down moves the eye itself. Sliding up raises the camera, sliding down
+   * drops it, as the height slider does: the view does not stop on a short
+   * tilt. In the handlebar view the same slide only tilts the gaze.
    */
   dragView(dx: number, dy: number): void {
     this.orbitBy(dx * 0.011);
-    this.tiltWanted = Math.max(-0.7, Math.min(0.7, this.tiltWanted - dy * 0.004));
+    if (this.view === 'handlebar') {
+      this.tiltWanted = Math.max(-0.7, Math.min(0.7, this.tiltWanted - dy * 0.004));
+      return;
+    }
+    this.liftBy(-dy * 0.9);
   }
 
   /**

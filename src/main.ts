@@ -2551,6 +2551,9 @@ function bindViewGestures(): void {
       /* synthetic or stale pointer */
     }
     fingers.set(event.pointerId, { x: event.clientX, y: event.clientY });
+    // Under the finger the camera goes where the hand takes it: a wall never
+    // stops it.
+    scene.holdFreely();
     if (fingers.size === 1) dragged = 0;
     if (fingers.size === 2) {
       const m = measure();
@@ -2597,6 +2600,7 @@ function bindViewGestures(): void {
 
   const release = (event: PointerEvent) => {
     fingers.delete(event.pointerId);
+    if (fingers.size === 0) scene.releaseFreely();
     spread = 0;
     // A finger left over after a pinch must not turn the view by itself.
     dragged = 0;
