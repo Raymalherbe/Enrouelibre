@@ -145,7 +145,7 @@ const SETTINGS_TEMPLATE = `
       <button data-view="handlebar">Guidon</button>
     </div>
   </div>
-  <p class="hint">Le bouton 🚲 passe d'une vue à l'autre. Le pincement approche ou éloigne la caméra.</p>
+  <p class="hint">Au plus près, un pincement de plus passe à la vue guidon. Le bouton 🚲 fait aussi passer d'une vue à l'autre.</p>
   <div class="slider-row">
     <label>Caméra — recul <b data-val="camdist">5,5 m</b></label>
     <input data-set="camdist" type="range" min="2.5" max="12" step="0.1" value="5.5" />

@@ -127,6 +127,10 @@ export class Scene3D {
   private zoom = 1;
   /** A pinch left the handlebar view: the rest of that pinch must not zoom. */
   private barLeft = false;
+  /** The pinch reached the closest view: more squeeze takes the handlebar. */
+  private pinchAtClose = false;
+  /** Share of the squeeze done since the closest view, 1 at its start. */
+  private pinchSqueeze = 1;
   /** Speed shown on the bar computer, smoothed from the distance covered. */
   private barSpeed = 0;
   private barDistance = 0;
@@ -816,16 +820,20 @@ export class Scene3D {
   /** A pinch with two fingers begins: its moves belong to one gesture. */
   beginPinch(): void {
     this.barLeft = false;
+    this.pinchAtClose = false;
+    this.pinchSqueeze = 1;
   }
 
   /**
    * Pinch of two fingers: 1 keeps the distance, below 1 comes closer, above 1
-   * pulls back. The pinch never leaves the chase camera, so the rider stays in
-   * view from behind and from the front; a pull of the fingers in the handlebar
-   * view brings the chase camera back, at its resting distance.
+   * pulls back. The rider stays in view from behind and from the front; once
+   * the camera is at the closest view, a good squeeze on takes the handlebar.
+   * A pull of the fingers in the handlebar view brings the chase camera back.
    */
   zoomBy(factor: number): void {
     if (this.view === 'handlebar') {
+      // The pinch that just arrived here is over: a new one brings the chase.
+      if (this.barLeft) return;
       const next = Math.min(CHASE_ZOOM_FAR, this.zoomWanted * factor);
       if (next >= BAR_ZOOM_BACK) {
         this.barLeft = true;
@@ -837,6 +845,19 @@ export class Scene3D {
       return;
     }
     if (this.barLeft) return;
+    // Close enough to the rider, a pinch that keeps squeezing steps onto the
+    // bar: a small twist of the fingers never swaps the view.
+    if (this.zoomWanted <= CHASE_ZOOM_NEAR + 0.03 && factor < 1) this.pinchAtClose = true;
+    if (this.pinchAtClose) {
+      this.pinchSqueeze *= factor;
+      if (this.pinchSqueeze <= 0.7) {
+        this.setView('handlebar');
+        this.onViewChange?.('handlebar');
+        return;
+      }
+    } else {
+      this.pinchSqueeze = 1;
+    }
     this.zoomWanted = Math.max(
       CHASE_ZOOM_NEAR,
       Math.min(CHASE_ZOOM_FAR, this.zoomWanted * factor),
