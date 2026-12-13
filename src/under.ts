@@ -266,17 +266,26 @@ export class UnderWorld {
     return (x, z) => this.atExcept(x, z, skip);
   }
 
-  /** Clearance for a railway bridge: its own line is not an obstacle. */
+  /**
+   * Clearance for a railway bridge: its own line is not an obstacle, and a
+   * track at the same level beside it is not one either. The two tracks of a
+   * double line are 3 m apart and 6 m was read as a flyover: each bridge rose
+   * into the air above its neighbour, a fake viaduct over empty ground.
+   */
   forRail(wayId: number): (x: number, z: number) => number | null {
     const skip = new Set<number>();
     this.obstacles.forEach((other, index) => {
       if (other.wayId === wayId) skip.add(index);
     });
-    if (skip.size === 0) return (x, z) => this.at(x, z);
-    return (x, z) => this.atExcept(x, z, skip);
+    return (x, z) => this.atExcept(x, z, skip, true);
   }
 
-  private atExcept(x: number, z: number, skip: Set<number>): number | null {
+  private atExcept(
+    x: number,
+    z: number,
+    skip: Set<number>,
+    railBridge = false,
+  ): number | null {
     let required: number | null = null;
     const list = this.cells.get(`${Math.floor(x / CELL)},${Math.floor(z / CELL)}`);
     if (list) {
@@ -293,6 +302,12 @@ export class UnderWorld {
         if (Math.hypot(x - px, z - pz) > obstacle.half) continue;
         const surface = this.hf.groundAt(px, pz);
         if (surface === null) continue;
+        // A neighbouring track at the same level is not an underpass. Only a
+        // line really below (a cutting, a lower bridge) keeps its clearance.
+        if (railBridge && obstacle.kind === 'rail') {
+          const here = this.hf.groundAt(x, z);
+          if (here !== null && Math.abs(here - surface) < 1.5) continue;
+        }
         // A river seen from above has its water level 18 cm over the ground:
         // the details layer draws it there.
         const level = surface + (obstacle.kind === 'water' ? 0.18 : 0) + obstacle.clearance;

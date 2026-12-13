@@ -298,10 +298,41 @@ export class HeightField {
         if (shelf && !ramp.edgeIds.includes(shelf.edgeId)) {
           weight *= 1 - shelf.weight;
         }
+        // Near a skewed overpass the two blacktops overlap in plan and the
+        // nearest shelf is the raised approach's own, so the shelf above is no
+        // evidence. The road under the bridge keeps its carriageway: without
+        // this, the embankment rose through the lane as a grass wall.
+        if (weight > 0 && this.otherCarriagewayAt(x, z, ramp.edgeIds)) weight = 0;
         if (weight > 0) h += (ramp.level - h) * weight;
       }
     }
     return h;
+  }
+
+  /**
+   * Is this point on the carriageway of a road outside these edges? Used to
+   * stop a bridge approach from lifting the road that passes under it, even
+   * when their blacktops overlap in plan.
+   */
+  private otherCarriagewayAt(x: number, z: number, except: readonly number[]): boolean {
+    const list = this.shelfCells.get(
+      `${Math.floor(x / SHELF_CELL)},${Math.floor(z / SHELF_CELL)}`,
+    );
+    if (!list) return false;
+    for (const index of list) {
+      const shelf = this.shelves[index];
+      if (except.includes(shelf.edgeId)) continue;
+      // A widened shelf is the flat floor of the underpass, not blacktop: the
+      // embankment beyond the bridge may rise over it.
+      if (shelf.cut) continue;
+      const vx = shelf.bx - shelf.ax;
+      const vz = shelf.bz - shelf.az;
+      const len2 = vx * vx + vz * vz || 1;
+      const t = Math.min(1, Math.max(0, ((x - shelf.ax) * vx + (z - shelf.az) * vz) / len2));
+      const d = Math.hypot(x - (shelf.ax + vx * t), z - (shelf.az + vz * t));
+      if (d <= shelf.halfWidth) return true;
+    }
+    return false;
   }
 
   /**

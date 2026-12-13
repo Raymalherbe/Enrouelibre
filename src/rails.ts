@@ -34,6 +34,8 @@ const WING_LENGTH = 14;
 const PIER_SPACING = 26;
 const PIER_END_CLEARANCE = 10;
 const PIER_MIN_HEIGHT = 3;
+/** Slab thickness of a railway deck, in metres. */
+const DECK_THICKNESS = 0.85;
 
 const BALLAST: RGB = [0.4, 0.36, 0.31];
 const BALLAST_SIDE: RGB = [0.33, 0.3, 0.26];
@@ -199,12 +201,22 @@ export class RailLayer {
       const item = chain[i];
       if (!item.bridge) continue;
       const start = starts[i];
+      // The clearance is the opening under the slab, so the rail top must also
+      // clear the slab itself. Without it a road under a rail bridge keeps only
+      // 4.2 m less 0.85 m: a 3.3 m slot no lorry could pass.
+      const lowest = under ? under.forRail(item.way.id) : null;
+      const requiredAt = lowest
+        ? (x: number, z: number) => {
+            const need = lowest(x, z);
+            return need === null ? null : need + DECK_THICKNESS;
+          }
+        : undefined;
       const local = deckForLine(
         smoothLine(item.pts),
         DECK_WIDTH,
         (x, z) => hf.groundAt(x, z),
         0.4,
-        under ? under.forRail(item.way.id) : undefined,
+        requiredAt,
       );
       if (!local) continue;
       // A level crossing or a culvert is not a viaduct: no deck, no ramp.
@@ -407,8 +419,8 @@ export class RailLayer {
       const j = i + 1;
       const topI = deck.ys[i];
       const topJ = deck.ys[j];
-      const botI = topI - 0.85;
-      const botJ = topJ - 0.85;
+      const botI = topI - DECK_THICKNESS;
+      const botJ = topJ - DECK_THICKNESS;
       const ti = tangentAt(deck.pts, i);
       const tj = tangentAt(deck.pts, j);
       const lTopI = { x: deck.pts[i].x - ti.z * half, y: topI, z: deck.pts[i].z + ti.x * half };
