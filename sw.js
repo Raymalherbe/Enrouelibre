@@ -1,7 +1,7 @@
 // Minimal service worker: caches the app shell so the app opens offline.
 // Map tiles, OSM data and DEM tiles always go to the network (they must be fresh).
 
-const CACHE = 'ht3d-shell-v2';
+const CACHE = 'ht3d-shell-v3';
 const SHELL = ['/', '/index.html', '/icon.svg', '/manifest.webmanifest'];
 
 self.addEventListener('install', (event) => {
