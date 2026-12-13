@@ -339,8 +339,12 @@ export function bridgeWorks(
     }
     const onBridge = s >= bridgeStart - 1e-6 && s <= bridgeEnd + 1e-6;
     const run = Math.max(1e-6, bridgeEnd - bridgeStart);
+    // The span is straight between the two abutments: the distance along the
+    // bridge is divided by its length before it is clamped. Clamping the metres
+    // first made the deck flat at y0 and dropped the whole fall at its far end,
+    // a 30 to 70 % step at the abutment.
     const base = onBridge
-      ? y0 + ((y1 - y0) * Math.min(1, Math.max(0, s - bridgeStart))) / run
+      ? y0 + (y1 - y0) * Math.min(1, Math.max(0, (s - bridgeStart) / run))
       : ground;
     stations.push({ x: p.x, z: p.z, s, base });
   }
