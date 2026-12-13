@@ -295,8 +295,11 @@ export class TerrainLayer {
     b += noise * 0.7;
 
     // The sea bed, seen through the water: sand and grass must not stay bright
-    // green under the waves. The coastline decides, not the altitude alone.
-    if (sea) {
+    // green under the waves. A sea cell on the land side of the coast is the
+    // beach, not a dark slab of sea bed: the mask is coarser than the water
+    // mesh, and these cells used to cut black wedges into the sand.
+    const dryCoast = this.sea?.coastLandNear(x, z, 45) ?? false;
+    if (sea && !dryCoast && h <= 0.2) {
       const depth = Math.min(1, Math.max(0, (1.5 - h) / 6));
       r += (0.12 - r) * depth;
       g += (0.17 - g) * depth;
@@ -309,12 +312,19 @@ export class TerrainLayer {
         g += (WET_SAND[1] - g) * shelf;
         b += (WET_SAND[2] - b) * shelf;
       }
-    } else if (this.sea?.nearShore(x, z, 32)) {
-      // Beach along the real coast: a band of sand, not a line of green.
-      const dry = Math.min(1, Math.max(0.35, 1 - Math.abs(h) / 14));
-      r += (SAND[0] - r) * dry;
-      g += (SAND[1] - g) * dry;
-      b += (SAND[2] - b) * dry;
+    } else if (this.sea) {
+      // Beach along the real coast: the sand fades out from the coastline, so
+      // the line on the sand follows the shore instead of a grid cell.
+      const shore = this.sea.shoreDistance(x, z, 48);
+      if (shore < 42) {
+        const t = Math.min(1, Math.max(0, (42 - shore) / 22));
+        const band = t * t * (3 - 2 * t);
+        const dry = Math.min(1, Math.max(0.35, 1 - Math.abs(h) / 14));
+        const mix = band * dry;
+        r += (SAND[0] - r) * mix;
+        g += (SAND[1] - g) * mix;
+        b += (SAND[2] - b) * mix;
+      }
     }
 
     // Under a bridge the ground is the floor of the passage: gravel and stone,

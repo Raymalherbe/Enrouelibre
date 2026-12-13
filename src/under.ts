@@ -11,6 +11,7 @@ import { GraphEdge, RoadGraph } from './graph';
 import { HeightField } from './height';
 import { LandCover, pointInRing } from './landcover';
 import { WorldData } from './osm';
+import { SEA_LEVEL, SeaMask } from './seamask';
 
 /** Vertical clearance over a road passing under the bridge. */
 const ROAD_CLEARANCE = 4.2;
@@ -220,6 +221,7 @@ export class UnderWorld {
     private hf: HeightField,
     private obstacles: Obstacle[],
     private waters: WaterArea[],
+    private seaMask: SeaMask | null = null,
   ) {
     obstacles.forEach((obstacle, index) => {
       const pad = obstacle.half + 0.5;
@@ -322,6 +324,13 @@ export class UnderWorld {
       const level = water.level + WATER_CLEARANCE;
       if (required === null || level > required) required = level;
     }
+
+    // The sea is a water surface too: a bridge over an estuary or a coastal
+    // inlet must clear it, even when the sea bed is the only ground under it.
+    if (this.seaMask && this.seaMask.isSea(x, z)) {
+      const level = SEA_LEVEL + WATER_CLEARANCE;
+      if (required === null || level > required) required = level;
+    }
     return required;
   }
 }
@@ -361,6 +370,7 @@ export function buildUnderWorld(
   proj: LocalProjection,
   hf: HeightField,
   land: LandCover,
+  seaMask: SeaMask | null = null,
 ): UnderWorld {
   const obstacles: Obstacle[] = [];
 
@@ -404,5 +414,5 @@ export function buildUnderWorld(
     waters.push({ ring: area.ring, bbox: area.bbox, level: level + 0.25 });
   }
 
-  return new UnderWorld(hf, obstacles, waters);
+  return new UnderWorld(hf, obstacles, waters, seaMask);
 }

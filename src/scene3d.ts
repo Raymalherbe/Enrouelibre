@@ -304,7 +304,7 @@ export class Scene3D {
 
     // What passes under each bridge (river, road, railway) sets the minimum
     // deck level: the bridge climbs over it instead of cutting through it.
-    const under = buildUnderWorld(graph, world, proj, hf, land);
+    const under = buildUnderWorld(graph, world, proj, hf, land, seaMask);
 
     // Bridge decks before the ribbons: the roads and the rider must follow the
     // deck instead of being draped into the river underneath.
