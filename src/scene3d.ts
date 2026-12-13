@@ -16,7 +16,7 @@ import { BridgeLayer } from './bridges';
 import { RailLayer } from './rails';
 import { SeaLayer } from './sea';
 import { SeaMask } from './seamask';
-import { buildUnderWorld, lowerUnderpasses } from './under';
+import { buildUnderWorld } from './under';
 import { waterHalfWidth } from './water';
 import { ROAD_LIFT, RoadLayer } from './roads3d';
 import { TerrainLayer } from './terrain';
@@ -297,9 +297,10 @@ export class Scene3D {
     // Road shelves first: a bridge abutment meets the approach at the shelf
     // level, not at the raw DEM a metre below it.
     roads.plan(graph, hf);
-    // The road under an overpass goes down before the clearance is measured:
-    // the bridge above then keeps the grade of its own road.
-    lowerUnderpasses(graph, hf);
+    // The road under an overpass keeps its own level: the bridge above is the
+    // one that rises to clear it. Cutting the lower road made the D2 dip 5 m
+    // under the N13 at Valognes, with a 7 to 9 % descent at each end that the
+    // real road does not have.
 
     // What passes under each bridge (river, road, railway) sets the minimum
     // deck level: the bridge climbs over it instead of cutting through it.
