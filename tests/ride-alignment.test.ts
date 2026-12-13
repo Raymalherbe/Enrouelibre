@@ -787,15 +787,25 @@ function runUnderpassShelfCheck(): void {
     { sample: () => 100 } as unknown as ConstructorParameters<typeof HeightField>[0],
     PROJ,
   );
-  hf.setDecks([works.deck]);
   hf.setRamps(works.ramps);
 
-  // The ramp really rises over the lower road: without the shelf rule the road
-  // would climb the embankment, so the check below cannot pass by accident.
+  // The ramp really rises over the lower road: with no deck registered, the
+  // lane at the passage climbs the embankment. This is the control: the checks
+  // below cannot pass by accident.
   const lifted = hf.groundAt(32, 0);
   if (lifted === null || lifted < 102.3) {
     throw new Error(
       `passage inférieur : la rampe ne monte pas au-dessus de la route (${String(lifted)} m, attendu > 102,3 m)`,
+    );
+  }
+
+  // A deck overhead makes the ground the floor of the passage: the ramp of the
+  // road above must not fill the opening, even before the lower shelf exists.
+  hf.setDecks([works.deck]);
+  const passage = hf.groundAt(32, 0);
+  if (passage === null || Math.abs(passage - 100) > 0.05) {
+    throw new Error(
+      `passage inférieur : la rampe remplit le passage (${String(passage)} m, attendu 100 m)`,
     );
   }
 

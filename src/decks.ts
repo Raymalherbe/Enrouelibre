@@ -542,8 +542,13 @@ function valueAt(s: readonly number[], y: readonly number[], target: number): nu
 }
 
 /** Height of the deck at a world point, or null when the point is off the deck. */
-export function deckHeightAt(deck: BridgeDeck, x: number, z: number): number | null {
-  const limit = deck.halfWidth;
+export function deckHeightAt(
+  deck: BridgeDeck,
+  x: number,
+  z: number,
+  margin = 0,
+): number | null {
+  const limit = deck.halfWidth + margin;
   const pts = deck.pts;
   let best = Infinity;
   let bestI = 0;

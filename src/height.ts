@@ -303,10 +303,34 @@ export class HeightField {
         // evidence. The road under the bridge keeps its carriageway: without
         // this, the embankment rose through the lane as a grass wall.
         if (weight > 0 && this.otherCarriagewayAt(x, z, ramp.edgeIds)) weight = 0;
+        // The ground under a low bridge is the passage, not the approach: the
+        // ramp belongs to the road on top. Without this the embankment filled
+        // the whole opening of a road bridge, leaving a green wall by the lane.
+        if (weight > 0 && this.underpassAt(x, z)) weight = 0;
         if (weight > 0) h += (ramp.level - h) * weight;
       }
     }
     return h;
+  }
+
+  /**
+   * Is a low bridge overhead at this point, within `margin` metres? A road or
+   * rail bridge close to the ground is an underpass: its floor is the ground
+   * of the passage. A tall viaduct leaves the ground below untouched.
+   */
+  underpassAt(x: number, z: number, margin = 0): boolean {
+    const list = this.deckCells.get(
+      `${Math.floor(x / DECK_CELL)},${Math.floor(z / DECK_CELL)}`,
+    );
+    if (!list) return false;
+    const ground = this.rawGroundAt(x, z);
+    if (ground === null) return false;
+    for (const index of list) {
+      const deck = this.decks[index];
+      const h = deckHeightAt(deck, x, z, margin);
+      if (h !== null && h - ground <= 10) return true;
+    }
+    return false;
   }
 
   /**

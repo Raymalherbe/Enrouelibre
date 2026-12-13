@@ -317,6 +317,16 @@ export class TerrainLayer {
       b += (SAND[2] - b) * dry;
     }
 
+    // Under a bridge the ground is the floor of the passage: gravel and stone,
+    // not the field that runs above it. Without this the approach embankment
+    // showed a green wall inside the underpass. The margin keeps the 8 m mesh
+    // from painting green triangles beside the abutments.
+    if (this.hf.underpassAt(x, z, 9)) {
+      r += (0.3 - r) * 0.85;
+      g += (0.29 - g) * 0.85;
+      b += (0.27 - b) * 0.85;
+    }
+
     // Steep ground turns to rock, high ground turns rocky then snowy.
     const rockMix = Math.min(1, Math.max(0, (steep - 38) / 55));
     if (rockMix > 0) {
