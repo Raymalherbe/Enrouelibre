@@ -33,6 +33,8 @@ import { inLandmarkFootprint } from './landmarks';
 const CELL = 300;
 /** Detail cells built per frame, so a region change never stalls the ride. */
 const CELLS_PER_FRAME = 4;
+/** Above this height the alpine grass and scree hold no forest. */
+const TREE_LINE = 2100;
 /** Length of a barrier piece attached to one detail cell, in metres. */
 const BARRIER_CHUNK = 72;
 
@@ -113,6 +115,13 @@ interface TreeItem {
   hedgerow?: boolean;
 }
 
+/** A boulder on the high ground, from a real scree field or bare rock area. */
+interface RockItem {
+  x: number;
+  z: number;
+  scale: number;
+}
+
 interface BarrierItem {
   pts: WorldPoint[];
   style: BarrierStyle;
@@ -129,6 +138,7 @@ interface RiverItem {
 interface CellData {
   buildings: BuildingItem[];
   trees: TreeItem[];
+  rocks: RockItem[];
   waters: AreaPoly[];
   rivers: RiverItem[];
   barriers: BarrierItem[];
@@ -417,6 +427,14 @@ export class DetailLayer {
   private trunkMaterial = new THREE.MeshStandardMaterial({ color: 0x4a3628, roughness: 1 });
   private leafMaterial = new THREE.MeshStandardMaterial({ color: 0x2f4a24, roughness: 0.95 });
   private coniferMaterial = new THREE.MeshStandardMaterial({ color: 0x243c22, roughness: 0.95 });
+  /** Faceted boulders: no texture, one draw call per cell. */
+  private rockGeometry = new THREE.DodecahedronGeometry(1, 0);
+  private rockMaterial = new THREE.MeshStandardMaterial({
+    color: 0xffffff,
+    roughness: 0.96,
+    metalness: 0,
+    flatShading: true,
+  });
   /** Hedgerow crowns: bark and leaf colours are baked into the geometry. */
   private hedgeTreeMaterial = new THREE.MeshStandardMaterial({
     color: 0xffffff,
@@ -492,6 +510,7 @@ export class DetailLayer {
       material.color.lerp(snowy, Math.min(0.5, snow * 0.45));
     }
     this.coniferMaterial.color.set(0x243c22).lerp(snowy, Math.min(1, snow * 0.45));
+    this.rockMaterial.color.set(0xffffff).lerp(snowy, Math.min(0.6, snow * 0.6));
   }
 
   /**
@@ -517,7 +536,7 @@ export class DetailLayer {
     const ensure = (key: string): CellData => {
       let d = this.data.get(key);
       if (!d) {
-        d = { buildings: [], trees: [], waters: [], rivers: [], barriers: [], yards: [] };
+        d = { buildings: [], trees: [], rocks: [], waters: [], rivers: [], barriers: [], yards: [] };
         this.data.set(key, d);
       }
       return d;
@@ -624,6 +643,10 @@ export class DetailLayer {
     for (const tree of world.trees) {
       if (breathe && ++planted % 400 === 0) await breathe();
       const p = proj.toWorld(tree.lon, tree.lat);
+      // Above the tree line the ground is snow, scree and grass: a mapped
+      // tree there is a mapping slip, not a larch at 2700 m.
+      const ground = this.hf.rawGroundAt(p.x, p.z);
+      if (ground !== null && ground > TREE_LINE) continue;
       const seed = hash(p.x, p.z, 3);
       const scale = 0.8 + seed * 0.7;
       if (treeOverRoad(roads, p.x, p.z, scale)) continue;
@@ -659,6 +682,9 @@ export class DetailLayer {
           const chance = area.surface === SURFACE.Forest ? 0.72 : 0.08;
           if (seed > chance) continue;
           if (!insideRing(jx, jz, area.ring)) continue;
+          // The tree line: a meadow above it is alpine grass, not a wood.
+          const ground = this.hf.rawGroundAt(jx, jz);
+          if (ground !== null && ground > TREE_LINE) continue;
           const scale = 0.75 + seed * 0.9;
           // A forest edge stops at the kerb: no crown over the lane.
           if (treeOverRoad(roads, jx, jz, scale)) continue;
@@ -673,12 +699,119 @@ export class DetailLayer {
         }
       }
     }
+
+    // --- Alpine boulders --------------------------------------------------
+    // The DEM mesh shows a 5 m ground: on the slopes it stays smooth. Scree
+    // and bare rock are mapped in OSM, so stones stand there; erratics also
+    // dot the high pastures and the banks of the climb. They read as ground
+    // detail next to the rider and stream out with their cell. Each source
+    // keeps its own budget: a cliff field must not use up the stones of the
+    // pastures the climb runs through.
+    const grassStones = { left: 1500 };
+    const rockStones = { left: 1100 };
+    const freeStones = { left: 400 };
+    const plantStone = (
+      x: number,
+      z: number,
+      minHeight: number,
+      budget: { left: number },
+      big = false,
+    ): void => {
+      if (budget.left <= 0) return;
+      const h = this.hf.rawGroundAt(x, z);
+      if (h === null || h < minHeight) return;
+      // A stone belongs to a bank, not to a flat pasture; above the tree line
+      // the whole ground is scree and holds some.
+      if (h < 1600 && this.hf.steepness(x, z, 10) < 14) return;
+      // A scree field also has crags: a few metres of rock read from the road,
+      // where a one-metre stone is only a speck. On the climb a pasture stone
+      // is a two- to eight-metre boulder; above the tree line they grow again.
+      const scale = big
+        ? 1.2 + hash(x, z, 83) * 5
+        : h > 2000
+          ? 1 + hash(x, z, 83) * 3.5
+          : 1 + hash(x, z, 83) * 2;
+      if (treeOverRoad(roads, x, z, scale * 0.7)) return;
+      ensure(cellOf(x, z)).rocks.push({ x, z, scale });
+      budget.left--;
+    };
+
+    // Ground with no OSM cover: the steep banks along the climb still show
+    // their stones. The scans stay around the start, where the rider looks:
+    // a budget spent on the far edge of the region is a budget not seen.
+    const reach = Math.min(700, world.radius);
+    for (let z = -reach; z <= reach && freeStones.left > 0; z += 34) {
+      for (let x = -reach; x <= reach && freeStones.left > 0; x += 34) {
+        if (hash(x, z, 117) > 0.2) continue;
+        const jx = x + hash(x, z, 119) * 34;
+        const jz = z + hash(x, z, 121) * 34;
+        if (this.land.at(jx, jz) !== -1) continue;
+        plantStone(jx, jz, 700, freeStones);
+      }
+    }
+
+    // Stones on the verges: the bank beside the blacktop is where the rider
+    // looks, and a pasture stone a hundred metres away is only a speck. The
+    // scan stays around the start, where the climb is in view.
+    let vergeStones = 800;
+    for (let z = -reach; z <= reach && vergeStones > 0; z += 7) {
+      for (let x = -reach; x <= reach && vergeStones > 0; x += 7) {
+        if (hash(x, z, 131) > 0.25) continue;
+        const jx = x + hash(x, z, 133) * 7;
+        const jz = z + hash(x, z, 137) * 7;
+        const hit = roads.nearest(jx, jz);
+        if (!hit) continue;
+        const edge = hit.half + ROAD_EDGE;
+        if (hit.dist < edge + 1 || hit.dist > edge + 9) continue;
+        const h = this.hf.rawGroundAt(jx, jz);
+        if (h === null || h < 700) continue;
+        if (this.land.at(jx, jz) === SURFACE.Water) continue;
+        ensure(cellOf(jx, jz)).rocks.push({
+          x: jx,
+          z: jz,
+          scale: 0.7 + hash(jx, jz, 139) * 1.5,
+        });
+        vergeStones--;
+      }
+    }
+
+    let scanned = 0;
+    for (const area of this.land.withSurface(SURFACE.Rock)) {
+      if (breathe && ++scanned % 8 === 0) await breathe();
+      const [minX, minZ, maxX, maxZ] = area.bbox;
+      const step = 26 / Math.max(0.4, this.quality.treeDensity);
+      for (let z = minZ; z < maxZ && rockStones.left > 0; z += step) {
+        for (let x = minX; x < maxX && rockStones.left > 0; x += step) {
+          if (hash(x, z, 71) > 0.35) continue;
+          const jx = x + hash(x, z, 73) * step;
+          const jz = z + hash(x, z, 79) * step;
+          if (!insideRing(jx, jz, area.ring)) continue;
+          plantStone(jx, jz, 500, rockStones, true);
+        }
+      }
+    }
+
+    let grassy = 0;
+    for (const area of this.land.withSurface(SURFACE.Grass)) {
+      if (breathe && ++grassy % 8 === 0) await breathe();
+      const [minX, minZ, maxX, maxZ] = area.bbox;
+      const step = 26 / Math.max(0.4, this.quality.treeDensity);
+      for (let z = minZ; z < maxZ && grassStones.left > 0; z += step) {
+        for (let x = minX; x < maxX && grassStones.left > 0; x += step) {
+          if (hash(x, z, 89) > 0.25) continue;
+          const jx = x + hash(x, z, 91) * step;
+          const jz = z + hash(x, z, 93) * step;
+          if (!insideRing(jx, jz, area.ring)) continue;
+          plantStone(jx, jz, 850, grassStones);
+        }
+      }
+    }
   }
 
   private cellData(key: string): CellData {
     let data = this.data.get(key);
     if (!data) {
-      data = { buildings: [], trees: [], waters: [], rivers: [], barriers: [], yards: [] };
+      data = { buildings: [], trees: [], rocks: [], waters: [], rivers: [], barriers: [], yards: [] };
       this.data.set(key, data);
     }
     return data;
@@ -741,7 +874,7 @@ export class DetailLayer {
               if (photo) item.photo = true;
               data.barriers.push(item);
               touched.add(key);
-              this.plantHedgeTrees(data, chunk, photo, touched, roads);
+              this.plantHedgeTrees(chunk, photo, touched, roads);
             }
           }
           start = i;
@@ -759,7 +892,6 @@ export class DetailLayer {
    * lane overhangs it high above the rider instead of blocking the view.
    */
   private plantHedgeTrees(
-    data: CellData,
     chunk: WorldPoint[],
     photo: boolean,
     touched: Set<string>,
@@ -1085,6 +1217,7 @@ export class DetailLayer {
     }
 
     this.addTrees(group, data.trees);
+    this.addRocks(group, data.rocks);
 
     return { group, geometries, boxes };
   }
@@ -2261,6 +2394,50 @@ export class DetailLayer {
     make(conifer, this.coniferGeometry, this.coniferMaterial);
   }
 
+  /**
+   * Boulders on the high ground. A cell shares one instanced mesh, so a whole
+   * scree field costs one draw call and leaves with the rest of its cell.
+   */
+  private addRocks(group: THREE.Group, rocks: RockItem[]): void {
+    if (rocks.length === 0) return;
+    const mesh = new THREE.InstancedMesh(this.rockGeometry, this.rockMaterial, rocks.length);
+    const matrix = new THREE.Matrix4();
+    const quaternion = new THREE.Quaternion();
+    const position = new THREE.Vector3();
+    const scale = new THREE.Vector3();
+    const colour = new THREE.Color();
+    let placed = 0;
+    for (const rock of rocks) {
+      const h = this.hf.groundAt(rock.x, rock.z);
+      if (h === null) continue;
+      const s = rock.scale;
+      const yaw = hash(rock.x, rock.z, 97) * Math.PI * 2;
+      const tilt = (hash(rock.x, rock.z, 101) - 0.5) * 0.6;
+      quaternion.setFromEuler(new THREE.Euler(tilt, yaw, tilt * 0.7));
+      // Sunk by a fifth: a boulder in the ground, not a ball on a lawn.
+      position.set(rock.x, h + s * 0.2, rock.z);
+      scale.set(
+        s * (0.8 + hash(rock.x, rock.z, 103) * 0.5),
+        s * (0.5 + hash(rock.x, rock.z, 107) * 0.35),
+        s * (0.8 + hash(rock.x, rock.z, 109) * 0.5),
+      );
+      matrix.compose(position, quaternion, scale);
+      mesh.setMatrixAt(placed, matrix);
+      const tone = 0.34 + hash(rock.x, rock.z, 113) * 0.16;
+      colour.setRGB(tone, tone * 0.98, tone * 0.95);
+      mesh.setColorAt(placed, colour);
+      placed++;
+    }
+    if (placed === 0) return;
+    mesh.count = placed;
+    mesh.instanceMatrix.needsUpdate = true;
+    if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+    mesh.castShadow = this.quality.shadows;
+    mesh.receiveShadow = true;
+    mesh.name = 'alpine-rocks';
+    group.add(mesh);
+  }
+
   private removeCell(key: string, cell: Cell): void {
     this.group.remove(cell.group);
     for (const g of cell.geometries) g.dispose();
@@ -2324,6 +2501,8 @@ export class DetailLayer {
     this.hedgeTreeMaterial.dispose();
     this.hedgeCrown.dispose();
     this.coniferMaterial.dispose();
+    this.rockGeometry.dispose();
+    this.rockMaterial.dispose();
     this.hedgeLeafMaterial.dispose();
     this.stemMaterial.dispose();
     this.stemGeometry.dispose();

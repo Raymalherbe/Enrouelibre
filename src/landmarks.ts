@@ -12,6 +12,9 @@ import { LocalProjection } from './geo';
 
 const EIFFEL = { lon: 2.294481, lat: 48.85837 };
 const ARC = { lon: 2.295028, lat: 48.873792 };
+/** The TDF tower and the DGAC radome, the two marks of the Ventoux summit. */
+const VENTOUX = { lon: 5.277775, lat: 44.173758 };
+const VENTOUX_RADOME = { lon: 5.268368, lat: 44.174214 };
 
 /**
  * True inside the footprint of a monument. OSM often maps the Arc as a plain
@@ -22,7 +25,11 @@ export function inLandmarkFootprint(x: number, z: number, proj: LocalProjection)
   const arc = proj.toWorld(ARC.lon, ARC.lat);
   if (Math.hypot(x - arc.x, z - arc.z) < 42) return true;
   const eiffel = proj.toWorld(EIFFEL.lon, EIFFEL.lat);
-  return Math.hypot(x - eiffel.x, z - eiffel.z) < 95;
+  if (Math.hypot(x - eiffel.x, z - eiffel.z) < 95) return true;
+  const ventoux = proj.toWorld(VENTOUX.lon, VENTOUX.lat);
+  if (Math.hypot(x - ventoux.x, z - ventoux.z) < 24) return true;
+  const radome = proj.toWorld(VENTOUX_RADOME.lon, VENTOUX_RADOME.lat);
+  return Math.hypot(x - radome.x, z - radome.z) < 22;
 }
 /** Heading of the Champs-Élysées axis: the Arc faces down the avenue. */
 const ARC_FACING = (65 * Math.PI) / 180;
@@ -167,6 +174,18 @@ export class LandmarkLayer {
     if (Math.hypot(arc.x, arc.z) <= reach) {
       const ground = this.groundAt(hf, arc.x, arc.z);
       if (ground !== null) this.buildArc(arc.x, ground, arc.z);
+    }
+
+    const ventoux = proj.toWorld(VENTOUX.lon, VENTOUX.lat);
+    if (Math.hypot(ventoux.x, ventoux.z) <= reach) {
+      const ground = this.groundAt(hf, ventoux.x, ventoux.z);
+      if (ground !== null) this.buildVentoux(ventoux.x, ground, ventoux.z);
+    }
+
+    const radome = proj.toWorld(VENTOUX_RADOME.lon, VENTOUX_RADOME.lat);
+    if (Math.hypot(radome.x, radome.z) <= reach) {
+      const ground = this.groundAt(hf, radome.x, radome.z);
+      if (ground !== null) this.buildRadome(radome.x, ground, radome.z);
     }
 
     this.setNight(this.night);
@@ -539,6 +558,148 @@ export class LandmarkLayer {
     this.add(iron.mesh(unitBox, this.iron), root);
 
     root.name = 'arc-de-triomphe';
+    this.group.add(root);
+  }
+
+  // --- Mont Ventoux: the TDF tower and the DGAC radome ---------------------
+
+  /**
+   * The summit seen from the whole climb: a white concrete shaft, a drum
+   * banded in wine red and a red-and-white mast. OSM maps it as a 78 m
+   * building with thirteen floors; the real tower has no floors at all.
+   */
+  private buildVentoux(x: number, ground: number, z: number): void {
+    const root = new THREE.Group();
+    root.position.set(x, ground - 0.1, z);
+
+    const concrete = new THREE.MeshStandardMaterial({ color: 0xe9e6de, roughness: 0.9 });
+    const trim = new THREE.MeshStandardMaterial({ color: 0xd6d2c8, roughness: 0.88 });
+    const white = new THREE.MeshStandardMaterial({ color: 0xf3f0e9, roughness: 0.7 });
+    const red = new THREE.MeshStandardMaterial({ color: 0x7d2f37, roughness: 0.65 });
+    const steel = new THREE.MeshStandardMaterial({ color: 0x92979a, roughness: 0.5, metalness: 0.5 });
+
+    // Concrete esplanade: the summit terrace under the tower.
+    const plinth = new THREE.Mesh(new THREE.BoxGeometry(34, 1.4, 28), trim);
+    plinth.position.y = 0.5;
+    plinth.receiveShadow = true;
+    root.add(plinth);
+
+    // Tower: a wider foot, a 36 m shaft and the crown under the drum.
+    const foot = new THREE.Mesh(new THREE.BoxGeometry(15.4, 6, 15.4), concrete);
+    foot.position.y = 4.2;
+    const shaft = new THREE.Mesh(new THREE.BoxGeometry(13, 36, 13), concrete);
+    shaft.position.y = 24;
+    const crown = new THREE.Mesh(new THREE.BoxGeometry(14.2, 1.4, 14.2), white);
+    crown.position.y = 42.7;
+    for (const mesh of [foot, shaft, crown]) {
+      mesh.castShadow = true;
+      mesh.receiveShadow = true;
+      root.add(mesh);
+    }
+
+    // Vertical ribs, panels, door and the crown railing: one instanced batch.
+    const detail = new Batch();
+    for (const side of [-1, 1]) {
+      for (let i = -2; i <= 2; i++) {
+        const off = i * 2.6;
+        detail.box(off, 24, side * 6.55, 0.5, 36, 0.4, 0xf3f0e9);
+        detail.box(side * 6.55, 24, off, 0.4, 36, 0.5, 0xf3f0e9);
+      }
+      detail.box(0, 43.65, side * 6.95, 13.6, 0.14, 0.14, 0x8f9598);
+      detail.box(side * 6.95, 43.65, 0, 0.14, 0.14, 13.6, 0x8f9598);
+      for (let i = -3; i <= 3; i++) {
+        detail.box(i * 2, 43.25, side * 6.95, 0.1, 1, 0.1, 0x8f9598);
+        detail.box(side * 6.95, 43.25, i * 2, 0.1, 1, 0.1, 0x8f9598);
+      }
+    }
+    // Service panels and the door face the summit.
+    for (const [y, h] of [
+      [10, 5.4],
+      [20, 5.4],
+      [31, 6.4],
+    ]) {
+      detail.box(-1.8, y, 6.72, 4.4, h, 0.3, 0xd9d5cb);
+    }
+    detail.box(3.2, 3.6, 6.72, 2.2, 4.4, 0.3, 0x2c3236);
+    this.add(detail.mesh(unitBox, white), root);
+
+    // Drum: white, with the wide wine-red band of the real tower.
+    const drum = new THREE.Mesh(new THREE.CylinderGeometry(5.2, 5.4, 8, 24), white);
+    drum.position.y = 47.4;
+    const band = new THREE.Mesh(new THREE.CylinderGeometry(5.45, 5.45, 3.8, 24), red);
+    band.position.y = 45.3;
+    drum.castShadow = true;
+    band.castShadow = true;
+    root.add(drum, band);
+
+    // Mast: red and white bands up to 78 m above the terrace.
+    const bands = 7;
+    const mastBase = 51.4;
+    const mastHeight = 26.6;
+    for (let i = 0; i < bands; i++) {
+      const h = mastHeight / bands;
+      const radius = 0.55 - (i * 0.3) / bands;
+      const piece = new THREE.Mesh(
+        new THREE.CylinderGeometry(radius, radius + 0.05, h, 8),
+        i % 2 === 0 ? red : white,
+      );
+      piece.position.y = mastBase + h * (i + 0.5);
+      root.add(piece);
+    }
+    const beacon = new THREE.Mesh(new THREE.SphereGeometry(0.34, 10, 8), this.beacon);
+    beacon.position.y = mastBase + mastHeight + 0.4;
+    root.add(beacon);
+
+    // The low annex on the east side, with its roof masts.
+    const annex = new THREE.Mesh(new THREE.BoxGeometry(15, 6.4, 11), concrete);
+    annex.position.set(14.4, 4.4, 0);
+    const roof = new THREE.Mesh(new THREE.BoxGeometry(15.8, 0.4, 11.8), trim);
+    roof.position.set(14.4, 7.8, 0);
+    annex.castShadow = true;
+    annex.receiveShadow = true;
+    roof.receiveShadow = true;
+    root.add(annex, roof);
+    for (let i = 0; i < 3; i++) {
+      const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.16, 5.4, 6), steel);
+      mast.position.set(10.6 + i * 2.6, 10.7, 2.4);
+      const tip = new THREE.Mesh(new THREE.SphereGeometry(0.26, 8, 6), this.beacon);
+      tip.position.set(10.6 + i * 2.6, 13.5, 2.4);
+      root.add(mast, tip);
+    }
+
+    root.name = 'emetteur-mont-ventoux';
+    this.group.add(root);
+  }
+
+  /**
+   * The white radome on the western ridge: an 11.6 m sphere on its twelve-sided
+   * concrete base, the second mark of the summit seen from the climb.
+   */
+  private buildRadome(x: number, ground: number, z: number): void {
+    const root = new THREE.Group();
+    root.position.set(x, ground - 0.1, z);
+
+    const concrete = new THREE.MeshStandardMaterial({ color: 0xd8ccb8, roughness: 0.9 });
+    const white = new THREE.MeshStandardMaterial({ color: 0xf0efe9, roughness: 0.55 });
+    const glass = new THREE.MeshStandardMaterial({ color: 0x20262b, roughness: 0.3, metalness: 0.3 });
+
+    const plinth = new THREE.Mesh(new THREE.CylinderGeometry(8.4, 9.6, 1.4, 12), concrete);
+    plinth.position.y = 0.6;
+    const base = new THREE.Mesh(new THREE.CylinderGeometry(6.4, 8.6, 6, 12), concrete);
+    base.position.y = 4.3;
+    const band = new THREE.Mesh(new THREE.CylinderGeometry(5.9, 5.9, 1.6, 24), glass);
+    band.position.y = 8;
+    const sphere = new THREE.Mesh(new THREE.SphereGeometry(5.8, 28, 18), white);
+    sphere.position.y = 13;
+    const rod = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.12, 2.4, 6), white);
+    rod.position.y = 19.4;
+
+    for (const mesh of [plinth, base, sphere]) {
+      mesh.castShadow = true;
+      mesh.receiveShadow = true;
+    }
+    root.add(plinth, base, band, sphere, rod);
+    root.name = 'radome-mont-ventoux';
     this.group.add(root);
   }
 

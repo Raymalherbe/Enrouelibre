@@ -2,6 +2,7 @@
 // coloured from OSM land cover, altitude and steepness.
 
 import * as THREE from 'three';
+import { alpineGround } from './alpine';
 import { CHUNK_SIZE, QualityPreset } from './config';
 import { HeightField } from './height';
 import { LandCover, SURFACE } from './landcover';
@@ -29,7 +30,6 @@ const PALETTE: Record<number, [number, number, number]> = {
 };
 
 const ROCK: [number, number, number] = [0.45, 0.43, 0.41];
-const SNOW: [number, number, number] = [0.92, 0.94, 0.97];
 /** Dry beach and the wet sand just under the water. */
 const SAND: [number, number, number] = [0.78, 0.71, 0.55];
 const WET_SAND: [number, number, number] = [0.55, 0.51, 0.4];
@@ -238,9 +238,19 @@ export class TerrainLayer {
         const steep = (100 * Math.hypot(hx, hz)) / (2 * step);
 
         const [r, g, b] = this.colorAt(wx, wz, h, steep, this.sea?.isSea(wx, wz) ?? false);
-        colors[i * 3] = r;
-        colors[i * 3 + 1] = g;
-        colors[i * 3 + 2] = b;
+        // Curvature: gullies sit below their surroundings, ridges above them.
+        // A little shade from the real shape makes a mountainside readable
+        // beyond the first hundred metres, where a 5 m grid has no texture.
+        const span = 4;
+        const hL = heights[iz * n + Math.max(0, ix - span)];
+        const hR = heights[iz * n + Math.min(n - 1, ix + span)];
+        const hU = heights[Math.max(0, iz - span) * n + ix];
+        const hD = heights[Math.min(n - 1, iz + span) * n + ix];
+        const hollow = (hL + hR + hU + hD) / 4 - h;
+        const shade = Math.max(-0.16, Math.min(0.16, -hollow / 30));
+        colors[i * 3] = r * (1 + shade);
+        colors[i * 3 + 1] = g * (1 + shade);
+        colors[i * 3 + 2] = b * (1 + shade);
       }
     }
 
@@ -294,6 +304,16 @@ export class TerrainLayer {
     g += noise * 1.1;
     b += noise * 0.7;
 
+    // A hillside is not one green: broad, drier patches catch the sun. This
+    // reads as pasture and rock at a distance, where a single tone left the
+    // slope looking like a smooth plastic sheet.
+    const patch = (hash(Math.round(x / 37), Math.round(z / 43)) - 0.5) * 2;
+    const upland = Math.min(1, Math.max(0, (h - 350) / 1400));
+    const dry = patch * 0.075 * upland;
+    r += dry;
+    g += dry * 0.75;
+    b += dry * 0.15;
+
     // The sea bed, seen through the water: sand and grass must not stay bright
     // green under the waves. A sea cell on the land side of the coast is the
     // beach, not a dark slab of sea bed: the mask is coarser than the water
@@ -337,27 +357,16 @@ export class TerrainLayer {
       b += (0.27 - b) * 0.85;
     }
 
-    // Steep ground turns to rock, high ground turns rocky then snowy.
+    // Steep ground turns to rock. The high slopes get the alpine grass,
+    // scree and snow of `alpineGround`, the same rules as the far massifs.
     const rockMix = Math.min(1, Math.max(0, (steep - 38) / 55));
     if (rockMix > 0) {
       r = r + (ROCK[0] - r) * rockMix;
       g = g + (ROCK[1] - g) * rockMix;
       b = b + (ROCK[2] - b) * rockMix;
     }
-    if (h > 1750) {
-      const alt = Math.min(1, (h - 1750) / 900) * 0.55;
-      r = r + (ROCK[0] - r) * alt;
-      g = g + (ROCK[1] - g) * alt;
-      b = b + (ROCK[2] - b) * alt;
-    }
-    if (h > 2600) {
-      const snow = Math.min(1, (h - 2600) / 700) * Math.max(0.15, 1 - steep / 130);
-      r = r + (SNOW[0] - r) * snow;
-      g = g + (SNOW[1] - g) * snow;
-      b = b + (SNOW[2] - b) * snow;
-    }
 
-    return [Math.min(1, Math.max(0, r)), Math.min(1, Math.max(0, g)), Math.min(1, Math.max(0, b))];
+    return alpineGround([r, g, b], h, x, z, steep, surface === SURFACE.Rock);
   }
 
   clear(): void {

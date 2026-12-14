@@ -5,6 +5,7 @@
 // ridge line of the valley, not a cut-off hillside.
 
 import * as THREE from 'three';
+import { alpineGround } from './alpine';
 import { DEM_ZOOM } from './config';
 import { ElevationService } from './elevation';
 import { GeoPoint, LocalProjection } from './geo';
@@ -39,7 +40,6 @@ const PALETTE: Record<number, [number, number, number]> = {
   [SURFACE.Asphalt]: [0.24, 0.24, 0.24],
 };
 const ROCK: [number, number, number] = [0.45, 0.43, 0.41];
-const SNOW: [number, number, number] = [0.92, 0.94, 0.97];
 const GRASS: [number, number, number] = [0.32, 0.43, 0.2];
 const FOREST: [number, number, number] = [0.11, 0.23, 0.12];
 
@@ -290,24 +290,9 @@ export class DistantRelief {
       g += (ROCK[1] - g) * rockMix;
       b += (ROCK[2] - b) * rockMix;
     }
-    if (h > 1750) {
-      const alt = Math.min(1, (h - 1750) / 900) * (steep > 30 ? 0.75 : 0.55);
-      r += (ROCK[0] - r) * alt;
-      g += (ROCK[1] - g) * alt;
-      b += (ROCK[2] - b) * alt;
-    }
-    if (h > 2600) {
-      const snow = Math.min(1, (h - 2600) / 700) * Math.max(0.15, 1 - steep / 130);
-      r += (SNOW[0] - r) * snow;
-      g += (SNOW[1] - g) * snow;
-      b += (SNOW[2] - b) * snow;
-    }
-
-    return [
-      Math.min(1, Math.max(0, r)),
-      Math.min(1, Math.max(0, g)),
-      Math.min(1, Math.max(0, b)),
-    ];
+    // One palette with the near terrain: alpine grass, scree and the summer
+    // snow patches, so the massif does not change colour at the seam.
+    return alpineGround([r, g, b], h, x, z, steep, surface === SURFACE.Rock);
   }
 
   /** Colour from altitude alone, for the ground beyond the OSM area. */
