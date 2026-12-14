@@ -641,6 +641,11 @@ async function startRide(
       throw new Error('Aucune route carrossable ici. Choisis un point plus habité.');
     }
 
+    // The far relief starts loading now, in parallel with the near ground. It
+    // stays off the coast: there the sea owns the horizon, and the far layer
+    // would fill it with a flat green shelf.
+    if (data.coastlines.length === 0) scene.preloadDistant(center);
+
     ui.setStartBusy('Relief réel (MNT)…');
     ui.setStartProgress(0.58);
     await elevation.loadArea(center.lon, center.lat, radius + 300, (done, total) =>

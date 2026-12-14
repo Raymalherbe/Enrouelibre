@@ -112,7 +112,7 @@ interface WeatherLook {
 }
 
 const WEATHER: Record<WeatherKind, WeatherLook> = {
-  clear: { sun: 1, hemi: 1, fog: 0.00042, grey: 0x000000, greyMix: 0, exposure: 1 },
+  clear: { sun: 1, hemi: 1, fog: 0.0001, grey: 0x000000, greyMix: 0, exposure: 1 },
   cloudy: { sun: 0.62, hemi: 1.12, fog: 0.0007, grey: 0x93a3b0, greyMix: 0.35, exposure: 1 },
   overcast: { sun: 0.45, hemi: 1.3, fog: 0.00095, grey: 0x7d8a95, greyMix: 0.5, exposure: 0.98 },
   rain: { sun: 0.38, hemi: 1.2, fog: 0.0015, grey: 0x6a7681, greyMix: 0.6, exposure: 0.98 },

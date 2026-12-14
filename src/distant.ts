@@ -1,0 +1,335 @@
+// Distant relief: the near terrain stops after a few chunks, so the skyline was
+// the edge of the mesh instead of the mountain. This layer builds a coarse
+// heightfield from the same real DEM, out to the surrounding massifs, and
+// discards the part the near terrain already covers. The result is the real
+// ridge line of the valley, not a cut-off hillside.
+
+import * as THREE from 'three';
+import { DEM_ZOOM } from './config';
+import { ElevationService } from './elevation';
+import { GeoPoint, LocalProjection } from './geo';
+import { HeightField } from './height';
+import { LandCover, SURFACE } from './landcover';
+import { SeaMask } from './seamask';
+
+/** Zoom of the far tiles: 13 m pixels stay cheap over a whole massif. */
+const FAR_ZOOM = Math.max(10, DEM_ZOOM - 2);
+/** Half size of the far square, in metres. Inside the sky dome and far plane. */
+const OUTER = 5600;
+/** Sampling step of the far mesh, in metres. */
+const STEP = 30;
+/**
+ * The near terrain covers at least 960 m around the rider. The far mesh is
+ * hidden inside this radius, so its seam never shows.
+ */
+const HOLE = 900;
+/** Near heights take over from 1.2 km to this distance, so the two meshes meet. */
+const NEAR_BLEND = 3000;
+/** Far tiles are fetched over this radius; the mesh stays inside. */
+const LOAD_RADIUS = OUTER + 400;
+
+const PALETTE: Record<number, [number, number, number]> = {
+  [SURFACE.Grass]: [0.32, 0.43, 0.2],
+  [SURFACE.Forest]: [0.15, 0.27, 0.14],
+  [SURFACE.Farm]: [0.45, 0.44, 0.24],
+  [SURFACE.Water]: [0.13, 0.2, 0.24],
+  [SURFACE.Urban]: [0.36, 0.35, 0.32],
+  [SURFACE.Rock]: [0.42, 0.41, 0.39],
+  [SURFACE.Sand]: [0.58, 0.52, 0.38],
+  [SURFACE.Asphalt]: [0.24, 0.24, 0.24],
+};
+const ROCK: [number, number, number] = [0.45, 0.43, 0.41];
+const SNOW: [number, number, number] = [0.92, 0.94, 0.97];
+const GRASS: [number, number, number] = [0.32, 0.43, 0.2];
+const FOREST: [number, number, number] = [0.11, 0.23, 0.12];
+
+function hash(x: number, z: number): number {
+  const s = Math.sin(x * 12.9898 + z * 78.233) * 43758.5453;
+  return s - Math.floor(s);
+}
+
+function smoothstep(a: number, b: number, v: number): number {
+  const t = Math.min(1, Math.max(0, (v - a) / (b - a)));
+  return t * t * (3 - 2 * t);
+}
+
+export class DistantRelief {
+  readonly group = new THREE.Group();
+  private material: THREE.MeshStandardMaterial;
+  private mesh: THREE.Mesh | null = null;
+  private buildId = 0;
+  private preloadKey = '';
+  private elev = new ElevationService(FAR_ZOOM);
+  private uniforms = {
+    hole: { value: new THREE.Vector2(0, 0) },
+    holeRadius: { value: HOLE },
+    snow: { value: 0 },
+    tint: { value: new THREE.Vector3(1, 1, 1) },
+  };
+
+  constructor() {
+    this.group.name = 'distant-relief';
+    this.material = new THREE.MeshStandardMaterial({
+      vertexColors: true,
+      roughness: 1,
+      metalness: 0,
+    });
+    // The near terrain is drawn over this layer: cut it around the rider so a
+    // far patch never rises through a road, and never fights the close mesh.
+    this.material.onBeforeCompile = (shader) => {
+      shader.uniforms.uHole = this.uniforms.hole;
+      shader.uniforms.uHoleRadius = this.uniforms.holeRadius;
+      shader.uniforms.uSnow = this.uniforms.snow;
+      shader.uniforms.uTint = this.uniforms.tint;
+      shader.vertexShader = shader.vertexShader
+        .replace('#include <common>', '#include <common>\nvarying vec3 vFarWorld;')
+        .replace(
+          '#include <begin_vertex>',
+          '#include <begin_vertex>\n  vFarWorld = (modelMatrix * vec4(position, 1.0)).xyz;',
+        );
+      shader.fragmentShader = shader.fragmentShader
+        .replace(
+          '#include <common>',
+          '#include <common>\n' +
+            'varying vec3 vFarWorld;\n' +
+            'uniform vec2 uHole;\n' +
+            'uniform float uHoleRadius;\n' +
+            'uniform float uSnow;\n' +
+            'uniform vec3 uTint;',
+        )
+        .replace(
+          '#include <color_fragment>',
+          '#include <color_fragment>\n' +
+            '  if (distance(vFarWorld.xz, uHole) < uHoleRadius) discard;\n' +
+            '  diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.93, 0.95, 0.99), uSnow);\n' +
+            '  diffuseColor.rgb *= uTint;',
+        );
+    };
+    this.material.customProgramCacheKey = () => 'distant-relief-v1';
+  }
+
+  /** Snow cover and the season's tint, the same as the near terrain. */
+  setEnvironment(snow: number, tint: [number, number, number]): void {
+    this.uniforms.snow.value = snow;
+    this.uniforms.tint.value.set(tint[0], tint[1], tint[2]);
+  }
+
+  /** The rider's position: the near terrain disc that hides the seam. */
+  update(x: number, z: number): void {
+    this.uniforms.hole.value.set(x, z);
+  }
+
+  /**
+   * Start fetching the far tiles as soon as the start point is known. They load
+   * while the roads and the near ground are built, so the massif appears soon
+   * after the ride starts instead of after another network wait.
+   */
+  preload(lon: number, lat: number): void {
+    const key = `${lon.toFixed(4)},${lat.toFixed(4)}`;
+    if (key === this.preloadKey) return;
+    this.preloadKey = key;
+    void this.elev.loadArea(lon, lat, LOAD_RADIUS, undefined, 0);
+  }
+
+  /**
+   * Build the far relief for a region. The near world is already on screen:
+   * the far tiles load in the background, then one mesh replaces the old one.
+   */
+  build(hf: HeightField, proj: LocalProjection, land: LandCover, sea: SeaMask | null): void {
+    // A new region cancels a build that is still fetching its far tiles.
+    this.clear();
+    const id = this.buildId;
+    // At the coast the far layer must not fill the sea with a flat green plain:
+    // the near water and the empty horizon stay as they are.
+    if (sea && sea.coastlines.length > 0) return;
+    const geo = proj.toGeo(0, 0);
+    void this.buildMesh(id, hf, proj, land, geo);
+  }
+
+  private async buildMesh(
+    id: number,
+    hf: HeightField,
+    proj: LocalProjection,
+    land: LandCover,
+    geo: GeoPoint,
+  ): Promise<void> {
+    try {
+      await this.elev.loadArea(geo.lon, geo.lat, LOAD_RADIUS, undefined, 0);
+    } catch {
+      return;
+    }
+    if (id !== this.buildId) return;
+
+    const n = Math.round((OUTER * 2) / STEP) + 1;
+    const heights = new Float32Array(n * n);
+    const nearHeights = new Uint8Array(n * n);
+    let missing = 0;
+    for (let iz = 0; iz < n; iz++) {
+      const z = -OUTER + iz * STEP;
+      for (let ix = 0; ix < n; ix++) {
+        const x = -OUTER + ix * STEP;
+        const p = proj.toGeo(x, z);
+        let h = this.elev.sample(p.lon, p.lat);
+        const d = Math.hypot(x, z);
+        if (h !== null && d < NEAR_BLEND) {
+          // The close DEM (zoom 15) meets the far one (zoom 13) over a wide
+          // band: a single seam would show as a ledge along the near chunks.
+          const near = hf.rawGroundAt(x, z);
+          if (near !== null) {
+            nearHeights[iz * n + ix] = 1;
+            const w = 1 - smoothstep(1200, NEAR_BLEND, d);
+            h = near * w + h * (1 - w);
+          }
+        }
+        if (h === null) {
+          missing++;
+          h = 0;
+        }
+        heights[iz * n + ix] = h;
+      }
+    }
+    if (missing > n * n * 0.05) return;
+
+    const positions = new Float32Array(n * n * 3);
+    const colors = new Float32Array(n * n * 3);
+    for (let iz = 0; iz < n; iz++) {
+      const z = -OUTER + iz * STEP;
+      for (let ix = 0; ix < n; ix++) {
+        const x = -OUTER + ix * STEP;
+        const i = iz * n + ix;
+        const h = heights[i];
+        positions[i * 3] = x;
+        positions[i * 3 + 1] = h;
+        positions[i * 3 + 2] = z;
+
+        const hx =
+          heights[iz * n + Math.min(n - 1, ix + 1)] -
+          heights[iz * n + Math.max(0, ix - 1)];
+        const hz =
+          heights[Math.min(n - 1, iz + 1) * n + ix] -
+          heights[Math.max(0, iz - 1) * n + ix];
+        const steep = (100 * Math.hypot(hx, hz)) / (2 * STEP);
+        // Curvature: gullies sit below their surroundings, ridges above them.
+        // A little shade from the real shape makes the massif readable at a
+        // distance, where a 30 m grid has no texture to catch the sun.
+        const span = 3;
+        const hL = heights[iz * n + Math.max(0, ix - span)];
+        const hR = heights[iz * n + Math.min(n - 1, ix + span)];
+        const hU = heights[Math.max(0, iz - span) * n + ix];
+        const hD = heights[Math.min(n - 1, iz + span) * n + ix];
+        const hollow = (hL + hR + hU + hD) / 4 - h;
+        const shade = Math.max(-0.16, Math.min(0.16, -hollow / 45));
+        const [cr, cg, cb] = this.colorAt(x, z, h, steep, land, nearHeights[i] > 0);
+        const r = cr * (1 + shade);
+        const g = cg * (1 + shade);
+        const b = cb * (1 + shade);
+        colors[i * 3] = r;
+        colors[i * 3 + 1] = g;
+        colors[i * 3 + 2] = b;
+      }
+    }
+
+    const indices = new Uint32Array((n - 1) * (n - 1) * 6);
+    let p = 0;
+    for (let iz = 0; iz < n - 1; iz++) {
+      for (let ix = 0; ix < n - 1; ix++) {
+        const a = iz * n + ix;
+        const b = a + 1;
+        const c = a + n;
+        const d = c + 1;
+        indices[p++] = a;
+        indices[p++] = c;
+        indices[p++] = b;
+        indices[p++] = b;
+        indices[p++] = c;
+        indices[p++] = d;
+      }
+    }
+
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+    geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+    geometry.setIndex(new THREE.BufferAttribute(indices, 1));
+    geometry.computeVertexNormals();
+    geometry.computeBoundingSphere();
+
+    const mesh = new THREE.Mesh(geometry, this.material);
+    mesh.name = 'distant-relief-mesh';
+    mesh.matrixAutoUpdate = false;
+    mesh.updateMatrix();
+    this.group.add(mesh);
+    this.mesh = mesh;
+  }
+
+  private colorAt(
+    x: number,
+    z: number,
+    h: number,
+    steep: number,
+    land: LandCover,
+    near: boolean,
+  ): [number, number, number] {
+    // Inside the near area the OSM cover is known: use its colour, so the far
+    // mesh meets the fields and forests of the close one without a seam.
+    const surface = near ? land.at(x, z) : -1;
+    const base =
+      surface >= 0 && PALETTE[surface] ? PALETTE[surface] : this.altitudeColor(x, z, h);
+    let [r, g, b] = base;
+
+    const noise = (hash(Math.round(x / 37), Math.round(z / 37)) - 0.5) * 0.08;
+    r += noise;
+    g += noise * 1.1;
+    b += noise * 0.7;
+
+    // Steep faces turn to rock; high ground turns rocky then snowy, as near.
+    // The far massifs are mostly above the tree line: rock takes over sooner
+    // than on the close ground, where OSM still knows a meadow from a cliff.
+    const rockMix = Math.min(1, Math.max(0, (steep - 35) / 45));
+    if (rockMix > 0) {
+      r += (ROCK[0] - r) * rockMix;
+      g += (ROCK[1] - g) * rockMix;
+      b += (ROCK[2] - b) * rockMix;
+    }
+    if (h > 1750) {
+      const alt = Math.min(1, (h - 1750) / 900) * (steep > 30 ? 0.75 : 0.55);
+      r += (ROCK[0] - r) * alt;
+      g += (ROCK[1] - g) * alt;
+      b += (ROCK[2] - b) * alt;
+    }
+    if (h > 2600) {
+      const snow = Math.min(1, (h - 2600) / 700) * Math.max(0.15, 1 - steep / 130);
+      r += (SNOW[0] - r) * snow;
+      g += (SNOW[1] - g) * snow;
+      b += (SNOW[2] - b) * snow;
+    }
+
+    return [
+      Math.min(1, Math.max(0, r)),
+      Math.min(1, Math.max(0, g)),
+      Math.min(1, Math.max(0, b)),
+    ];
+  }
+
+  /** Colour from altitude alone, for the ground beyond the OSM area. */
+  private altitudeColor(x: number, z: number, h: number): [number, number, number] {
+    // Forest fills the lower slopes, meadow the high valleys; a little noise
+    // breaks the bands without inventing a tree at every point.
+    const forest = Math.min(1, Math.max(0, (1850 - h) / 500)) * 0.9;
+    const mix = Math.min(1, Math.max(0, hash(Math.round(x / 90), Math.round(z / 90)) * 0.25));
+    const t = Math.min(1, forest + mix);
+    return [
+      GRASS[0] + (FOREST[0] - GRASS[0]) * t,
+      GRASS[1] + (FOREST[1] - GRASS[1]) * t,
+      GRASS[2] + (FOREST[2] - GRASS[2]) * t,
+    ];
+  }
+
+  clear(): void {
+    this.buildId++;
+    if (this.mesh) {
+      this.group.remove(this.mesh);
+      this.mesh.geometry.dispose();
+      this.mesh = null;
+    }
+  }
+}

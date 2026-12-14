@@ -109,10 +109,12 @@ export class ElevationService {
     lat: number,
     radius: number,
     onProgress?: (done: number, total: number) => void,
+    margin = 2,
   ): Promise<void> {
     const z = this.zoom;
     const mPerPixel = (40075016.686 * Math.cos(lat * DEG)) / (TILE_SIZE * 2 ** z);
-    const margin = 2; // tiles of look-ahead so sampling is seamless at borders
+    // Tiles of look-ahead so sampling is seamless at borders. The far relief
+    // asks for none: it only needs the square its mesh samples.
     const { xf, yf } = this.tileCoords(lon, lat, z);
     const pad = Math.ceil(radius / (mPerPixel * TILE_SIZE)) + margin;
     const cx = Math.floor(xf);

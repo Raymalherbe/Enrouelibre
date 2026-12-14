@@ -6,6 +6,7 @@ import { QualityPreset } from './config';
 import { Cyclist } from './cyclist';
 import { RiderProfile } from './rider';
 import { DetailLayer } from './details';
+import { DistantRelief } from './distant';
 import { DirectionOption } from './graph';
 import { HeightField } from './height';
 import { LandCover } from './landcover';
@@ -91,6 +92,7 @@ export class Scene3D {
   private bridges = new BridgeLayer();
   private rails = new RailLayer();
   private sea = new SeaLayer();
+  private distant = new DistantRelief();
   private landmarks = new LandmarkLayer();
   private details: DetailLayer;
   private cyclist = new Cyclist();
@@ -172,7 +174,7 @@ export class Scene3D {
       quality,
     );
 
-    this.scene.fog = new THREE.FogExp2(0xc4d9ea, 0.00042);
+    this.scene.fog = new THREE.FogExp2(0xc4d9ea, 0.00016);
 
     // Sky dome
     const skyMaterial = new THREE.ShaderMaterial({
@@ -241,6 +243,7 @@ export class Scene3D {
       this.signGroup,
       this.weather.group,
       this.sea.group,
+      this.distant.group,
       this.landmarks.group,
     );
     this.resize();
@@ -360,6 +363,9 @@ export class Scene3D {
     // The two Paris monuments stand at their real coordinates; they are built
     // only when the loaded region reaches them.
     this.landmarks.build(hf, proj, world.radius);
+    // The real massifs around the region: the near mesh stopped at its edge,
+    // which made every mountain a smooth, cut-off hillside.
+    this.distant.build(hf, proj, land, seaMask);
 
     this.world = { graph, proj, hf, land, quality };
     this.renderer.shadowMap.enabled = quality.shadows;
@@ -400,6 +406,11 @@ export class Scene3D {
     this.details.clearPhotoBarriers();
   }
 
+  /** Fetch the far relief tiles while the rest of the region loads. */
+  preloadDistant(center: { lon: number; lat: number }): void {
+    this.distant.preload(center.lon, center.lat);
+  }
+
   get roadGraph(): RoadGraph | null {
     return this.world?.graph ?? null;
   }
@@ -437,6 +448,7 @@ export class Scene3D {
 
     this.renderer.toneMappingExposure = look.exposure;
     this.terrain.setEnvironment(look.snowCover, look.groundTint);
+    this.distant.setEnvironment(look.snowCover, look.groundTint);
     this.details.setSeason(look.leafTint, look.snowCover);
     this.details.setNight(look.night);
     this.landmarks.setNight(look.night);
@@ -605,6 +617,7 @@ export class Scene3D {
       this.terrain.update(pose.x, pose.z);
       this.details.update(pose.x, pose.z, dt);
       this.sea.update(dt);
+      this.distant.update(pose.x, pose.z);
     }
 
     if (!running) {
