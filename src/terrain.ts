@@ -223,6 +223,7 @@ export class TerrainLayer {
 
     const positions = new Float32Array(n * n * 3);
     const colors = new Float32Array(n * n * 3);
+    const shades = new Float32Array(n * n);
     for (let iz = 0; iz < n; iz++) {
       for (let ix = 0; ix < n; ix++) {
         const i = iz * n + ix;
@@ -248,32 +249,158 @@ export class TerrainLayer {
         const hD = heights[Math.min(n - 1, iz + span) * n + ix];
         const hollow = (hL + hR + hU + hD) / 4 - h;
         const shade = Math.max(-0.16, Math.min(0.16, -hollow / 30));
+        shades[i] = shade;
         colors[i * 3] = r * (1 + shade);
         colors[i * 3 + 1] = g * (1 + shade);
         colors[i * 3 + 2] = b * (1 + shade);
       }
     }
 
-    const indices = new Uint32Array(segs * segs * 6);
-    let p = 0;
-    for (let iz = 0; iz < segs; iz++) {
-      for (let ix = 0; ix < segs; ix++) {
-        const a = iz * n + ix;
-        const b = a + 1;
-        const c = a + n;
-        const d = c + 1;
-        indices[p++] = a;
-        indices[p++] = c;
-        indices[p++] = b;
-        indices[p++] = b;
-        indices[p++] = c;
-        indices[p++] = d;
+    // The coarse grid cannot follow a 5 m road: its triangles bridge over the
+    // carriageway and rise through the ribbon as wedges of grass. Cells the
+    // kerb reaches are split at about 1.25 m, the ground is read again there,
+    // and the patch edges follow the coarse neighbours, so no crack opens.
+    const k = Math.max(2, Math.min(10, Math.round(step / 1.25)));
+    // One cell of border on each side: the neighbour chunk must agree on
+    // whether the cells along the shared edge are refined.
+    const refined = new Uint8Array((segs + 2) * (segs + 2));
+    const cell = (ix: number, iz: number): number => (iz + 1) * (segs + 2) + ix + 1;
+    let hasRefined = false;
+    for (const shelf of this.hf.shelvesIn(x0 - step, z0 - step, x0 + size + step, z0 + size + step)) {
+      const r = shelf.halfWidth + 0.5;
+      const ix0 = Math.max(-1, Math.floor((Math.min(shelf.ax, shelf.bx) - r - x0) / step));
+      const ix1 = Math.min(segs, Math.floor((Math.max(shelf.ax, shelf.bx) + r - x0) / step));
+      const iz0 = Math.max(-1, Math.floor((Math.min(shelf.az, shelf.bz) - r - z0) / step));
+      const iz1 = Math.min(segs, Math.floor((Math.max(shelf.az, shelf.bz) + r - z0) / step));
+      for (let iz = iz0; iz <= iz1; iz++) {
+        for (let ix = ix0; ix <= ix1; ix++) {
+          refined[cell(ix, iz)] = 1;
+          if (ix >= 0 && iz >= 0 && ix < segs && iz < segs) hasRefined = true;
+        }
+      }
+    }
+    const isRefined = (ix: number, iz: number): boolean =>
+      ix >= -1 && iz >= -1 && ix <= segs && iz <= segs && refined[cell(ix, iz)] === 1;
+
+    let indices: Uint32Array;
+    let outPositions = positions;
+    let outColors = colors;
+    if (hasRefined) {
+      const sub = step / k;
+      const capacity = n * n + segs * segs * (k + 1) * (k + 1);
+      outPositions = new Float32Array(capacity * 3);
+      outColors = new Float32Array(capacity * 3);
+      outPositions.set(positions);
+      outColors.set(colors);
+      let count = n * n;
+      const series = segs * k + 1;
+      const fine = new Map<number, number>();
+      const grid = (ix: number, iz: number): number => heights[iz * n + ix];
+      const fineVertex = (cx: number, cz: number, a: number, b: number): number => {
+        const gx = cx * k + a;
+        const gz = cz * k + b;
+        if (gx % k === 0 && gz % k === 0) return (gz / k) * n + gx / k;
+        const key = gx * series + gz;
+        const hit = fine.get(key);
+        if (hit !== undefined) return hit;
+        const x = x0 + gx * sub;
+        const z = z0 + gz * sub;
+        const sea = this.sea?.isSea(x, z) ?? false;
+        let h: number;
+        if (a === 0 && !isRefined(cx - 1, cz)) {
+          h = grid(cx, cz) + (grid(cx, cz + 1) - grid(cx, cz)) * (b / k);
+        } else if (a === k && !isRefined(cx + 1, cz)) {
+          h = grid(cx + 1, cz) + (grid(cx + 1, cz + 1) - grid(cx + 1, cz)) * (b / k);
+        } else if (b === 0 && !isRefined(cx, cz - 1)) {
+          h = grid(cx, cz) + (grid(cx + 1, cz) - grid(cx, cz)) * (a / k);
+        } else if (b === k && !isRefined(cx, cz + 1)) {
+          h = grid(cx, cz + 1) + (grid(cx + 1, cz + 1) - grid(cx, cz + 1)) * (a / k);
+        } else {
+          const ground = this.hf.terrainAt(x, z) ?? grid(cx, cz);
+          h = sea ? ground - 1.2 : ground;
+        }
+        const rise = (dx: number, dz: number): number =>
+          (this.hf.terrainAt(x + dx, z + dz) ?? h) - (this.hf.terrainAt(x - dx, z - dz) ?? h);
+        const [r, g, bl] = this.colorAt(x, z, h, 50 * Math.hypot(rise(1, 0), rise(0, 1)), sea);
+        const fx = Math.min(n - 1.001, Math.max(0, cx + a / k));
+        const fz = Math.min(n - 1.001, Math.max(0, cz + b / k));
+        const ix = Math.floor(fx);
+        const iz = Math.floor(fz);
+        const tx = fx - ix;
+        const tz = fz - iz;
+        const j = iz * n + ix;
+        const shade =
+          (1 - tx) * (1 - tz) * shades[j] +
+          tx * (1 - tz) * shades[j + 1] +
+          (1 - tx) * tz * shades[j + n] +
+          tx * tz * shades[j + n + 1];
+        outPositions[count * 3] = x;
+        outPositions[count * 3 + 1] = h;
+        outPositions[count * 3 + 2] = z;
+        outColors[count * 3] = r * (1 + shade);
+        outColors[count * 3 + 1] = g * (1 + shade);
+        outColors[count * 3 + 2] = bl * (1 + shade);
+        fine.set(key, count);
+        return count++;
+      };
+      indices = new Uint32Array(segs * segs * k * k * 6);
+      let p = 0;
+      for (let iz = 0; iz < segs; iz++) {
+        for (let ix = 0; ix < segs; ix++) {
+          if (!isRefined(ix, iz)) {
+            const a = iz * n + ix;
+            const b = a + 1;
+            const c = a + n;
+            const d = c + 1;
+            indices[p++] = a;
+            indices[p++] = c;
+            indices[p++] = b;
+            indices[p++] = b;
+            indices[p++] = c;
+            indices[p++] = d;
+            continue;
+          }
+          for (let b = 0; b < k; b++) {
+            for (let a = 0; a < k; a++) {
+              const A = fineVertex(ix, iz, a, b);
+              const B = fineVertex(ix, iz, a + 1, b);
+              const C = fineVertex(ix, iz, a, b + 1);
+              const D = fineVertex(ix, iz, a + 1, b + 1);
+              indices[p++] = A;
+              indices[p++] = C;
+              indices[p++] = B;
+              indices[p++] = B;
+              indices[p++] = C;
+              indices[p++] = D;
+            }
+          }
+        }
+      }
+      outPositions = outPositions.slice(0, count * 3);
+      outColors = outColors.slice(0, count * 3);
+      indices = indices.slice(0, p);
+    } else {
+      indices = new Uint32Array(segs * segs * 6);
+      let p = 0;
+      for (let iz = 0; iz < segs; iz++) {
+        for (let ix = 0; ix < segs; ix++) {
+          const a = iz * n + ix;
+          const b = a + 1;
+          const c = a + n;
+          const d = c + 1;
+          indices[p++] = a;
+          indices[p++] = c;
+          indices[p++] = b;
+          indices[p++] = b;
+          indices[p++] = c;
+          indices[p++] = d;
+        }
       }
     }
 
     const geometry = new THREE.BufferGeometry();
-    geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-    geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+    geometry.setAttribute('position', new THREE.BufferAttribute(outPositions, 3));
+    geometry.setAttribute('color', new THREE.BufferAttribute(outColors, 3));
     geometry.setIndex(new THREE.BufferAttribute(indices, 1));
     geometry.computeVertexNormals();
     geometry.computeBoundingSphere();

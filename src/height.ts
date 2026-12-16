@@ -231,6 +231,25 @@ export class HeightField {
     this.shelfCells.clear();
   }
 
+  /** Road shelves registered near a rectangle, underpass floors left out. */
+  shelvesIn(x0: number, z0: number, x1: number, z1: number): RoadShelf[] {
+    const seen = new Set<number>();
+    const cx0 = Math.floor(x0 / SHELF_CELL);
+    const cx1 = Math.floor(x1 / SHELF_CELL);
+    const cz0 = Math.floor(z0 / SHELF_CELL);
+    const cz1 = Math.floor(z1 / SHELF_CELL);
+    for (let cx = cx0; cx <= cx1; cx++) {
+      for (let cz = cz0; cz <= cz1; cz++) {
+        const list = this.shelfCells.get(`${cx},${cz}`);
+        if (!list) continue;
+        for (const index of list) {
+          if (!this.shelves[index].cut) seen.add(index);
+        }
+      }
+    }
+    return [...seen].map((index) => this.shelves[index]);
+  }
+
   /**
    * Register the bridge-approach ramps: the stretches of approach road raised
    * to meet a deck. The terrain follows them, so the embankment is real instead
