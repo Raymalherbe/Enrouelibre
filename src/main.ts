@@ -74,7 +74,7 @@ import {
   wheelRadiusM,
 } from './rider';
 import { fetchWorldData, searchPlace, WorldData } from './osm';
-import { ColService } from './cols';
+import { climbRoad, ColService, roadKey } from './cols';
 import { cadenceDrivesRide, RidePhysics } from './physics';
 import { RideController, RideListener } from './ride';
 import { CameraSettings, CameraView, Scene3D } from './scene3d';
@@ -741,16 +741,31 @@ async function buildWorld(
   graph = nextGraph;
   hf = nextHf;
   void radius;
-  void refreshCols(center);
+  void refreshCols(center, localRoads(data));
+}
+
+/** Keys of the roads loaded around the rider: the cols that climb them are his. */
+function localRoads(data: WorldData): Set<string> {
+  const keys = new Set<string>();
+  for (const way of data.roads) {
+    if (!climbRoad(way.tags)) continue;
+    const key = roadKey(way.tags.ref, way.tags.name);
+    if (key) keys.add(key);
+  }
+  return keys;
 }
 
 /** Panels, kilometre signs and rails of the nearest col, once its profile is known. */
-async function refreshCols(center: { lon: number; lat: number }): Promise<void> {
+async function refreshCols(center: { lon: number; lat: number }, roads?: Set<string>): Promise<void> {
   const token = ++colsToken;
   try {
-    const cols = await colService.near(center, (partial) => {
-      if (token === colsToken) scene.setCols(partial);
-    });
+    const cols = await colService.near(
+      center,
+      (partial) => {
+        if (token === colsToken) scene.setCols(partial);
+      },
+      roads,
+    );
     if (token === colsToken) scene.setCols(cols);
   } catch {
     // The signs are a bonus: a network failure leaves the road as it was.

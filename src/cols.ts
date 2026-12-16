@@ -108,6 +108,12 @@ const NEAR_RADIUS = 22_000;
 const NEAR_SIDE = 1600;
 /** Most passes read before giving up the search. */
 const MAX_TRIED = 7;
+/** Small square read around a saddle to know which road crosses it, in metres. */
+const PROBE_HALF = 120;
+/** Most passes probed to find the climbs whose road runs through the district. */
+const MAX_PROBES = 16;
+/** A probed road must touch the saddle within this distance, in metres. */
+const PROBE_NEAR = 70;
 /** A rise above the lowest point seen that ends the climb at the valley floor. */
 const FOOT_RISE = 20;
 /** Road squares read around the saddle and around each frontier, in metres. */
@@ -143,6 +149,22 @@ function tourSince(name: string): number | null {
 /** "D 918" and "D918" are the same road. */
 function normRef(ref: string | null | undefined): string {
   return (ref ?? '').replace(/[\s\-_.]/g, '').toUpperCase();
+}
+
+/** Key of a road for matching: its reference, or else its name without accents. */
+export function roadKey(ref: string | null | undefined, name: string | null | undefined): string {
+  const key = normRef(ref);
+  if (key) return key;
+  return (name ?? '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^A-Za-z0-9]/g, '')
+    .toUpperCase();
+}
+
+/** True for a road a climb can follow. */
+export function climbRoad(tags: Record<string, string>): boolean {
+  return RIDEABLE.test(tags.highway ?? '');
 }
 
 /** Box average over `half` samples on each side. */
@@ -465,6 +487,7 @@ export class ColService {
   private pending = new Map<number, Promise<ColInfo | null>>();
   private footNames = new Map<string, string | null>();
   private last: { key: string; cols: ColInfo[] } | null = null;
+  private probes = new Map<number, string>();
   private lastNominatim = 0;
 
   constructor(private elevation: ElevationService) {}
@@ -474,7 +497,11 @@ export class ColService {
    * Up to three are kept: the road a rider climbs is not always the one whose
    * pass is the nearest as the crow flies.
    */
-  async near(center: GeoPoint, onUpdate?: (cols: ColInfo[]) => void): Promise<ColInfo[]> {
+  async near(
+    center: GeoPoint,
+    onUpdate?: (cols: ColInfo[]) => void,
+    localRoads?: Set<string>,
+  ): Promise<ColInfo[]> {
     const passes = await this.passesAt(center);
     const sorted = passes
       .map((p) => ({ p, dist: haversine(center, p) }))
@@ -496,8 +523,31 @@ export class ColService {
       }
     }
     if (cols.length > 0) onUpdate?.([...cols]);
+    // The pass of the rider's own climb can also come after many small passes.
+    // When its road is one of the roads around the rider, it is tried first,
+    // so the climb is found on the very first visit, without stored climbs.
+    const order: PassNode[] = [];
+    if (localRoads && localRoads.size > 0 && cols.length < 3) {
+      let probes = 0;
+      let errors = 0;
+      const matched: PassNode[] = [];
+      for (const { p } of sorted) {
+        if (probes >= MAX_PROBES || matched.length >= 3) break;
+        if (seen.has(p.id) || this.climbs.has(p.id)) continue;
+        probes++;
+        const key = await this.passRoad(p);
+        if (key === null) {
+          if (++errors >= 3) break;
+          continue;
+        }
+        errors = 0;
+        if (key && localRoads.has(key)) matched.push(p);
+      }
+      order.push(...matched);
+    }
+    for (const { p } of sorted) order.push(p);
     let tried = 0;
-    for (const { p } of sorted) {
+    for (const p of order) {
       if (cols.length >= 3 || tried >= MAX_TRIED) break;
       if (seen.has(p.id)) continue;
       tried++;
@@ -511,6 +561,39 @@ export class ColService {
     if (this.last && this.last.key === key) return this.last.cols;
     this.last = { key, cols };
     return cols;
+  }
+
+  /**
+   * Key of the road that crosses the saddle, read from a small map square
+   * around the pass. Null when the read fails; empty when no road is in reach.
+   */
+  private async passRoad(pass: PassNode): Promise<string | null> {
+    const hit = this.probes.get(pass.id);
+    if (hit !== undefined) return hit;
+    let key = '';
+    try {
+      const map = await fetchMapOnce(pass.lat, pass.lon, PROBE_HALF);
+      const at = { lat: pass.lat, lon: pass.lon };
+      let best = PROBE_NEAR;
+      for (const way of map.ways) {
+        if (!RIDEABLE.test(way.tags.highway ?? '')) continue;
+        const k = roadKey(way.tags.ref, way.tags.name);
+        if (!k) continue;
+        for (const node of way.nds) {
+          const c = map.nodes.get(node);
+          if (!c) continue;
+          const d = haversine(c, at);
+          if (d <= best) {
+            best = d;
+            key = k;
+          }
+        }
+      }
+    } catch {
+      return null;
+    }
+    this.probes.set(pass.id, key);
+    return key;
   }
 
   /** The `mountain_pass` nodes inside a bounded Nominatim search around the rider. */
