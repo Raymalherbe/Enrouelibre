@@ -11,6 +11,8 @@ import { DirectionOption } from './graph';
 import { HeightField } from './height';
 import { LandCover } from './landcover';
 import { LandmarkLayer } from './landmarks';
+import { ColInfo } from './cols';
+import { ColLayer } from './colview';
 import { clamp, LocalProjection } from './geo';
 import { RoadGraph } from './graph';
 import { BridgeLayer } from './bridges';
@@ -94,6 +96,10 @@ export class Scene3D {
   private sea = new SeaLayer();
   private distant = new DistantRelief();
   private landmarks = new LandmarkLayer();
+  private cols = new ColLayer();
+  private colData: ColInfo[] = [];
+  private colRadius = 0;
+  private colShown: ColInfo[] | null = null;
   private details: DetailLayer;
   private cyclist = new Cyclist();
   private riderHelmet: THREE.Object3D | null = null;
@@ -245,6 +251,7 @@ export class Scene3D {
       this.sea.group,
       this.distant.group,
       this.landmarks.group,
+      this.cols.group,
     );
     this.resize();
   }
@@ -363,6 +370,10 @@ export class Scene3D {
     // The two Paris monuments stand at their real coordinates; they are built
     // only when the loaded region reaches them.
     this.landmarks.build(hf, proj, world.radius);
+    // Pass panels, kilometre signs, posts and rails of the nearest col.
+    this.colRadius = world.radius;
+    this.cols.build(hf, proj, world.radius, this.colData);
+    this.colShown = this.colData;
     // The real massifs around the region: the near mesh stopped at its edge,
     // which made every mountain a smooth, cut-off hillside.
     this.distant.build(hf, proj, land, seaMask);
@@ -453,6 +464,14 @@ export class Scene3D {
     this.details.setNight(look.night);
     this.landmarks.setNight(look.night);
     this.weather.setMode(look.precipitation);
+  }
+
+  /** Hand the nearest col's panels and rails to the layer (rebuilt later). */
+  setCols(cols: ColInfo[]): void {
+    this.colData = cols;
+    if (!this.world || this.colShown === cols) return;
+    this.cols.build(this.world.hf, this.world.proj, this.colRadius, cols);
+    this.colShown = cols;
   }
 
   setQuality(quality: QualityPreset): void {
@@ -980,6 +999,8 @@ export class Scene3D {
     this.rails.destroy();
     this.details.dispose();
     this.landmarks.dispose();
+    this.cols.clear();
+    this.colShown = null;
     this.clearSigns();
     this.roads = new RoadLayer();
     this.rails = new RailLayer();
@@ -987,8 +1008,9 @@ export class Scene3D {
 
   dispose(): void {
     this.clearWorld();
-    this.scene.remove(this.landmarks.group);
+    this.scene.remove(this.landmarks.group, this.cols.group);
     this.landmarks.dispose();
+    this.cols.dispose();
     this.cyclist.dispose();
     this.renderer.dispose();
   }

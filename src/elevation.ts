@@ -3,7 +3,7 @@
 // Encoding: height = (R * 256 + G + B / 256) - 32768
 // Sub-tile bilinear interpolation gives ~3-5 m sampling at zoom 15 (mid latitudes).
 
-import { LocalProjection, DEG, clamp } from './geo';
+import { LocalProjection, DEG, clamp, GeoPoint } from './geo';
 
 const TILE_SIZE = 256;
 const TILE_URL = (z: number, x: number, y: number) =>
@@ -28,7 +28,7 @@ export class ElevationService {
   private failed = 0;
   private concurrency = 6;
   private active = 0;
-  maxTiles = 140;
+  maxTiles = 260;
 
   constructor(zoom = 15) {
     this.zoom = zoom;
@@ -131,6 +131,31 @@ export class ElevationService {
             return ok;
           }),
         );
+      }
+    }
+    await Promise.all(jobs);
+  }
+
+  /**
+   * Load the tiles under a list of points: a climb is read far outside the
+   * loaded region, and its profile needs the DEM all the way to the valley.
+   */
+  async ensureTilesAt(points: GeoPoint[]): Promise<void> {
+    const jobs: Promise<boolean>[] = [];
+    const seen = new Set<string>();
+    for (const p of points) {
+      const { xf, yf } = this.tileCoords(p.lon, p.lat, this.zoom);
+      const cx = Math.floor(xf);
+      const cy = Math.floor(yf);
+      for (let dy = -1; dy <= 1; dy++) {
+        for (let dx = -1; dx <= 1; dx++) {
+          const tx = cx + dx;
+          const ty = cy + dy;
+          const key = this.key(this.zoom, tx, ty);
+          if (this.tiles.has(key) || seen.has(key)) continue;
+          seen.add(key);
+          jobs.push(this.loadTile(this.zoom, tx, ty));
+        }
       }
     }
     await Promise.all(jobs);

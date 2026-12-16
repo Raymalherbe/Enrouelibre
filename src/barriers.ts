@@ -150,6 +150,15 @@ export function barrierStyleOf(tags: Record<string, string>): BarrierStyle | nul
       color,
     };
   }
+  if (value === 'guard_rail' || value === 'handrail') {
+    // A steel road guard rail: low, thin and grey, not a wooden fence.
+    return {
+      kind: 'fence',
+      height: height ?? 0.78,
+      thickness: 0.1,
+      color: [0.64, 0.67, 0.7],
+    };
+  }
   if (FENCE_KINDS.has(value)) {
     return {
       kind: 'fence',

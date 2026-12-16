@@ -74,6 +74,7 @@ import {
   wheelRadiusM,
 } from './rider';
 import { fetchWorldData, searchPlace, WorldData } from './osm';
+import { ColService } from './cols';
 import { cadenceDrivesRide, RidePhysics } from './physics';
 import { RideController, RideListener } from './ride';
 import { CameraSettings, CameraView, Scene3D } from './scene3d';
@@ -109,6 +110,8 @@ const quality0 = QUALITY_PRESETS.medium;
 const scene = new Scene3D(canvas, quality0);
 const physics = new RidePhysics();
 const elevation = new ElevationService(DEM_ZOOM);
+const colService = new ColService(elevation);
+let colsToken = 0;
 
 let quality: QualityPreset = quality0;
 let ui!: Ui;
@@ -738,6 +741,20 @@ async function buildWorld(
   graph = nextGraph;
   hf = nextHf;
   void radius;
+  void refreshCols(center);
+}
+
+/** Panels, kilometre signs and rails of the nearest col, once its profile is known. */
+async function refreshCols(center: { lon: number; lat: number }): Promise<void> {
+  const token = ++colsToken;
+  try {
+    const cols = await colService.near(center, (partial) => {
+      if (token === colsToken) scene.setCols(partial);
+    });
+    if (token === colsToken) scene.setCols(cols);
+  } catch {
+    // The signs are a bonus: a network failure leaves the road as it was.
+  }
 }
 
 function attachRide(edgeId: number, s: number, dir: 1 | -1): void {
