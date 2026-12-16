@@ -426,6 +426,15 @@ const RAMP_MIN_PERCENT = 3;
 /** Length over which an imposed ramp meets the DEM level at each end of a way. */
 const RAMP_FADE = 20;
 /**
+ * Furthest the straight ramp may sit from the smoothed DEM at a way's end, in
+ * metres. Past this the 20 m fade back into the ground would be a wall: on the
+ * Arreau side of the Aspin, the foot way (tagged 8 % where the ground is flat)
+ * stood 11 m under the DEM and the next way 13 m over it, each dropped in 20 m.
+ */
+const RAMP_MAX_END_GAP = 10;
+/** Extra grade allowed in a stretched fade, in percent. */
+const RAMP_FADE_GRADE = 10;
+/**
  * A tag this far (in points) from the grade the DEM itself climbs is a mis-tag,
  * not a correction: imposing it would bend the carriageway, and the exported
  * ascent reads the same shelf. The slack is wide on purpose — a 30 m model runs
@@ -521,7 +530,20 @@ function planRamps(graph: RoadGraph, profiles: Map<number, EdgeProfile>): Map<nu
 
     const grade = incline / 100;
     const offset = level.reduce((sum, h, i) => sum + h - grade * arc[i], 0) / level.length;
-    const fade = Math.min(RAMP_FADE, length / 4);
+    const endGap = Math.max(
+      Math.abs(offset + grade * arc[0] - level[0]),
+      Math.abs(offset + grade * arc[arc.length - 1] - level[level.length - 1]),
+    );
+    let fade = Math.min(RAMP_FADE, length / 4);
+    if (endGap > RAMP_MAX_END_GAP) {
+      // A tag far from the DEM's own grade is a correction; standing this far
+      // off the ground at the ends, it would only build a wall, so it is
+      // refused like the other contradictory tags. A tag close to the DEM's
+      // grade is the same climb the DEM shows, drifted along a long way: the
+      // fade is stretched until its extra grade stays gentle.
+      if (Math.abs(incline - dem) > RAMP_SIGN_GAP) continue;
+      fade = Math.min(length / 4, Math.max(fade, (endGap * 1.5) / (RAMP_FADE_GRADE / 100)));
+    }
     const final = level.map((h, i) => {
       const t = Math.min(1, Math.min(arc[i], length - arc[i]) / fade);
       return h + (offset + grade * arc[i] - h) * (t * t * (3 - 2 * t));
