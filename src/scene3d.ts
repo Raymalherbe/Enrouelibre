@@ -8,6 +8,7 @@ import { RiderProfile } from './rider';
 import { DetailLayer } from './details';
 import { DistantRelief } from './distant';
 import { DirectionOption } from './graph';
+import { GpxElevation } from './gpxelev';
 import { HeightField } from './height';
 import { LandCover } from './landcover';
 import { LandmarkLayer } from './landmarks';
@@ -271,6 +272,7 @@ export class Scene3D {
     hf: HeightField,
     quality: QualityPreset,
     graph: RoadGraph = RoadGraph.build(world.roads, proj),
+    gpxElev: GpxElevation | null = null,
   ): Promise<void> {
     this.quality = quality;
 
@@ -306,8 +308,9 @@ export class Scene3D {
     const rails = new RailLayer();
 
     // Road shelves first: a bridge abutment meets the approach at the shelf
-    // level, not at the raw DEM a metre below it.
-    roads.plan(graph, hf);
+    // level, not at the raw DEM a metre below it. Saved GPX altitudes replace
+    // the DEM on the roads they cover.
+    roads.plan(graph, hf, gpxElev);
     // The road under an overpass keeps its own level: the bridge above is the
     // one that rises to clear it. Cutting the lower road made the D2 dip 5 m
     // under the N13 at Valognes, with a 7 to 9 % descent at each end that the

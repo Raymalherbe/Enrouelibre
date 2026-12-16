@@ -18,6 +18,15 @@ import { DEFAULT_START, DEM_ZOOM, QUALITY_PRESETS, QualityPreset } from './confi
 import { ElevationService } from './elevation';
 import { LocalProjection } from './geo';
 import { GpxRoute, RideTrack, gpxFileName, parseGpx, routeLength, toGpx } from './gpx';
+import {
+  GpxElevation,
+  SavedGpxTrack,
+  loadSavedGpxTracks,
+  rememberGpxTrack,
+  saveGpxTracks,
+  savedTracksLength,
+  trackWithElevation,
+} from './gpxelev';
 import { DirectionOption, RoadGraph } from './graph';
 import { RouteGuide, routeToWorld } from './guide';
 import { FreewheelSound } from './freewheel';
@@ -210,6 +219,8 @@ cadenceSensor.onSample((rpm) => {
 const rideTrack = new RideTrack();
 /** GPX imported on the start screen: the track the cyclist follows. */
 let route: GpxRoute | null = null;
+/** GPX altitudes kept on the phone: they improve the roads they cover. */
+let savedGpxTracks: SavedGpxTrack[] = loadSavedGpxTracks();
 let guide: RouteGuide | null = null;
 let guideEnded = false;
 let lastGuideWarning = 0;
@@ -404,6 +415,7 @@ function boot(): void {
     onExportGpx: () => exportGpx(),
     onRouteFile: (file) => void loadRouteFile(file),
     onClearRoute: () => clearRoute(),
+    onClearGpxAlt: () => forgetSavedGpx(),
     onFullscreen: () => toggleFullscreen(),
     onTrainer: () => void connectTrainer(),
     onVoice: (on) => setVoice(on),
@@ -459,6 +471,7 @@ function boot(): void {
   });
 
   ui.showHud(false);
+  ui.setGpxAltInfo(savedGpxInfo());
   ui.setGear(physics.gear, physics.gearCount);
   ui.setStartBusy('Chargement de la carte…');
   icuKey = readIcuKey();
@@ -583,6 +596,24 @@ function formatKm(metres: number): string {
 /** The imported track in [lon, lat] pairs, the shape MapLibre draws. */
 function routePairs(): Array<[number, number]> {
   return route ? route.points.map((point) => [point.lon, point.lat]) : [];
+}
+
+/** What the saved GPX altitudes improve, shown on the start screen. */
+function savedGpxInfo(): string | null {
+  if (savedGpxTracks.length === 0) return null;
+  const count = savedGpxTracks.length;
+  const km = formatKm(savedTracksLength(savedGpxTracks));
+  return (
+    `Pentes GPX enregistrées : ${count} parcours (${km} km). ` +
+    'Elles restent utilisées sur ces routes, même sans parcours chargé.'
+  );
+}
+
+function forgetSavedGpx(): void {
+  savedGpxTracks = [];
+  saveGpxTracks(savedGpxTracks);
+  ui.setGpxAltInfo(savedGpxInfo());
+  ui.toast('Pentes GPX oubliées : le relief du jeu revient sur ces routes.', 4000);
 }
 
 let pickerMarkerLon: number | null = null;
@@ -731,9 +762,14 @@ async function buildWorld(
   const nextGraph = RoadGraph.build(data.roads, nextProj);
   if (nextGraph.edges.length === 0) throw new Error('Réseau routier vide à cet endroit.');
   const nextHf = new HeightField(elevation, nextProj);
+  const nextElev =
+    savedGpxTracks.length > 0
+      ? new GpxElevation(savedGpxTracks, nextProj, (lon, lat) => elevation.sample(lon, lat))
+      : null;
+  nextHf.setGpxElevation(nextElev);
 
   await nextHf.ensure(0, 0, Math.min(radius, 900));
-  await scene.setupWorld(data, nextProj, nextHf, quality, nextGraph);
+  await scene.setupWorld(data, nextProj, nextHf, quality, nextGraph, nextElev);
 
   // The swap: from here on the loop, the map and the ride use the new world.
   proj = nextProj;
@@ -1257,17 +1293,34 @@ async function loadRouteFile(file: File): Promise<void> {
     pickPlace(start.lon, start.lat, parsed.name);
     pickerMap?.centerOn(start.lon, start.lat, 14);
     const km = formatKm(routeLength(parsed.points));
+    // Altitudes of the file replace the game's relief on the roads the GPX
+    // follows, and stay saved for later rides without a GPX.
+    const track = trackWithElevation(parsed);
+    let relief = ' Ce GPX n’a pas d’altitude : les pentes suivent le relief du jeu.';
+    if (track) {
+      savedGpxTracks = rememberGpxTrack(savedGpxTracks, track);
+      const stored = saveGpxTracks(savedGpxTracks);
+      relief = stored
+        ? ' Altitudes du GPX utilisées pour les pentes et gardées pour ces routes.'
+        : ' Altitudes du GPX utilisées pour les pentes (non gardées : stockage indisponible).';
+      if (stored) ui.setGpxAltInfo(savedGpxInfo());
+    }
     ui.setRouteInfo(
       `« ${parsed.name} » · ${km} km · ` +
         `${parsed.points.length} points. Départ placé sur le début du parcours ; ` +
-        'les carrefours sont pris automatiquement.',
+        `les carrefours sont pris automatiquement.${relief}`,
     );
     // The whole trace is drawn on the start-screen map, framed to its bounds.
     pickerMap?.showRoute(
       parsed.points.map((point) => [point.lon, point.lat]),
       true,
     );
-    ui.toast(`Parcours « ${parsed.name} » chargé`, 3200);
+    ui.toast(
+      track
+        ? `Parcours « ${parsed.name} » chargé · pentes du GPX utilisées`
+        : `Parcours « ${parsed.name} » chargé`,
+      3200,
+    );
   } catch (error) {
     route = null;
     guide = null;
@@ -2011,7 +2064,10 @@ function clearRoute(): void {
   ui.setRouteInfo(null);
   pickerMap?.clearRoute();
   hudMap?.clearRoute();
-  ui.toast('Parcours GPX retiré : choix libre aux carrefours');
+  ui.toast(
+    'Parcours GPX retiré : choix libre aux carrefours. Les pentes GPX gardées restent actives.',
+    4200,
+  );
 }
 
 /**

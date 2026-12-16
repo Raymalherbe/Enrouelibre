@@ -16,6 +16,7 @@ import type { RawWay } from '../src/osm';
 import { RidePhysics } from '../src/physics';
 import { RideController } from '../src/ride';
 import { RoadLayer, ROAD_LIFT } from '../src/roads3d';
+import { GpxElevation, type SavedGpxTrack } from '../src/gpxelev';
 import { SlopeTrail } from '../src/slope';
 
 const PROJ = new LocalProjection(6.0303, 45.0553);
@@ -513,6 +514,100 @@ function checkJunctionStep(): void {
   console.log('raccords de chaussée : OK (aucun ressaut de plus de 5 cm sur 1,2 km de côte)');
 }
 
+// ---------------------------------------------------------------------------
+// A GPX trace replaces the DEM on the road it follows
+// ---------------------------------------------------------------------------
+
+/** A road level follows the GPX altitudes, and the grade shown with them. */
+function checkGpxProfile(): void {
+  const DEM_GRADE = 3;
+  const GPX_GRADE = 12;
+  const dem = (_x: number, z: number) => 100 + (DEM_GRADE / 100) * z;
+  const points = [0, 100, 200, 300, 400, 500, 600].map((z) => {
+    const geo = PROJ.toGeo(0, z);
+    return [geo.lon, geo.lat, 100 + (GPX_GRADE / 100) * z] as [number, number, number];
+  });
+  const track: SavedGpxTrack = { name: 'Montée GPX', points };
+  const elev = new GpxElevation([track], PROJ, (lon, lat) => {
+    const p = PROJ.toWorld(lon, lat);
+    return dem(p.x, p.z);
+  });
+
+  const shelfWithGpx = (withGpx: boolean, tag?: string) => {
+    const way = straightWay(500, 600, 100);
+    if (tag) way[0].tags.incline = tag;
+    const graph = RoadGraph.build(way, PROJ);
+    const hf = fieldOf(dem);
+    const layer = new RoadLayer();
+    void layer.build(graph, hf, undefined, false, withGpx ? elev : null);
+    let off = 0;
+    for (let z = 20; z <= 580; z += 2) {
+      const h = hf.at(0, z);
+      if (h === null) throw new Error('altitudes GPX : hauteur inconnue');
+      off = Math.max(off, Math.abs(h - (100 + (GPX_GRADE / 100) * z)));
+    }
+    const grades = shownGrades(graph, hf);
+    layer.destroy();
+    if (grades.length < 20) throw new Error(`altitudes GPX : ${grades.length} mesures seulement`);
+    return { off, grade: grades.reduce((a, b) => a + b, 0) / grades.length };
+  };
+
+  // With the trace: the road and the HUD follow the file, not the 3 % DEM.
+  const traced = shelfWithGpx(true);
+  if (traced.off > 1) {
+    throw new Error(
+      `altitudes GPX : la chaussée reste à ${traced.off.toFixed(1)} m des altitudes du fichier`,
+    );
+  }
+  if (Math.abs(traced.grade - GPX_GRADE) > 1.5) {
+    throw new Error(
+      `altitudes GPX : ${traced.grade.toFixed(1)} % affichés au lieu des ${GPX_GRADE} % du fichier`,
+    );
+  }
+  // Without the trace the same road keeps the DEM's 3 %.
+  const plain = shelfWithGpx(false);
+  if (Math.abs(plain.grade - DEM_GRADE) > 1.5) {
+    throw new Error(
+      `altitudes GPX : sans GPX, ${plain.grade.toFixed(1)} % affichés au lieu des ${DEM_GRADE} % du MNT`,
+    );
+  }
+  // An OSM incline tag does not lay its ramp over the GPX altitudes.
+  const tagged = shelfWithGpx(true, '5%');
+  if (Math.abs(tagged.grade - GPX_GRADE) > 1.5 || tagged.off > 1) {
+    throw new Error(
+      `altitudes GPX : le tag incline a repris le dessus (${tagged.grade.toFixed(1)} % affichés, ` +
+        `chaussée à ${tagged.off.toFixed(1)} m du fichier)`,
+    );
+  }
+
+  // The land around the trace takes the GPX datum too: 30 m from the road the
+  // ground follows the same climb instead of the DEM 27 m below it, and far
+  // away it keeps the DEM.
+  const way = straightWay(500, 600, 100);
+  const graph = RoadGraph.build(way, PROJ);
+  const hf = fieldOf(dem);
+  hf.setGpxElevation(elev);
+  const layer = new RoadLayer();
+  void layer.build(graph, hf, undefined, false, elev);
+  const near = hf.groundAt(30, 300);
+  const far = hf.groundAt(500, 300);
+  layer.destroy();
+  const expected = 100 + (GPX_GRADE / 100) * 300;
+  if (near === null || Math.abs(near - expected) > 0.5) {
+    throw new Error(
+      `altitudes GPX : le terrain à 30 m de la route reste à ${String(near)} m au lieu de ${expected} m`,
+    );
+  }
+  if (far === null || Math.abs(far - dem(500, 300)) > 0.05) {
+    throw new Error(`altitudes GPX : le terrain lointain a été déplacé (${String(far)} m)`);
+  }
+
+  console.log(
+    `altitudes GPX : OK (chaussée et pente à ${traced.grade.toFixed(1)} % d’après le fichier ` +
+      `contre ${plain.grade.toFixed(1)} % sur le MNT, terrain voisin au datum du GPX, tag incline ignoré)`,
+  );
+}
+
 export function runGradeChecks(): void {
   checkInclineTag();
   checkTrail();
@@ -522,5 +617,6 @@ export function runGradeChecks(): void {
   checkTagPlausibility();
   checkTagDrop();
   checkJunctionStep();
+  checkGpxProfile();
   console.log('pente et devers : ok');
 }

@@ -4,7 +4,8 @@
 import * as THREE from 'three';
 import { HeightField, RoadShelf } from './height';
 import { ROAD_EDGE, RoadGraph, GraphEdge } from './graph';
-import { WorldPoint } from './geo';
+import { bearingXZ, WorldPoint } from './geo';
+import { GpxElevation } from './gpxelev';
 import { resamplePolyline } from './polyline';
 
 /**
@@ -57,7 +58,7 @@ export class RoadLayer {
    * read the road shelf, not the raw DEM, or the deck meets the approach with a
    * step. `build(..., true)` then draws on the shelves and decks already set.
    */
-  plan(graph: RoadGraph, hf: HeightField): void {
+  plan(graph: RoadGraph, hf: HeightField, elev?: GpxElevation | null): void {
     // First pass: read every edge once, then cut each road's own level into the
     // terrain. The ribbons are drawn on that shelf, so the carriageway is level
     // across and the hillside follows the road cut instead of crossing it.
@@ -66,7 +67,7 @@ export class RoadLayer {
     // an id and must not be used as one.
     const profiles = new Map<number, EdgeProfile>();
     for (const edge of graph.edges) {
-      const profile = profileOf(edge, hf);
+      const profile = profileOf(edge, hf, elev);
       if (profile) profiles.set(edge.id, profile);
     }
     const shelves: RoadShelf[] = [];
@@ -95,9 +96,10 @@ export class RoadLayer {
     hf: HeightField,
     breathe?: () => Promise<void>,
     planned = false,
+    elev?: GpxElevation | null,
   ): Promise<void> {
     this.dispose();
-    if (!planned) this.plan(graph, hf);
+    if (!planned) this.plan(graph, hf, elev);
     const positions: number[] = [];
     const colors: number[] = [];
     const indices: number[] = [];
@@ -247,24 +249,43 @@ const SHELF_SMOOTHING = 15;
 interface EdgeProfile {
   pts: WorldPoint[];
   raw: number[];
+  /** Stations whose height came from a saved GPX trace running along the edge. */
+  gpx: number;
 }
 
 /**
  * Resample an edge every 3 m and read the DEM along it. Null when it is a
  * bridge (it keeps its deck: a shelf would lift the valley underneath) or when
- * the DEM is not there yet (the next rebuild cuts its shelf).
+ * the DEM is not there yet (the next rebuild cuts its shelf). Where a saved
+ * GPX trace runs along the road, its altitude replaces the DEM at that station.
  */
-function profileOf(edge: GraphEdge, hf: HeightField): EdgeProfile | null {
+function profileOf(
+  edge: GraphEdge,
+  hf: HeightField,
+  elev?: GpxElevation | null,
+): EdgeProfile | null {
   if (edge.bridge) return null;
   const pts = resamplePolyline(edge.pts, 3);
   if (pts.length < 2) return null;
   const raw: number[] = [];
-  for (const p of pts) {
+  let gpx = 0;
+  for (let i = 0; i < pts.length; i++) {
+    const p = pts[i];
     const h = hf.rawGroundAt(p.x, p.z);
     if (h === null) return null;
-    raw.push(h);
+    let level = h;
+    if (elev && elev.size > 0) {
+      const prev = pts[Math.max(0, i - 1)];
+      const next = pts[Math.min(pts.length - 1, i + 1)];
+      const fromGpx = elev.at(p.x, p.z, bearingXZ(next.x - prev.x, next.z - prev.z));
+      if (fromGpx !== null) {
+        level = fromGpx;
+        gpx++;
+      }
+    }
+    raw.push(level);
   }
-  return { pts, raw };
+  return { pts, raw, gpx };
 }
 
 /**
@@ -486,6 +507,18 @@ function planRamps(graph: RoadGraph, profiles: Map<number, EdgeProfile>): Map<nu
     if (!whole || ids.length === 0) continue;
     const incline = graph.edges[ids[0]].incline;
     if (incline === null || Math.abs(incline) < RAMP_MIN_PERCENT) continue;
+
+    // A GPX trace is the road itself, measured wheel by wheel: where it covers
+    // most of the way, its altitudes beat an OSM `incline` tag, so the
+    // synthetic straight ramp is not laid over them.
+    let stations = 0;
+    let fromGpx = 0;
+    for (const id of ids) {
+      const profile = profiles.get(id)!;
+      stations += profile.pts.length;
+      fromGpx += profile.gpx;
+    }
+    if (stations > 0 && fromGpx / stations >= 0.5) continue;
 
     // The chain, station after station. Consecutive edges share their joint
     // station, so each one starts on the last of the one before it.

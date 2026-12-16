@@ -120,10 +120,16 @@ export function gpxFileName(time: number): string {
 
 // ------------------------------------------------------------------ import
 
+/** One point of an imported track, with its altitude when the file has one. */
+export interface GpxTrackPoint extends GeoPoint {
+  /** Altitude above sea level in metres; null when the file gives none. */
+  ele: number | null;
+}
+
 /** A trace read from a GPX file: what the cyclist will follow. */
 export interface GpxRoute {
   name: string;
-  points: GeoPoint[];
+  points: GpxTrackPoint[];
 }
 
 /** Kept for guidance only: denser fixes bring nothing to a junction choice. */
@@ -159,9 +165,10 @@ function decodeXml(text: string): string {
 
 /**
  * Read a GPX 1.0/1.1 file: `trkpt` (recorded track) first, `rtept` (route), and
- * `wpt` (waypoints) as a last resort. Elevation and time are ignored: the ride
- * takes its altitude from the terrain and its time from the phone. Throws when
- * the file holds no usable trace instead of pretending it loaded.
+ * `wpt` (waypoints) as a last resort. Each point keeps its `ele` when the file
+ * gives one: the roads it follows then take their altitude from the file.
+ * Time is ignored: the ride keeps the phone's clock. Throws when the file
+ * holds no usable trace instead of pretending it loaded.
  */
 export function parseGpx(xml: string): GpxRoute {
   const trkName = /<trk\b[^>]*>[\s\S]*?<name>([\s\S]*?)<\/name>/i.exec(xml);
@@ -169,20 +176,30 @@ export function parseGpx(xml: string): GpxRoute {
   const rawName = decodeXml((trkName?.[1] ?? metaName?.[1] ?? '').trim());
   const name = rawName.length > 0 ? rawName : 'Parcours GPX';
 
-  const track: GeoPoint[] = [];
-  const waypoints: GeoPoint[] = [];
-  const tag = /<(trkpt|rtept|wpt)\b([^>]*)>/gi;
+  const track: GpxTrackPoint[] = [];
+  const waypoints: GpxTrackPoint[] = [];
+  const tag = /<(trkpt|rtept|wpt)\b([^>]*?)(?:\/>|>([\s\S]*?)<\/\1\s*>)/gi;
   let match: RegExpExecArray | null;
   while ((match = tag.exec(xml)) !== null) {
     const lat = readCoord(match[2], 'lat');
     const lon = readCoord(match[2], 'lon');
     if (lat === null || lon === null) continue;
     if (Math.abs(lat) > 90 || Math.abs(lon) > 180) continue;
+    // Elevation is optional: a track without `ele` keeps null and the ride
+    // falls back to the terrain. Absurd values are ignored like bad fixes.
+    const eleMatch = match[3]
+      ? /<ele\b[^>]*>\s*([-+0-9.eE]+)\s*<\/ele>/i.exec(match[3])
+      : null;
+    const rawEle = eleMatch ? Number.parseFloat(eleMatch[1]) : null;
+    const ele =
+      rawEle !== null && Number.isFinite(rawEle) && rawEle >= -500 && rawEle <= 9000
+        ? rawEle
+        : null;
     const target = match[1].toLowerCase() === 'wpt' ? waypoints : track;
     const previous = target[target.length - 1];
     // A paused GPS writes the same fix several times: keep one.
     if (previous && haversine(previous, { lon, lat }) < 1) continue;
-    target.push({ lon, lat });
+    target.push({ lon, lat, ele });
     if (target.length > MAX_ROUTE_POINTS) break;
   }
 

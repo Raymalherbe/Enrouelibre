@@ -4,6 +4,7 @@
 import { BridgeDeck, deckHeightAt, RoadRamp } from './decks';
 import { ElevationService } from './elevation';
 import { GeoPoint, LocalProjection, WorldPoint, bearingXZ } from './geo';
+import type { GpxElevation } from './gpxelev';
 
 /** Spatial cell of the bridge-deck lookup, in metres. */
 const DECK_CELL = 48;
@@ -83,11 +84,20 @@ export class HeightField {
   private rampCells = new Map<string, number[]>();
   private riverSegments: RiverSegment[] = [];
   private riverCells = new Map<string, number[]>();
+  private gpxElev: GpxElevation | null = null;
 
   constructor(
     private elev: ElevationService,
     private proj: LocalProjection,
   ) {}
+
+  /**
+   * Saved GPX traces: the road shelves take their altitudes, and the land
+   * around them takes the GPX datum so the road does not sit in a trench.
+   */
+  setGpxElevation(elev: GpxElevation | null): void {
+    this.gpxElev = elev;
+  }
 
   /**
    * Register the bridge decks. The ground stays the DEM: buildings and water
@@ -302,8 +312,7 @@ export class HeightField {
    * follows the road cut instead of crossing the carriageway.
    */
   groundAt(x: number, z: number): number | null {
-    const geo = this.proj.toGeo(x, z);
-    let h = this.elev.sample(geo.lon, geo.lat);
+    let h = this.demAt(x, z);
     if (h === null) return null;
     if (this.riverSegments.length > 0) h = this.carveRiver(x, z, h);
     const shelf = this.shelves.length > 0 ? this.shelfAt(x, z) : null;
@@ -439,10 +448,17 @@ export class HeightField {
     return Math.min(h, target);
   }
 
-  /** The DEM alone: no deck, no road shelf. Used to plan the shelf itself. */
+  /** The DEM alone (plus the GPX datum near a saved trace): no deck, no shelf. */
   rawGroundAt(x: number, z: number): number | null {
+    return this.demAt(x, z);
+  }
+
+  /** DEM height, shifted near a saved GPX trace to the GPX altitude datum. */
+  private demAt(x: number, z: number): number | null {
     const geo = this.proj.toGeo(x, z);
-    return this.elev.sample(geo.lon, geo.lat);
+    const h = this.elev.sample(geo.lon, geo.lat);
+    if (h === null) return null;
+    return h + (this.gpxElev?.datumAt(x, z) ?? 0);
   }
 
   /** Road level and its weight (1 on the carriageway, 0 off the apron). */

@@ -2,6 +2,7 @@
 // choice that makes the cyclist follow it.
 
 import { parseGpx, routeLength } from '../src/gpx';
+import { GpxElevation, trackWithElevation } from '../src/gpxelev';
 import { LocalProjection } from '../src/geo';
 import { RoadGraph } from '../src/graph';
 import { RouteGuide } from '../src/guide';
@@ -57,12 +58,58 @@ export function runRouteChecks(): void {
   if (Math.abs(length - 11.1) > 0.6) {
     throw new Error(`GPX importé : longueur ${length.toFixed(1)} m au lieu de ~11,1 m`);
   }
+  if (parsed.points[0].ele !== 112.4 || parsed.points[1].ele !== 113.2) {
+    throw new Error(
+      `GPX importé : altitudes lues ${String(parsed.points[0].ele)} et ` +
+        `${String(parsed.points[1].ele)} au lieu de 112,4 et 113,2`,
+    );
+  }
 
   const route = parseGpx(
     '<gpx><rte><rtept lat="45.055" lon="6.03"/><rtept lat="45.056" lon="6.03"/></rte></gpx>',
   );
   if (route.points.length !== 2) {
     throw new Error('GPX importé : une route (rtept) doit aussi être lue');
+  }
+  if (route.points[0].ele !== null || route.points[1].ele !== null) {
+    throw new Error('GPX importé : un point sans <ele> doit garder une altitude nulle');
+  }
+
+  // --- GPX altitudes ---------------------------------------------------------
+  const track = trackWithElevation(parsed);
+  if (!track || track.points.length !== 2) {
+    throw new Error('altitudes GPX : les altitudes du fichier ne sont pas retenues');
+  }
+  if (track.points[0][2] !== 112.4 || track.points[1][2] !== 113.2) {
+    throw new Error('altitudes GPX : valeurs d’altitude perdues');
+  }
+  if (trackWithElevation(route) !== null) {
+    throw new Error('altitudes GPX : une trace sans altitude ne doit rien imposer');
+  }
+  // A 12 % climb exactly along the road, going north from the origin.
+  const origin = PROJ.toGeo(0, 0);
+  const top = PROJ.toGeo(0, -100);
+  const elev = new GpxElevation(
+    [
+      {
+        name: 'Rampe',
+        points: [
+          [origin.lon, origin.lat, 100],
+          [top.lon, top.lat, 112],
+        ],
+      },
+    ],
+    PROJ,
+  );
+  const mid = elev.at(0, -50, 0);
+  if (mid === null || Math.abs(mid - 106) > 0.05) {
+    throw new Error(`altitudes GPX : ${String(mid)} m au milieu au lieu de 106 m`);
+  }
+  if (elev.at(0, -50, 90) !== null) {
+    throw new Error('altitudes GPX : une trace perpendiculaire a été prise pour la route');
+  }
+  if (elev.at(30, -50, 0) !== null) {
+    throw new Error('altitudes GPX : une route à 30 m de la trace est prise pour elle');
   }
   let refused = false;
   try {
@@ -155,7 +202,7 @@ export function runRouteChecks(): void {
   }
 
   console.log(
-    'parcours GPX : OK (nom, doublons, rtept, fichier vide refusé, carrefour nord/sud, ' +
+    'parcours GPX : OK (nom, doublons, rtept, altitudes, fichier vide refusé, carrefour nord/sud, ' +
       'hors trace, détour puis retour sur la trace, fin)',
   );
 }

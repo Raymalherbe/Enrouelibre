@@ -242,6 +242,8 @@ export interface UiHandlers {
   onExportGpx(): void;
   onRouteFile(file: File): void;
   onClearRoute(): void;
+  /** Forget the GPX altitudes kept on the phone. */
+  onClearGpxAlt(): void;
   onFullscreen(): void;
   onTrainer(): void;
   onVoice(on: boolean): void;
@@ -569,6 +571,7 @@ export class Ui {
       gpxFile.value = '';
     });
     must('btn-route-clear').addEventListener('click', () => this.handlers.onClearRoute());
+    must('btn-gpx-alt-clear').addEventListener('click', () => this.handlers.onClearGpxAlt());
 
     const updateRadius = () => {
       const metres = Number(this.slRadius.value);
@@ -1764,6 +1767,14 @@ export class Ui {
       text ?? 'Aucun parcours chargé : chaque carrefour te propose ses directions.';
     this.gpxRoute.classList.toggle('loaded', text !== null);
     must('btn-route-clear').classList.toggle('hidden', text === null);
+  }
+
+  /** Saved GPX altitudes and their forget button; hidden when none is kept. */
+  setGpxAltInfo(text: string | null): void {
+    const info = must('gpx-saved');
+    info.textContent = text ?? '';
+    info.classList.toggle('hidden', text === null);
+    must('btn-gpx-alt-clear').classList.toggle('hidden', text === null);
   }
 
   setVoiceEnabled(on: boolean): void {
