@@ -12,7 +12,7 @@ import { HeightField } from './height';
 import { LandCover } from './landcover';
 import { LandmarkLayer } from './landmarks';
 import { ColInfo } from './cols';
-import { ColLayer } from './colview';
+import { Block, ColLayer } from './colview';
 import { clamp, LocalProjection } from './geo';
 import { RoadGraph } from './graph';
 import { BridgeLayer } from './bridges';
@@ -76,6 +76,7 @@ interface WorldRefs {
   hf: HeightField;
   land: LandCover;
   quality: QualityPreset;
+  blocks: Block[];
 }
 
 const ARROWS: Record<string, string> = {
@@ -370,15 +371,36 @@ export class Scene3D {
     // The two Paris monuments stand at their real coordinates; they are built
     // only when the loaded region reaches them.
     this.landmarks.build(hf, proj, world.radius);
+    // The building walls in world metres: the col signs keep clear of them.
+    const blocks: Block[] = [];
+    for (const way of world.buildings) {
+      const pts = way.coords.map((c) => proj.toWorld(c.lon, c.lat));
+      if (pts.length < 3) continue;
+      const a = pts[0];
+      const b = pts[pts.length - 1];
+      if (a.x === b.x && a.z === b.z) pts.pop();
+      if (pts.length < 3) continue;
+      let minX = Infinity;
+      let maxX = -Infinity;
+      let minZ = Infinity;
+      let maxZ = -Infinity;
+      for (const p of pts) {
+        if (p.x < minX) minX = p.x;
+        if (p.x > maxX) maxX = p.x;
+        if (p.z < minZ) minZ = p.z;
+        if (p.z > maxZ) maxZ = p.z;
+      }
+      blocks.push({ pts, minX, maxX, minZ, maxZ });
+    }
     // Pass panels, kilometre signs, posts and rails of the nearest col.
     this.colRadius = world.radius;
-    this.cols.build(hf, proj, world.radius, this.colData);
+    this.cols.build(hf, proj, world.radius, this.colData, blocks);
     this.colShown = this.colData;
     // The real massifs around the region: the near mesh stopped at its edge,
     // which made every mountain a smooth, cut-off hillside.
     this.distant.build(hf, proj, land, seaMask);
 
-    this.world = { graph, proj, hf, land, quality };
+    this.world = { graph, proj, hf, land, quality, blocks };
     this.renderer.shadowMap.enabled = quality.shadows;
     this.sun.castShadow = quality.shadows;
     // The new terrain and trees take the season back: a region change must not
@@ -470,7 +492,7 @@ export class Scene3D {
   setCols(cols: ColInfo[]): void {
     this.colData = cols;
     if (!this.world || this.colShown === cols) return;
-    this.cols.build(this.world.hf, this.world.proj, this.colRadius, cols);
+    this.cols.build(this.world.hf, this.world.proj, this.colRadius, cols, this.world.blocks);
     this.colShown = cols;
   }
 

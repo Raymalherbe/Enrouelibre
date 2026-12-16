@@ -29,6 +29,22 @@ const KM_H = 0.72;
 const START_D = 20;
 /** Furthest the foot panel looks up the climb for a clear roadside, in metres. */
 const FOOT_SCAN = 150;
+/** A built-up foot has no bank that falls away: the panel waits for the first
+ * open verge past the junction signs, at least this far from the foot. */
+const FOOT_CLEAR = 40;
+/** Free space kept around the foot panel, clear of the building walls. */
+const FOOT_ROOM = 2.0;
+/** Free space kept around a post, clear of the building walls. */
+const BORNE_ROOM = 0.6;
+
+/** A building footprint in world metres, with its bounding box. */
+export interface Block {
+  pts: { x: number; z: number }[];
+  minX: number;
+  maxX: number;
+  minZ: number;
+  maxZ: number;
+}
 
 interface SignPos {
   x: number;
@@ -416,6 +432,7 @@ export class ColLayer {
   private hf: HeightField | null = null;
   private proj: LocalProjection | null = null;
   private radius = 0;
+  private blocks: Block[] = [];
 
   constructor() {
     this.group.name = 'cols';
@@ -430,11 +447,12 @@ export class ColLayer {
     this.group.clear();
   }
 
-  build(hf: HeightField, proj: LocalProjection, radius: number, cols: ColInfo[]): void {
+  build(hf: HeightField, proj: LocalProjection, radius: number, cols: ColInfo[], blocks: Block[] = []): void {
     this.clear();
     this.hf = hf;
     this.proj = proj;
     this.radius = radius;
+    this.blocks = blocks;
     if (cols.length === 0) return;
     const railPos: number[] = [];
     const railCol: number[] = [];
@@ -599,6 +617,7 @@ export class ColLayer {
         prevRail = null;
         if (p.d - lastBorne >= 49) {
           lastBorne = p.d;
+          if (this.blocked(ex, ez, BORNE_ROOM)) continue;
           addBox(bornePos, borneCol, ex, ez, 1, 0, 0.13, 0.13, ey - 0.15, ey + 0.95, WHITE);
           addBox(bornePos, borneCol, ex, ez, 1, 0, 0.16, 0.16, ey + 0.95, ey + 1.16, RED);
         }
@@ -651,26 +670,74 @@ export class ColLayer {
     addBox(positions, colors, x, z, 1, 0, 0.09, 0.09, y - 0.25, y + top, DARK_STEEL);
   }
 
+  /** True when the point or the space around it falls inside a building. */
+  private blocked(x: number, z: number, room: number): boolean {
+    const r2 = room * room;
+    for (const b of this.blocks) {
+      if (x < b.minX - room || x > b.maxX + room || z < b.minZ - room || z > b.maxZ + room) continue;
+      const pts = b.pts;
+      let inside = false;
+      let best = r2;
+      for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
+        const a = pts[i];
+        const c = pts[j];
+        if (a.z > z !== c.z > z && x < ((c.x - a.x) * (z - a.z)) / (c.z - a.z) + a.x) inside = !inside;
+        const dx = c.x - a.x;
+        const dz = c.z - a.z;
+        const t = Math.max(0, Math.min(1, ((x - a.x) * dx + (z - a.z) * dz) / (dx * dx + dz * dz || 1)));
+        const px = a.x + t * dx - x;
+        const pz = a.z + t * dz - z;
+        const d2 = px * px + pz * pz;
+        if (d2 < best) best = d2;
+      }
+      if (inside || best < r2) return true;
+    }
+    return false;
+  }
+
+  /** True when the verge stays clear of buildings just before and after d. */
+  private openRun(side: ColSide, d: number): boolean {
+    const off = side.halfWidth + ROAD_EDGE + 1.0;
+    for (const gap of [-8, 8]) {
+      if (gap < 0 && d + gap < START_D) continue;
+      const p = this.at(side, d + gap);
+      if (!p) continue;
+      if (this.blocked(p.x - p.dz * off, p.z + p.dx * off, FOOT_ROOM)) return false;
+    }
+    return true;
+  }
+
   /**
    * Foot panel position: at the foot, or the first point up the climb where
    * the ground beyond the panel falls away. A road cut into the slope can
    * leave a high bank right at the foot, with the panel hidden behind it.
+   * In a village the road has no bank to fall away: the panel stands on the
+   * first open verge past the junction signs, clear of the house walls so
+   * the rider sees it from far enough.
    */
   private footSpot(side: ColSide): SignPos | null {
     const off = side.halfWidth + ROAD_EDGE + 1.0;
     const last = Math.min(FOOT_SCAN, side.length * 0.05);
+    let clear: SignPos | null = null;
     for (let d = START_D; d <= last; d += 4) {
       const pos = this.at(side, d);
       if (!pos) break;
-      const base = this.ground(pos.x - pos.dz * off, pos.z + pos.dx * off, pos.ele);
+      const px = pos.x - pos.dz * off;
+      const pz = pos.z + pos.dx * off;
+      if (this.blocked(px, pz, FOOT_ROOM)) continue;
+      const base = this.ground(px, pz, pos.ele);
       const back = this.ground(
         pos.x - pos.dz * (off + 5),
         pos.z + pos.dx * (off + 5),
         pos.ele,
       );
       if (back <= base - 0.3) return pos;
+      if (d >= FOOT_CLEAR) {
+        if (this.openRun(side, d)) return pos;
+        if (!clear) clear = pos;
+      }
     }
-    return this.at(side, START_D);
+    return clear ?? this.at(side, START_D);
   }
 
   /** Group on the outer edge of the climb, facing the rider coming up. */

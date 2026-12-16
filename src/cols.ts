@@ -104,6 +104,10 @@ const RIDEABLE = /^(trunk|primary|secondary|tertiary|unclassified|residential|ro
 const MAX_SIDE = 22_000;
 /** Passes farther than this from the rider are ignored, in metres. */
 const NEAR_RADIUS = 22_000;
+/** A climb whose road passes this close to the rider is one of his cols. */
+const NEAR_SIDE = 1600;
+/** Most passes read before giving up the search. */
+const MAX_TRIED = 7;
 /** A rise above the lowest point seen that ends the climb at the valley floor. */
 const FOOT_RISE = 20;
 /** Road squares read around the saddle and around each frontier, in metres. */
@@ -445,6 +449,15 @@ async function walkSide(
   return pts;
 }
 
+/** True when the road of a climb passes near the point, in metres. */
+function sideNear(side: ColSide, at: GeoPoint): boolean {
+  const pts = side.points;
+  for (let i = 0; i < pts.length; i += 2) {
+    if (haversine(at, pts[i]) <= NEAR_SIDE) return true;
+  }
+  return pts.length > 0 && haversine(at, pts[pts.length - 1]) <= NEAR_SIDE;
+}
+
 export class ColService {
   private passCells = new Map<string, { at: number; passes: PassNode[] }>();
   private climbs = new Map<number, ColInfo | null>();
@@ -468,13 +481,30 @@ export class ColService {
       .filter((x) => x.dist <= NEAR_RADIUS && x.p.ele !== null)
       .sort((a, b) => a.dist - b.dist);
     const cols: ColInfo[] = [];
+    const seen = new Set<number>();
+    const isNear = (col: ColInfo): boolean => col.sides.some((s) => sideNear(s, center));
+    // Stored climbs first: no network, and the road of a climb can pass through
+    // the region while its pass stays far away as the crow flies. A valley
+    // holds many small passes: the nearest ones are not the rider's cols.
+    for (const { p } of sorted) {
+      const stored = this.loadStored(p.id);
+      if (!stored) continue;
+      this.climbs.set(p.id, stored);
+      if (isNear(stored)) {
+        cols.push(stored);
+        seen.add(p.id);
+      }
+    }
+    if (cols.length > 0) onUpdate?.([...cols]);
     let tried = 0;
     for (const { p } of sorted) {
-      if (cols.length >= 3 || tried >= 7) break;
+      if (cols.length >= 3 || tried >= MAX_TRIED) break;
+      if (seen.has(p.id)) continue;
       tried++;
       const col = await this.climb(p);
       if (!col) continue;
       cols.push(col);
+      seen.add(p.id);
       onUpdate?.([...cols]);
     }
     const key = cols.map((c) => c.id).join(',');
