@@ -835,7 +835,8 @@ button.mini {
   color: var(--dim);
 }
 
-.route-pick input[type='file'] {
+.route-pick input[type='file'],
+.route-pick select {
   width: 100%;
   min-height: 44px;
   padding: 8px;
@@ -844,6 +845,11 @@ button.mini {
   background: rgba(255, 255, 255, 0.06);
   border: 1px solid var(--panel-b);
   border-radius: 12px;
+}
+
+.route-pick select {
+  padding: 8px 10px;
+  font-family: inherit;
 }
 
 .route-pick input[type='file']::file-selector-button {

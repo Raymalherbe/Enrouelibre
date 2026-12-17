@@ -1,6 +1,7 @@
 // All DOM wiring: start screen, HUD stats, simulation bar, junction choice,
 // settings panel. The engine talks to the UI only through this class.
 
+import { COL_ROUTES } from './colroutes';
 import { QualityPreset } from './config';
 import { DirectionOption } from './graph';
 import { Telemetry } from './physics';
@@ -241,6 +242,8 @@ export interface UiHandlers {
   onBocage(on: boolean): void;
   onExportGpx(): void;
   onRouteFile(file: File): void;
+  /** Built-in GPX route of a well-known col, by file name. */
+  onColRoute(file: string): void;
   onClearRoute(): void;
   /** Forget the GPX altitudes kept on the phone. */
   onClearGpxAlt(): void;
@@ -569,6 +572,20 @@ export class Ui {
       this.handlers.onRouteFile(file);
       // Allow choosing the same file again after a failed import.
       gpxFile.value = '';
+    });
+    const colSelect = must<HTMLSelectElement>('gpx-cols');
+    for (const col of COL_ROUTES) {
+      const option = document.createElement('option');
+      option.value = col.file;
+      option.textContent = col.label;
+      colSelect.append(option);
+    }
+    colSelect.addEventListener('change', () => {
+      const file = colSelect.value;
+      if (!file) return;
+      this.handlers.onColRoute(file);
+      // The same col can be chosen again after it was loaded.
+      colSelect.value = '';
     });
     must('btn-route-clear').addEventListener('click', () => this.handlers.onClearRoute());
     must('btn-gpx-alt-clear').addEventListener('click', () => this.handlers.onClearGpxAlt());

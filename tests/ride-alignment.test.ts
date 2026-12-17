@@ -40,6 +40,7 @@ import { runLeanChecks } from './lean-check';
 import { runFacadeChecks } from './facade-check';
 import { runHedgeChecks } from './hedge-check';
 import { runRoofChecks } from './roof-check';
+import { runColRouteChecks } from './colroutes-check';
 import { waterHalfWidth } from '../src/water';
 import { SEA_LEVEL, SeaMask } from '../src/seamask';
 
@@ -1531,6 +1532,7 @@ runLeanChecks();
 runHedgeChecks();
 runFacadeChecks();
 runRoofChecks();
+runColRouteChecks();
 
 // A 90° corner drawn as a single OSM vertex makes the tangent jump in one
 // frame, so a couple of frames of lag is unavoidable there. What must never

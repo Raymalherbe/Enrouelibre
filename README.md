@@ -43,9 +43,10 @@ alors que le MNT descend de 10 m sous lui).
 
 1. Chercher une ville / un col (Nominatim), cliquer sur la carte, ou « Ma position ».
 2. Régler le **rayon de chargement** (600 m à 2,5 km).
-3. Facultatif : charger un **parcours GPX** (montre, Strava, Komoot…) — la trace est
-   dessinée sur la carte, le départ se place sur son premier point et le cycliste suit
-   la trace aux carrefours.
+3. Facultatif : choisir un **col connu** dans la liste des parcours GPX intégrés
+   (Alpe d'Huez, Mont Ventoux, Tourmalet, Galibier…) ou charger ton propre **parcours
+   GPX** (montre, Strava, Komoot…) — la trace est dessinée sur la carte, le départ se
+   place sur son premier point et le cycliste suit la trace aux carrefours.
 4. Cocher « Inverser le sens de départ » si besoin, puis **Démarrer la balade**.
 
 Les onglets **Paramètres** et **Personnalisation** complètent l'accueil.
@@ -316,6 +317,12 @@ la balade ou quand la page passe en arrière-plan.
   retrouvé » si les consignes sont activées. Elle est dessinée en orange
   (départ vert, arrivée rouge) sur la carte de l'écran de départ comme sur la carte
   2D du roulage, où la partie déjà parcourue reste en vert.
+- **Cols connus en GPX intégrés** : la liste « Cols connus » de l'écran de départ
+  propose les montées des cols les plus réputés, du pied au sommet, avec l'altitude
+  à chaque point (trace sur route réelle, altimétrie IGN RGE ALTI). Les fichiers
+  `.gpx` sont servis avec l'app depuis `public/parcours/` ; choisir un col le charge
+  comme un GPX importé (mêmes pentes, même guidage, mêmes rechargements de zone).
+  Le menu indique pour chacun la longueur et la pente moyenne.
 - **Écran allumé pendant la balade** : le verrou d'écran (`Screen Wake Lock`) est
   repris au départ et à chaque retour dans l'application, avec ou sans parcours GPX,
   pour que le téléphone ne se mette pas en veille en roulant.

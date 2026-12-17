@@ -414,6 +414,7 @@ function boot(): void {
     onBocage: (on) => void setBocage(on),
     onExportGpx: () => exportGpx(),
     onRouteFile: (file) => void loadRouteFile(file),
+    onColRoute: (file) => void loadBuiltinRoute(file),
     onClearRoute: () => clearRoute(),
     onClearGpxAlt: () => forgetSavedGpx(),
     onFullscreen: () => toggleFullscreen(),
@@ -1295,8 +1296,46 @@ function toggleFullscreen(): void {
 
 /** Read a GPX file chosen on the start screen: it becomes the track to follow. */
 async function loadRouteFile(file: File): Promise<void> {
+  let xml: string;
   try {
-    const parsed = parseGpx(await file.text());
+    xml = await file.text();
+  } catch (error) {
+    routeFailed(error);
+    return;
+  }
+  await loadRouteText(xml);
+}
+
+/** Load one of the built-in col routes served with the app. */
+async function loadBuiltinRoute(file: string): Promise<void> {
+  ui.setStartBusy('Lecture du parcours GPX…');
+  try {
+    const res = await fetch(`${import.meta.env.BASE_URL}parcours/${file}`);
+    if (!res.ok) throw new Error(`fichier introuvable (${res.status})`);
+    await loadRouteText(await res.text());
+  } catch (error) {
+    routeFailed(error);
+  } finally {
+    ui.setStartBusy(null);
+  }
+}
+
+/** The import failed: nothing is followed and the rider is told why. */
+function routeFailed(error: unknown): void {
+  route = null;
+  guide = null;
+  ui.setRouteInfo(null);
+  pickerMap?.clearRoute();
+  ui.toast(
+    `GPX non chargé : ${error instanceof Error ? error.message : String(error)}`,
+    6000,
+  );
+}
+
+/** Read GPX text from an imported file or a built-in col route. */
+async function loadRouteText(xml: string): Promise<void> {
+  try {
+    const parsed = parseGpx(xml);
     route = parsed;
     guide = null;
     guideEnded = false;
@@ -1333,14 +1372,7 @@ async function loadRouteFile(file: File): Promise<void> {
       3200,
     );
   } catch (error) {
-    route = null;
-    guide = null;
-    ui.setRouteInfo(null);
-    pickerMap?.clearRoute();
-    ui.toast(
-      `GPX non chargé : ${error instanceof Error ? error.message : String(error)}`,
-      6000,
-    );
+    routeFailed(error);
   }
 }
 
