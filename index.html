@@ -13,8 +13,8 @@
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <link rel="manifest" href="/Enrouelibre/manifest.webmanifest" />
     <link rel="icon" href="/Enrouelibre/icon.svg" type="image/svg+xml" />
-    <script type="module" crossorigin src="/Enrouelibre/assets/index-BYJP8D4U.js"></script>
-    <link rel="stylesheet" crossorigin href="/Enrouelibre/assets/index-daQplxr0.css">
+    <script type="module" crossorigin src="/Enrouelibre/assets/index-DR95Qw5f.js"></script>
+    <link rel="stylesheet" crossorigin href="/Enrouelibre/assets/index-5cWGJXNU.css">
   </head>
   <body>
     <div id="app">
@@ -206,7 +206,11 @@
           </div>
           <p id="pick-info">Touche la carte pour placer le départ.</p>
           <div class="route-pick">
-            <label for="gpx-file">Suivre un parcours GPX <small>(facultatif)</small></label>
+            <label for="gpx-cols">Cols connus <small>(parcours GPX intégrés)</small></label>
+            <select id="gpx-cols">
+              <option value="">Choisir un col…</option>
+            </select>
+            <label for="gpx-file">Ou ton propre parcours GPX <small>(facultatif)</small></label>
             <input id="gpx-file" type="file" accept=".gpx,application/gpx+xml,text/xml" />
           </div>
           <p class="hint" id="gpx-route">
