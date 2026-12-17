@@ -32,7 +32,12 @@ import { inLandmarkFootprint } from './landmarks';
 
 const CELL = 300;
 /** Detail cells built per frame, so a region change never stalls the ride. */
-const CELLS_PER_FRAME = 4;
+const CELLS_PER_FRAME = 2;
+
+/** Hand the frame back so the ride keeps rendering between two slices. */
+function yieldToPage(): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, 0));
+}
 /** Above this height the alpine grass and scree hold no forest. */
 const TREE_LINE = 2100;
 /** Length of a barrier piece attached to one detail cell, in metres. */
@@ -740,7 +745,9 @@ export class DetailLayer {
     // their stones. The scans stay around the start, where the rider looks:
     // a budget spent on the far edge of the region is a budget not seen.
     const reach = Math.min(700, world.radius);
+    let stoneRows = 0;
     for (let z = -reach; z <= reach && freeStones.left > 0; z += 34) {
+      if (breathe && ++stoneRows % 6 === 0) await breathe();
       for (let x = -reach; x <= reach && freeStones.left > 0; x += 34) {
         if (hash(x, z, 117) > 0.2) continue;
         const jx = x + hash(x, z, 119) * 34;
@@ -755,6 +762,7 @@ export class DetailLayer {
     // scan stays around the start, where the climb is in view.
     let vergeStones = 800;
     for (let z = -reach; z <= reach && vergeStones > 0; z += 7) {
+      if (breathe && ++stoneRows % 8 === 0) await breathe();
       for (let x = -reach; x <= reach && vergeStones > 0; x += 7) {
         if (hash(x, z, 131) > 0.25) continue;
         const jx = x + hash(x, z, 133) * 7;
@@ -997,7 +1005,8 @@ export class DetailLayer {
     // the same frame after a swap, freezing the image; they now stream in over
     // the next frames.
     let started = 0;
-    while (this.pending.length > 0 && started < CELLS_PER_FRAME) {
+    // A cell yields between slices: cap how many are in flight at once.
+    while (this.pending.length > 0 && started < CELLS_PER_FRAME && this.building.size < CELLS_PER_FRAME) {
       const key = this.pending.shift()!;
       this.queued.delete(key);
       if (this.cells.has(key) || this.building.has(key) || !needed.has(key)) continue;
@@ -1194,8 +1203,10 @@ export class DetailLayer {
 
     this.addYards(builder, data.yards);
     this.addBuildings(builder, data.buildings, boxes);
+    await yieldToPage();
     this.addWater(water, data.waters, data.rivers);
     this.addBarriers(group, data.barriers, geometries);
+    await yieldToPage();
 
     if (builder.pos.length > 0) {
       const geometry = builder.toGeometry();

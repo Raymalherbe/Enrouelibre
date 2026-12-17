@@ -1,5 +1,5 @@
 // Land cover from OSM tags, used for terrain colouring and vegetation scatter.
-// Polygons are indexed with a bounding box so point tests stay cheap.
+// Polygons are indexed by a grid of cells so point tests stay cheap.
 
 import { LocalProjection, WorldPoint } from './geo';
 import { RawWay } from './osm';
@@ -74,12 +74,39 @@ export function pointInRing(x: number, z: number, ring: WorldPoint[]): boolean {
   return inside;
 }
 
+/** Grid cell of the land cover index, in metres. */
+const COVER_CELL = 256;
+
+function coverKey(cx: number, cz: number): number {
+  return cx * 100003 + cz;
+}
+
 export class LandCover {
   readonly areas: AreaPoly[];
+  private cells = new Map<number, number[]>();
 
   constructor(areas: AreaPoly[]) {
     // Bigger polygons win when they overlap (a forest containing a meadow).
     this.areas = areas.sort((a, b) => b.area - a.area);
+    // Each polygon is listed in the cells its bounding box touches, in the
+    // same order: a point test then reads the few polygons of its cell
+    // instead of walking every wood and meadow of the whole region on each
+    // terrain vertex.
+    for (let i = 0; i < this.areas.length; i++) {
+      const [minX, minZ, maxX, maxZ] = this.areas[i].bbox;
+      const x0 = Math.floor(minX / COVER_CELL);
+      const x1 = Math.floor(maxX / COVER_CELL);
+      const z0 = Math.floor(minZ / COVER_CELL);
+      const z1 = Math.floor(maxZ / COVER_CELL);
+      for (let cx = x0; cx <= x1; cx++) {
+        for (let cz = z0; cz <= z1; cz++) {
+          const key = coverKey(cx, cz);
+          const list = this.cells.get(key);
+          if (list) list.push(i);
+          else this.cells.set(key, [i]);
+        }
+      }
+    }
   }
 
   static build(rawAreas: RawWay[], proj: LocalProjection): LandCover {
@@ -99,7 +126,12 @@ export class LandCover {
 
   /** Surface id at a world position, or -1 when unknown. */
   at(x: number, z: number): number {
-    for (const a of this.areas) {
+    const list = this.cells.get(
+      coverKey(Math.floor(x / COVER_CELL), Math.floor(z / COVER_CELL)),
+    );
+    if (!list) return -1;
+    for (const index of list) {
+      const a = this.areas[index];
       const [minX, minZ, maxX, maxZ] = a.bbox;
       if (x < minX || x > maxX || z < minZ || z > maxZ) continue;
       if (pointInRing(x, z, a.ring)) return a.surface;

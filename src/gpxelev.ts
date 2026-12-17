@@ -231,6 +231,14 @@ function smoothBias(values: readonly number[], arc: readonly number[], window: n
   return out;
 }
 
+/** Metres around the world origin beyond which a trace changes nothing here. */
+const TRACE_REACH = 4000;
+
+/** Pack a grid cell into one number: cheaper than building a string key. */
+function cellKey(cx: number, cz: number): number {
+  return (cx + 4096) * 8192 + (cz + 4096);
+}
+
 /**
  * The saved GPX traces in the world of one ride, ready to give the altitude
  * of a road point. A spatial grid keeps the lookup cheap: only the traces in
@@ -242,16 +250,52 @@ function smoothBias(values: readonly number[], arc: readonly number[], window: n
  */
 export class GpxElevation {
   private segments: Segment[] = [];
-  private cells = new Map<string, number[]>();
+  private cells = new Map<number, number[]>();
   private datumSegments: DatumSegment[] = [];
-  private datumCells = new Map<string, number[]>();
+  private datumCells = new Map<number, number[]>();
 
   constructor(
     tracks: readonly SavedGpxTrack[],
     proj: LocalProjection,
     demAt?: (lon: number, lat: number) => number | null,
   ) {
+    // A quick degree box first: traces kept from other rides can be all over
+    // the country, and projecting every point of every one of them on each
+    // world build added up for nothing.
+    const latPad = TRACE_REACH / 110000;
+    const lonPad = TRACE_REACH / (110000 * Math.max(0.1, Math.cos((proj.lat0 * Math.PI) / 180)));
     for (const track of tracks) {
+      let inBox = false;
+      for (const point of track.points) {
+        if (
+          Math.abs(point[0] - proj.lon0) <= lonPad &&
+          Math.abs(point[1] - proj.lat0) <= latPad
+        ) {
+          inBox = true;
+          break;
+        }
+      }
+      if (!inBox) continue;
+      const world = track.points.map((point) => proj.toWorld(point[0], point[1]));
+      let minX = Infinity;
+      let maxX = -Infinity;
+      let minZ = Infinity;
+      let maxZ = -Infinity;
+      for (const w of world) {
+        if (w.x < minX) minX = w.x;
+        if (w.x > maxX) maxX = w.x;
+        if (w.z < minZ) minZ = w.z;
+        if (w.z > maxZ) maxZ = w.z;
+      }
+      if (
+        maxX < -TRACE_REACH ||
+        minX > TRACE_REACH ||
+        maxZ < -TRACE_REACH ||
+        minZ > TRACE_REACH
+      ) {
+        continue;
+      }
+
       // Altitude gap along the trace: GPX minus DEM, smoothed so the terrain
       // follows the GPX datum without inheriting the DEM's 30 m noise.
       let bias: number[] | null = null;
@@ -272,14 +316,19 @@ export class GpxElevation {
         }
       }
 
-      let previousWorld = proj.toWorld(track.points[0][0], track.points[0][1]);
+      let previousWorld = world[0];
       for (let i = 1; i < track.points.length; i++) {
         const next = track.points[i];
-        const nextWorld = proj.toWorld(next[0], next[1]);
+        const nextWorld = world[i];
         const dx = nextWorld.x - previousWorld.x;
         const dz = nextWorld.z - previousWorld.z;
         const len2 = dx * dx + dz * dz;
-        if (len2 >= 1e-4) {
+        const inside =
+          Math.max(previousWorld.x, nextWorld.x) >= -TRACE_REACH &&
+          Math.min(previousWorld.x, nextWorld.x) <= TRACE_REACH &&
+          Math.max(previousWorld.z, nextWorld.z) >= -TRACE_REACH &&
+          Math.min(previousWorld.z, nextWorld.z) <= TRACE_REACH;
+        if (len2 >= 1e-4 && inside) {
           const index = this.segments.length;
           this.segments.push({
             ax: previousWorld.x,
@@ -319,7 +368,7 @@ export class GpxElevation {
   }
 
   private index(
-    cells: Map<string, number[]>,
+    cells: Map<number, number[]>,
     index: number,
     a: { x: number; z: number },
     b: { x: number; z: number },
@@ -332,7 +381,7 @@ export class GpxElevation {
     const z1 = Math.floor((Math.max(a.z, b.z) + pad) / cell);
     for (let cx = x0; cx <= x1; cx++) {
       for (let cz = z0; cz <= z1; cz++) {
-        const key = `${cx},${cz}`;
+        const key = cellKey(cx, cz);
         const list = cells.get(key);
         if (list) list.push(index);
         else cells.set(key, [index]);
@@ -352,25 +401,28 @@ export class GpxElevation {
    */
   at(x: number, z: number, headingDeg: number): number | null {
     if (this.segments.length === 0) return null;
-    const list = this.cells.get(`${Math.floor(x / CELL)},${Math.floor(z / CELL)}`);
+    const list = this.cells.get(cellKey(Math.floor(x / CELL), Math.floor(z / CELL)));
     if (!list) return null;
-    let best: { ele: number; distance: number } | null = null;
-    for (const index of list) {
-      const segment = this.segments[index];
+    const limit = MATCH_RADIUS * MATCH_RADIUS;
+    let bestD2 = Infinity;
+    let bestEle: number | null = null;
+    for (let k = 0; k < list.length; k++) {
+      const segment = this.segments[list[k]];
+      const ox = x - segment.ax;
+      const oz = z - segment.az;
+      let t = (ox * segment.dx + oz * segment.dz) / segment.len2;
+      t = t < 0 ? 0 : t > 1 ? 1 : t;
+      const ex = ox - segment.dx * t;
+      const ez = oz - segment.dz * t;
+      const d2 = ex * ex + ez * ez;
+      if (d2 > limit || d2 >= bestD2) continue;
       let diff = Math.abs(angleDiffDeg(segment.bearing, headingDeg));
       if (diff > 90) diff = 180 - diff;
       if (diff > MATCH_ANGLE) continue;
-      let t = ((x - segment.ax) * segment.dx + (z - segment.az) * segment.dz) / segment.len2;
-      t = t < 0 ? 0 : t > 1 ? 1 : t;
-      const px = segment.ax + segment.dx * t;
-      const pz = segment.az + segment.dz * t;
-      const distance = Math.hypot(x - px, z - pz);
-      if (distance > MATCH_RADIUS) continue;
-      if (!best || distance < best.distance) {
-        best = { ele: segment.aEle + (segment.bEle - segment.aEle) * t, distance };
-      }
+      bestD2 = d2;
+      bestEle = segment.aEle + (segment.bEle - segment.aEle) * t;
     }
-    return best ? best.ele : null;
+    return bestEle;
   }
 
   /**
@@ -381,30 +433,35 @@ export class GpxElevation {
    */
   datumAt(x: number, z: number): number | null {
     if (this.datumSegments.length === 0) return null;
-    const list = this.datumCells.get(`${Math.floor(x / DATUM_CELL)},${Math.floor(z / DATUM_CELL)}`);
+    const list = this.datumCells.get(
+      cellKey(Math.floor(x / DATUM_CELL), Math.floor(z / DATUM_CELL)),
+    );
     if (!list) return null;
-    let best: { bias: number; distance: number } | null = null;
-    for (const index of list) {
-      const segment = this.datumSegments[index];
-      let t = ((x - segment.ax) * segment.dx + (z - segment.az) * segment.dz) / segment.len2;
+    const limit = DATUM_RADIUS * DATUM_RADIUS;
+    let bestD2 = limit;
+    let bestBias = 0;
+    let found = false;
+    for (let k = 0; k < list.length; k++) {
+      const segment = this.datumSegments[list[k]];
+      const ox = x - segment.ax;
+      const oz = z - segment.az;
+      let t = (ox * segment.dx + oz * segment.dz) / segment.len2;
       t = t < 0 ? 0 : t > 1 ? 1 : t;
-      const px = segment.ax + segment.dx * t;
-      const pz = segment.az + segment.dz * t;
-      const distance = Math.hypot(x - px, z - pz);
-      if (distance >= DATUM_RADIUS) continue;
-      if (!best || distance < best.distance) {
-        best = {
-          bias: segment.aBias + (segment.bBias - segment.aBias) * t,
-          distance,
-        };
-      }
+      const ex = ox - segment.dx * t;
+      const ez = oz - segment.dz * t;
+      const d2 = ex * ex + ez * ez;
+      if (d2 >= bestD2) continue;
+      bestD2 = d2;
+      bestBias = segment.aBias + (segment.bBias - segment.aBias) * t;
+      found = true;
     }
-    if (!best) return null;
+    if (!found) return null;
     let weight = 1;
-    if (best.distance > DATUM_FULL) {
-      const t = (best.distance - DATUM_FULL) / (DATUM_RADIUS - DATUM_FULL);
+    if (bestD2 > DATUM_FULL * DATUM_FULL) {
+      const distance = Math.sqrt(bestD2);
+      const t = (distance - DATUM_FULL) / (DATUM_RADIUS - DATUM_FULL);
       weight = 1 - t * t * (3 - 2 * t);
     }
-    return best.bias * weight;
+    return bestBias * weight;
   }
 }

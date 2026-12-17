@@ -53,6 +53,11 @@ function smoothstep(a: number, b: number, v: number): number {
   return t * t * (3 - 2 * t);
 }
 
+/** Hand the frame back so the ride keeps rendering between two slices. */
+function yieldToPage(): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, 0));
+}
+
 export class DistantRelief {
   readonly group = new THREE.Group();
   private material: THREE.MeshStandardMaterial;
@@ -164,6 +169,9 @@ export class DistantRelief {
     const heights = new Float32Array(n * n);
     const nearHeights = new Uint8Array(n * n);
     let missing = 0;
+    // The whole massif in one go blocked the main thread for a long stretch
+    // right after a world swap: both grid passes hand the frame back in slices.
+    let sliceStart = performance.now();
     for (let iz = 0; iz < n; iz++) {
       const z = -OUTER + iz * STEP;
       for (let ix = 0; ix < n; ix++) {
@@ -187,11 +195,17 @@ export class DistantRelief {
         }
         heights[iz * n + ix] = h;
       }
+      if (iz > 0 && (iz & 15) === 15 && performance.now() - sliceStart > 6) {
+        await yieldToPage();
+        if (id !== this.buildId) return;
+        sliceStart = performance.now();
+      }
     }
     if (missing > n * n * 0.05) return;
 
     const positions = new Float32Array(n * n * 3);
     const colors = new Float32Array(n * n * 3);
+    sliceStart = performance.now();
     for (let iz = 0; iz < n; iz++) {
       const z = -OUTER + iz * STEP;
       for (let ix = 0; ix < n; ix++) {
@@ -226,6 +240,11 @@ export class DistantRelief {
         colors[i * 3] = r;
         colors[i * 3 + 1] = g;
         colors[i * 3 + 2] = b;
+      }
+      if (iz > 0 && (iz & 15) === 15 && performance.now() - sliceStart > 6) {
+        await yieldToPage();
+        if (id !== this.buildId) return;
+        sliceStart = performance.now();
       }
     }
 

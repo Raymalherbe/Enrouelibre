@@ -35,7 +35,12 @@ const SAND: [number, number, number] = [0.78, 0.71, 0.55];
 const WET_SAND: [number, number, number] = [0.55, 0.51, 0.4];
 
 /** Terrain chunks built per frame, so a region change never stalls the ride. */
-const CHUNKS_PER_FRAME = 4;
+const CHUNKS_PER_FRAME = 2;
+
+/** Hand the frame back so the ride keeps rendering between two slices. */
+function yieldToPage(): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, 0));
+}
 
 export class TerrainLayer {
   readonly group = new THREE.Group();
@@ -132,7 +137,9 @@ export class TerrainLayer {
     // froze the image for hundreds of milliseconds when a new region was
     // swapped in; they now fill the view over the next few frames.
     let started = 0;
-    while (this.pending.length > 0 && started < CHUNKS_PER_FRAME) {
+    // A chunk yields between slices: cap how many are in flight so their
+    // slices never add up to a long main-thread block.
+    while (this.pending.length > 0 && started < CHUNKS_PER_FRAME && this.building.size < CHUNKS_PER_FRAME) {
       const key = this.pending.shift()!;
       this.queued.delete(key);
       if (this.chunks.has(key) || this.building.has(key) || !needed.has(key)) continue;
@@ -202,6 +209,10 @@ export class TerrainLayer {
     }
 
     const heights = new Float32Array(n * n);
+    // A chunk is cut into slices: a mountain road splits many cells down to
+    // 1.25 m, and reading the ground there with the GPX datum could hold the
+    // main thread for a long stretch in one go.
+    let sliceStart = performance.now();
     for (let iz = 0; iz < n; iz++) {
       for (let ix = 0; ix < n; ix++) {
         // Ground only: a bridge deck must not lift the terrain into a dam.
@@ -219,11 +230,17 @@ export class TerrainLayer {
         // behind the coast keeps its own ground.
         heights[iz * n + ix] = this.sea?.isSea(wx, wz) ? h - 1.2 : h;
       }
+      if (iz > 0 && (iz & 7) === 7 && performance.now() - sliceStart > 6) {
+        await yieldToPage();
+        if (!this.building.has(key)) return;
+        sliceStart = performance.now();
+      }
     }
 
     const positions = new Float32Array(n * n * 3);
     const colors = new Float32Array(n * n * 3);
     const shades = new Float32Array(n * n);
+    sliceStart = performance.now();
     for (let iz = 0; iz < n; iz++) {
       for (let ix = 0; ix < n; ix++) {
         const i = iz * n + ix;
@@ -253,6 +270,11 @@ export class TerrainLayer {
         colors[i * 3] = r * (1 + shade);
         colors[i * 3 + 1] = g * (1 + shade);
         colors[i * 3 + 2] = b * (1 + shade);
+      }
+      if (iz > 0 && (iz & 7) === 7 && performance.now() - sliceStart > 6) {
+        await yieldToPage();
+        if (!this.building.has(key)) return;
+        sliceStart = performance.now();
       }
     }
 
@@ -345,7 +367,13 @@ export class TerrainLayer {
       };
       indices = new Uint32Array(segs * segs * k * k * 6);
       let p = 0;
+      sliceStart = performance.now();
       for (let iz = 0; iz < segs; iz++) {
+        if (iz > 0 && performance.now() - sliceStart > 6) {
+          await yieldToPage();
+          if (!this.building.has(key)) return;
+          sliceStart = performance.now();
+        }
         for (let ix = 0; ix < segs; ix++) {
           if (!isRefined(ix, iz)) {
             const a = iz * n + ix;

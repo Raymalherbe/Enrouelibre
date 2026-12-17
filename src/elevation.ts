@@ -22,8 +22,11 @@ export interface ElevationStats {
 
 export class ElevationService {
   readonly zoom: number;
-  private tiles = new Map<string, DemTile>();
-  private pending = new Map<string, Promise<boolean>>();
+  // A packed number keys each tile: height sampling runs tens of thousands of
+  // times per terrain chunk, and building a string key every pixel was a
+  // large share of that work.
+  private tiles = new Map<number, DemTile>();
+  private pending = new Map<number, Promise<boolean>>();
   private tick = 0;
   private failed = 0;
   private concurrency = 6;
@@ -34,8 +37,8 @@ export class ElevationService {
     this.zoom = zoom;
   }
 
-  private key(z: number, x: number, y: number): string {
-    return `${z}/${x}/${y}`;
+  private key(z: number, x: number, y: number): number {
+    return (z * 131072 + x) * 131072 + y;
   }
 
   private tileCoords(lon: number, lat: number, z = this.zoom) {
@@ -59,7 +62,7 @@ export class ElevationService {
       this.active++;
       try {
         const res = await fetch(TILE_URL(z, x, y), { mode: 'cors', cache: 'force-cache' });
-        if (!res.ok) throw new Error(`DEM tile ${key} -> HTTP ${res.status}`);
+        if (!res.ok) throw new Error(`DEM tile ${z}/${x}/${y} -> HTTP ${res.status}`);
         const blob = await res.blob();
         const bitmap = await createImageBitmap(blob);
         const canvas = document.createElement('canvas');
@@ -142,7 +145,7 @@ export class ElevationService {
    */
   async ensureTilesAt(points: GeoPoint[]): Promise<void> {
     const jobs: Promise<boolean>[] = [];
-    const seen = new Set<string>();
+    const seen = new Set<number>();
     for (const p of points) {
       const { xf, yf } = this.tileCoords(p.lon, p.lat, this.zoom);
       const cx = Math.floor(xf);

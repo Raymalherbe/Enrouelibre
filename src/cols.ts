@@ -487,6 +487,10 @@ export class ColService {
   private pending = new Map<number, Promise<ColInfo | null>>();
   private footNames = new Map<string, string | null>();
   private last: { key: string; cols: ColInfo[] } | null = null;
+  /** Stored climbs read once per session: no JSON parse on every region swap. */
+  private storedCols = new Map<number, ColInfo | null>();
+  /** Ids last sent to the scene, so an unchanged list is not rebuilt. */
+  private emittedKey = '';
   private probes = new Map<number, string>();
   private lastNominatim = 0;
 
@@ -510,6 +514,13 @@ export class ColService {
     const cols: ColInfo[] = [];
     const seen = new Set<number>();
     const isNear = (col: ColInfo): boolean => col.sides.some((s) => sideNear(s, center));
+    const colKey = (): string => cols.map((c) => c.id).join(',');
+    const emit = (): void => {
+      const key = colKey();
+      if (key === this.emittedKey) return;
+      this.emittedKey = key;
+      onUpdate?.([...cols]);
+    };
     // Stored climbs first: no network, and the road of a climb can pass through
     // the region while its pass stays far away as the crow flies. A valley
     // holds many small passes: the nearest ones are not the rider's cols.
@@ -522,7 +533,7 @@ export class ColService {
         seen.add(p.id);
       }
     }
-    if (cols.length > 0) onUpdate?.([...cols]);
+    if (cols.length > 0) emit();
     // The pass of the rider's own climb can also come after many small passes.
     // When its road is one of the roads around the rider, it is tried first,
     // so the climb is found on the very first visit, without stored climbs.
@@ -555,11 +566,12 @@ export class ColService {
       if (!col) continue;
       cols.push(col);
       seen.add(p.id);
-      onUpdate?.([...cols]);
+      emit();
     }
-    const key = cols.map((c) => c.id).join(',');
+    const key = colKey();
     if (this.last && this.last.key === key) return this.last.cols;
     this.last = { key, cols };
+    this.emittedKey = key;
     return cols;
   }
 
@@ -662,19 +674,34 @@ export class ColService {
   }
 
   private loadStored(id: number): ColInfo | null {
+    const cached = this.storedCols.get(id);
+    if (cached !== undefined) return cached;
+    let col: ColInfo | null = null;
     try {
       const raw = localStorage.getItem(COL_STORAGE + id);
-      if (!raw) return null;
-      const saved = JSON.parse(raw) as { at?: number; col?: ColInfo };
-      const col = saved.col;
-      if (!col || !saved.at || Date.now() - saved.at > COL_TTL || col.id !== id) return null;
-      return Array.isArray(col.sides) && col.sides.length > 0 ? col : null;
+      if (raw) {
+        const saved = JSON.parse(raw) as { at?: number; col?: ColInfo };
+        const found = saved.col;
+        if (
+          found &&
+          saved.at &&
+          Date.now() - saved.at <= COL_TTL &&
+          found.id === id &&
+          Array.isArray(found.sides) &&
+          found.sides.length > 0
+        ) {
+          col = found;
+        }
+      }
     } catch {
-      return null;
+      col = null;
     }
+    this.storedCols.set(id, col);
+    return col;
   }
 
   private store(col: ColInfo): void {
+    this.storedCols.set(col.id, col);
     try {
       localStorage.setItem(COL_STORAGE + col.id, JSON.stringify({ at: Date.now(), col }));
     } catch {
