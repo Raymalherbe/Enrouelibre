@@ -82,7 +82,8 @@ import {
   saveRider,
   wheelRadiusM,
 } from './rider';
-import { fetchWorldData, searchPlace, WorldData } from './osm';
+import { searchPlace, WorldData } from './osm';
+import { TILE_PREFETCH_MARGIN, TileWorldLoader } from './tiles';
 import { climbRoad, colFromRoute, ColInfo, ColService, roadKey } from './cols';
 import { BUILTIN_COL_TRACKS, isBuiltinTrack } from './coltracks';
 import { AutoQuality, reducedQuality } from './perf';
@@ -121,6 +122,7 @@ const quality0 = QUALITY_PRESETS.medium;
 const scene = new Scene3D(canvas, quality0);
 const physics = new RidePhysics();
 const elevation = new ElevationService(DEM_ZOOM);
+const tileLoader = new TileWorldLoader();
 const colService = new ColService(elevation);
 let colsToken = 0;
 
@@ -749,7 +751,7 @@ async function startRide(
   try {
     ui.setStartBusy('Routes OpenStreetMap…');
     ui.setStartProgress(0);
-    const data = await fetchWorldData(
+    const data = await tileLoader.loadAround(
       center,
       radius,
       (message) => ui.setStartBusy(message),
@@ -780,6 +782,8 @@ async function startRide(
 
     // A fallback source may have delivered a smaller area than requested.
     region = { lon: center.lon, lat: center.lat, radius: data.radius };
+    tilePrefetchAnchor = null;
+    lastTilePrefetch = 0;
     physics.reset();
     physics.running = true;
     ui.setPower(physics.power);
@@ -992,6 +996,8 @@ function setupHudMap(center: { lon: number; lat: number }): void {
 let lastUiPaint = 0;
 let lastMapPaint = 0;
 let lastBoundaryCheck = 0;
+let lastTilePrefetch = 0;
+let tilePrefetchAnchor: { lon: number; lat: number } | null = null;
 let lastFrameAt = performance.now();
 let fpsWindowMs = 0;
 let fpsWindowFrames = 0;
@@ -1191,6 +1197,25 @@ function loop(): void {
     }
   }
 
+  // Prefetch the tiles around the rider before the next region reload needs
+  // them: only the missing ring is downloaded, in the background.
+  if (started && !loading && now - lastTilePrefetch > 1200) {
+    const geo = proj.toGeo(pose.x, pose.z);
+    const moved = tilePrefetchAnchor
+      ? Math.hypot(
+          (geo.lon - tilePrefetchAnchor.lon) *
+            111_320 *
+            Math.cos((region.lat * Math.PI) / 180),
+          (geo.lat - tilePrefetchAnchor.lat) * 111_320,
+        )
+      : Infinity;
+    if (moved > 350) {
+      lastTilePrefetch = now;
+      tilePrefetchAnchor = geo;
+      void tileLoader.prefetch(geo, region.radius + TILE_PREFETCH_MARGIN).catch(() => {});
+    }
+  }
+
   // Occasional reminder of the current effort, spoken only if enabled.
   if (guideSpeechAllowed() && physics.running && now - lastSpeedAnnounce > 60_000) {
     lastSpeedAnnounce = now;
@@ -1207,7 +1232,7 @@ async function reloadRegion(lat: number, lon: number): Promise<void> {
   // projection is kept to find where it stands once the swap is done.
   const oldProj = proj;
   try {
-    const data = await fetchWorldData(
+    const data = await tileLoader.loadAround(
       { lat, lon },
       radius,
       (message) => ui.setRegionLoading(message),
@@ -1237,6 +1262,8 @@ async function reloadRegion(lat: number, lon: number): Promise<void> {
     const resume = graph!.resumeOnNearest(target, heading);
     if (!resume) throw new Error('aucune route proche');
     region = { lon: here.lon, lat: here.lat, radius: data.radius };
+    tilePrefetchAnchor = null;
+    lastTilePrefetch = 0;
     attachRide(resume.edgeId, resume.s, resume.dir);
     // The projection moved: photo hedges are read again around the new region.
     bocageAnchor.set = false;

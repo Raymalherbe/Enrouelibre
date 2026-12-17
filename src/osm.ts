@@ -14,6 +14,13 @@ export interface RawWay {
   coords: GeoPoint[];
 }
 
+export interface BBox {
+  west: number;
+  south: number;
+  east: number;
+  north: number;
+}
+
 export interface WorldData {
   roads: RawWay[];
   buildings: RawWay[];
@@ -170,6 +177,28 @@ export function buildQuery(lat: number, lon: number, radius: number): string {
 out geom;`;
 }
 
+export function buildBboxQuery(bounds: BBox): string {
+  const area = [bounds.south, bounds.west, bounds.north, bounds.east]
+    .map((v) => v.toFixed(6))
+    .join(',');
+  return `[out:json][timeout:45];
+(
+  way(${area})[highway];
+  way(${area})[building];
+  way(${area})[landuse];
+  way(${area})[leisure];
+  way(${area})[waterway];
+  way(${area})[natural=coastline];
+  way(${area})[railway];
+  way(${area})[natural~"^(water|wood|scrub|grassland|bare_rock|sand|beach|wetland|heath|scree|cliff)$"];
+  way(${area})["area:highway"];
+  way(${area})[barrier];
+  way(${area})[natural=tree_row];
+  node(${area})[natural=tree];
+);
+out geom;`;
+}
+
 // ---------------------------------------------------------------------------
 // OSM API /map (primary)
 // ---------------------------------------------------------------------------
@@ -270,19 +299,33 @@ export function parseOsmXml(xml: string): ParsedOsm {
   return { nodes, ways };
 }
 
-async function fetchFromOsmApi(
+function circleBBox(center: GeoPoint, radius: number): BBox {
+  const dLat = radius / 111_320;
+  const dLon = radius / (111_320 * Math.cos((center.lat * Math.PI) / 180));
+  return {
+    west: center.lon - dLon,
+    south: center.lat - dLat,
+    east: center.lon + dLon,
+    north: center.lat + dLat,
+  };
+}
+
+function roundedBBox(bbox: BBox): string {
+  return [bbox.west, bbox.south, bbox.east, bbox.north]
+    .map((v) => v.toFixed(6))
+    .join(',');
+}
+
+async function fetchFromOsmApiBBox(
+  bounds: BBox,
   center: GeoPoint,
   radius: number,
   onStatus?: (message: string) => void,
   signal?: AbortSignal,
   onProgress?: DownloadProgress,
+  allowEmpty = false,
 ): Promise<WorldData> {
-  const dLat = radius / 111_320;
-  const dLon = radius / (111_320 * Math.cos((center.lat * Math.PI) / 180));
-  const bbox = [center.lon - dLon, center.lat - dLat, center.lon + dLon, center.lat + dLat]
-    .map((v) => v.toFixed(6))
-    .join(',');
-
+  const bbox = roundedBBox(bounds);
   onStatus?.('Routes OSM · API OSM');
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 60_000);
@@ -299,19 +342,36 @@ async function fetchFromOsmApi(
     }
     const xml = await readBodyWithProgress(res, onProgress);
     const parsed = parseOsmXml(xml);
-    if (parsed.ways.length === 0) throw new Error('API OSM : zone vide');
+    if (parsed.ways.length === 0 && !allowEmpty) throw new Error('API OSM : zone vide');
     const buckets = classify(parsed.ways);
     return {
       ...buckets,
       trees: [],
       center,
       radius,
-      source: 'API OSM',
+      source: parsed.ways.length === 0 ? 'API OSM (vide)' : 'API OSM',
     };
   } finally {
     clearTimeout(timer);
     signal?.removeEventListener('abort', onAbort);
   }
+}
+
+async function fetchFromOsmApi(
+  center: GeoPoint,
+  radius: number,
+  onStatus?: (message: string) => void,
+  signal?: AbortSignal,
+  onProgress?: DownloadProgress,
+): Promise<WorldData> {
+  return fetchFromOsmApiBBox(
+    circleBBox(center, radius),
+    center,
+    radius,
+    onStatus,
+    signal,
+    onProgress,
+  );
 }
 
 // ---------------------------------------------------------------------------
@@ -351,14 +411,15 @@ async function queryMirror(
   return json.elements;
 }
 
-async function fetchFromOverpass(
+async function fetchOverpassQuery(
+  query: string,
   center: GeoPoint,
   radius: number,
   onStatus?: (message: string) => void,
   signal?: AbortSignal,
   onProgress?: DownloadProgress,
+  allowEmpty = false,
 ): Promise<WorldData> {
-  const query = buildQuery(center.lat, center.lon, radius);
   const errors: string[] = [];
 
   for (const mirror of MIRRORS) {
@@ -385,13 +446,13 @@ async function fetchFromOverpass(
           coords: el.geometry.map((g) => ({ lon: g.lon, lat: g.lat })),
         });
       }
-      if (ways.length === 0) throw new Error(`${host} : aucune donnée`);
+      if (ways.length === 0 && !allowEmpty) throw new Error(`${host} : aucune donnée`);
       return {
         ...classify(ways),
         trees,
         center,
         radius,
-        source: `Overpass (${host})`,
+        source: ways.length === 0 ? `${host} (vide)` : `Overpass (${host})`,
       };
     } catch (error) {
       errors.push(error instanceof Error ? error.message : String(error));
@@ -403,6 +464,71 @@ async function fetchFromOverpass(
 
   if (signal?.aborted) throw new Error('Requête annulée');
   throw new Error(errors.join(' | '));
+}
+
+async function fetchFromOverpass(
+  center: GeoPoint,
+  radius: number,
+  onStatus?: (message: string) => void,
+  signal?: AbortSignal,
+  onProgress?: DownloadProgress,
+): Promise<WorldData> {
+  return fetchOverpassQuery(
+    buildQuery(center.lat, center.lon, radius),
+    center,
+    radius,
+    onStatus,
+    signal,
+    onProgress,
+  );
+}
+
+/**
+ * Load one map tile, bounded by a geographic box. Used by the tiled road
+ * network loader: the OSM API is tried first, then the Overpass mirrors with
+ * the same box. An empty tile is a valid answer (forest, lake, at sea), not a
+ * failure, so it is cached like any other tile.
+ */
+export async function fetchBboxWorldData(
+  bounds: BBox,
+  onStatus?: (message: string) => void,
+  onProgress?: DownloadProgress,
+  signal?: AbortSignal,
+): Promise<WorldData> {
+  const center: GeoPoint = {
+    lon: (bounds.west + bounds.east) / 2,
+    lat: (bounds.south + bounds.north) / 2,
+  };
+  const dLat = ((bounds.north - bounds.south) / 2) * 111_320;
+  const dLon =
+    ((bounds.east - bounds.west) / 2) * 111_320 * Math.cos((center.lat * Math.PI) / 180);
+  const radius = Math.hypot(dLat, dLon);
+  const errors: string[] = [];
+
+  try {
+    return await fetchFromOsmApiBBox(bounds, center, radius, onStatus, signal, onProgress, true);
+  } catch (error) {
+    errors.push(error instanceof Error ? error.message : String(error));
+    onStatus?.('API OSM indisponible · essai Overpass…');
+  }
+
+  try {
+    return await fetchOverpassQuery(
+      buildBboxQuery(bounds),
+      center,
+      radius,
+      onStatus,
+      signal,
+      onProgress,
+      true,
+    );
+  } catch (error) {
+    errors.push(error instanceof Error ? error.message : String(error));
+  }
+
+  if (signal?.aborted) throw new Error('Requête annulée');
+  const detail = errors.length > 0 ? ` Détail : ${errors[0]}` : '';
+  throw new Error(`Impossible de charger la tuile OSM.${detail}`);
 }
 
 // ---------------------------------------------------------------------------
