@@ -80,12 +80,27 @@ export class RouteGuide {
    * Move the cursor forward as the rider advances. Never jumps backwards, and
    * stays put when the rider is far from the track, so a wrong turn does not
    * throw the guidance to the end of the ride.
+   *
+   * The nearest point is looked for SEEK_AHEAD metres further along the track,
+   * not over the whole remaining track: a leg that passes back near the rider
+   * (hairpin, switchback) must not capture the cursor. A segment distance is
+   * always smaller than the distance to its ends, so only point distances are
+   * compared here: comparing them to the track distance kept the cursor frozen
+   * at the start, and the junction choices read the track from there.
    */
   advance(x: number, z: number): void {
-    const limit = Math.min(this.route.length - 1, this.cursor + SEEK_AHEAD);
+    let limit = this.cursor;
+    let metres = 0;
+    while (limit < this.route.length - 1 && metres < SEEK_AHEAD) {
+      metres += Math.hypot(
+        this.route[limit + 1].x - this.route[limit].x,
+        this.route[limit + 1].z - this.route[limit].z,
+      );
+      limit++;
+    }
     let best = this.cursor;
-    let bestDistance = distanceToRoute(this.route, x, z, this.cursor, limit + 1);
-    for (let i = this.cursor; i <= limit; i++) {
+    let bestDistance = Math.hypot(this.route[this.cursor].x - x, this.route[this.cursor].z - z);
+    for (let i = this.cursor + 1; i <= limit; i++) {
       const distance = Math.hypot(this.route[i].x - x, this.route[i].z - z);
       if (distance < bestDistance) {
         bestDistance = distance;

@@ -608,6 +608,72 @@ function checkGpxProfile(): void {
   );
 }
 
+/** A side road read from the DEM meets the GPX-backed road at a junction. */
+function checkGpxJunction(): void {
+  const gpxEle = (z: number) => 100 + 0.12 * z;
+  // Cross slope 20 %: the trace runs 18 m to the east, so the ground under the
+  // main road sits 3.6 m above the file and the side road, not matched by the
+  // trace (it leaves at a right angle), reads that ground and has to lean onto
+  // the junction height.
+  const dem = (x: number, z: number) => 100 + 0.03 * z - 0.2 * Math.max(0, x);
+  // Main road north along x = 0, side road leaving east at z = 300.
+  const side: RawWay[] = [
+    {
+      id: 502,
+      tags: { highway: 'residential' },
+      coords: [0, 100, 200, 300].map((x) => PROJ.toGeo(x, 300)),
+    },
+  ];
+  const graph = RoadGraph.build([...straightWay(501, 600, 100), ...side], PROJ);
+  const points = [0, 100, 200, 300, 400, 500, 600].map((z) => {
+    const geo = PROJ.toGeo(18, z);
+    return [geo.lon, geo.lat, gpxEle(z)] as [number, number, number];
+  });
+  const elev = new GpxElevation([{ name: 'Montée GPX', points }], PROJ, (lon, lat) => {
+    const p = PROJ.toWorld(lon, lat);
+    return dem(p.x, p.z);
+  });
+  const hf = fieldOf(dem);
+  hf.setGpxElevation(elev);
+  const layer = new RoadLayer();
+  void layer.build(graph, hf, undefined, false, elev);
+  let worst = 0;
+  for (let z = 260; z <= 340; z++) {
+    const h = hf.at(0, z);
+    if (h === null) throw new Error('carrefour GPX : hauteur inconnue');
+    worst = Math.max(worst, Math.abs(h - gpxEle(z)));
+  }
+  // The DEM side road leans onto the junction height, at a ridable grade.
+  const atNode = hf.at(2, 300);
+  let step = 0;
+  let prev: number | null = null;
+  for (let x = 2; x <= 80; x += 2) {
+    const h = hf.at(x, 300);
+    if (h === null) throw new Error('carrefour GPX : hauteur inconnue sur le chemin');
+    if (prev !== null) step = Math.max(step, Math.abs(h - prev));
+    prev = h;
+  }
+  layer.destroy();
+  if (worst > 0.5) {
+    throw new Error(
+      `carrefour GPX : la route du col est tirée à ${worst.toFixed(1)} m du fichier au carrefour`,
+    );
+  }
+  if (atNode === null || Math.abs(atNode - gpxEle(300)) > 0.6) {
+    throw new Error(
+      `carrefour GPX : le chemin démarre à ${String(atNode)} m au lieu de ${gpxEle(300).toFixed(1)} m`,
+    );
+  }
+  // Its own 20 % grade plus at most 12 points for the lean onto the junction.
+  if (step > 2 * (0.2 + 0.12)) {
+    throw new Error(`carrefour GPX : marche de ${step.toFixed(2)} m sur le chemin`);
+  }
+  console.log(
+    `carrefour GPX : OK (route du col à ${worst.toFixed(2)} m du fichier au carrefour, ` +
+      `chemin ramené à ${atNode.toFixed(1)} m, pas de plus de ${step.toFixed(2)} m)`,
+  );
+}
+
 export function runGradeChecks(): void {
   checkInclineTag();
   checkTrail();
@@ -618,5 +684,6 @@ export function runGradeChecks(): void {
   checkTagDrop();
   checkJunctionStep();
   checkGpxProfile();
+  checkGpxJunction();
   console.log('pente et devers : ok');
 }

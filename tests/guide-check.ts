@@ -128,6 +128,32 @@ export function runRouteChecks(): void {
     throw new Error(`guide : ${options.length} directions au carrefour au lieu de 2`);
   }
 
+  // A mountain road runs as one long edge between two junctions: its heading
+  // at the first junction must read the road just ahead, not a point far up
+  // the bends. A winding continuation stays offered beside a side path.
+  const winding = RoadGraph.build(
+    ways([
+      { id: 1, pts: [[0, 0], [100, 0]] },
+      {
+        id: 2,
+        pts: [
+          [100, 0], [180, -20], [200, -120], [60, -160], [-100, -180],
+          [0, -420], [120, -600], [80, -800], [160, -1000], [100, -1200],
+        ],
+      },
+      { id: 3, pts: [[100, 0], [100, -80]] },
+    ]),
+    PROJ,
+  );
+  const bend = winding.nodes.find((n) => Math.abs(n.x - 100) < 1e-3 && Math.abs(n.z) < 1e-3);
+  if (!bend) throw new Error('guide : carrefour de la route sinueuse introuvable');
+  const windOptions = winding.optionsAt(bend.id, 0, 90);
+  if (windOptions.length !== 2 || !windOptions.some((o) => o.edgeId === 1)) {
+    throw new Error(
+      `guide : la route du col (longue et sinueuse) disparaît du carrefour (${windOptions.length} direction(s))`,
+    );
+  }
+
   // Track arriving from the west then turning north.
   const north = new RouteGuide([
     { x: 0, z: 0 },
@@ -187,6 +213,43 @@ export function runRouteChecks(): void {
     throw new Error(`guide : curseur ${detour.cursor} après le retour sur la trace`);
   }
 
+  // The cursor follows the rider: a fork met 450 m into a dense track is
+  // judged on the track just ahead, not on the first 400 m. Under a hairpin
+  // this was the wrong branch: the window stayed at the start of the ride.
+  const late = RoadGraph.build(
+    ways([
+      { id: 1, pts: [[0, 0], [0, -450]] },
+      { id: 2, pts: [[0, -450], [25, -450], [55, -470], [55, -700]] },
+      { id: 3, pts: [[0, -450], [-10, -470], [-20, -520], [-20, -650]] },
+    ]),
+    PROJ,
+  );
+  const lateRoute = [{ x: 0, z: 0 }];
+  for (let z = -5; z >= -450; z -= 5) lateRoute.push({ x: 0, z });
+  for (let x = 5; x <= 25; x += 5) lateRoute.push({ x, z: -450 });
+  for (let k = 1; k <= 4; k++) lateRoute.push({ x: 25 + 7.5 * k, z: -450 - 5 * k });
+  for (let z = -480; z >= -700; z -= 5) lateRoute.push({ x: 55, z });
+  const lateFork = late.nodes.find((n) => Math.abs(n.x) < 1e-6 && Math.abs(n.z + 450) < 1e-6);
+  if (!lateFork) throw new Error('guide : carrefour tardif introuvable');
+  const lateGuide = new RouteGuide(lateRoute);
+  lateGuide.seek(0, 0);
+  let forkIndex = 0;
+  for (let i = 0; i < lateRoute.length; i++) {
+    lateGuide.advance(lateRoute[i].x, lateRoute[i].z);
+    if (lateRoute[i].x === 0 && lateRoute[i].z === -450) {
+      forkIndex = i;
+      break;
+    }
+  }
+  if (Math.abs(lateGuide.cursor - forkIndex) > 2) {
+    throw new Error(`guide : curseur ${lateGuide.cursor} au lieu de ${forkIndex} au carrefour`);
+  }
+  const lateOptions = late.optionsAt(lateFork.id, 0, 0);
+  const latePick = lateGuide.choose(lateOptions, late);
+  if (latePick < 0 || !late.edge(lateOptions[latePick].edgeId).pts.some((p) => p.x > 40)) {
+    throw new Error('guide : au carrefour tardif, la trace vers l’est n’a pas été suivie');
+  }
+
   // The end of the track is detected, and the cursor follows the rider.
   const end = new RouteGuide([
     { x: 0, z: 0 },
@@ -196,6 +259,9 @@ export function runRouteChecks(): void {
   end.advance(95, 0);
   if (!end.finishedAt(98, 0)) {
     throw new Error('guide : la fin du parcours n’a pas été détectée');
+  }
+  if (end.cursor !== 1) {
+    throw new Error(`guide : curseur ${end.cursor} au lieu de 1 en fin de trace`);
   }
   if (end.finishedAt(50, 0)) {
     throw new Error('guide : le parcours est annoncé terminé à mi-chemin');

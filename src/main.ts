@@ -1083,9 +1083,9 @@ async function reloadRegion(lat: number, lon: number): Promise<void> {
   ui.setRegionLoading('Zone suivante · routes OSM');
   ui.setRegionProgress(0);
   const radius = region.radius;
-  // The graph is rebuilt below and the old controller goes with it: the heading
-  // must be read now, or the rider resumes facing the wrong way.
-  const heading = ride?.bearing ?? 0;
+  // The rider keeps rolling on the old world while the next one loads: its
+  // projection is kept to find where it stands once the swap is done.
+  const oldProj = proj;
   try {
     const data = await fetchWorldData(
       { lat, lon },
@@ -1103,9 +1103,20 @@ async function reloadRegion(lat: number, lon: number): Promise<void> {
     ui.setRegionLoading('Zone suivante · décor 3D');
     ui.setRegionProgress(0.92);
     await buildWorld(data, { lon, lat }, radius);
-    const resume = graph!.resumeOnNearest({ x: 0, z: 0 }, heading);
+    // Resume where the rider is now, not at the point that triggered the load:
+    // coming back there made it lose every metre ridden meanwhile, with an
+    // altitude step down and a slope spike at the switch.
+    let here = { lon, lat };
+    let target = { x: 0, z: 0 };
+    let heading = 0;
+    if (ride && oldProj) {
+      here = oldProj.toGeo(ride.position.x, ride.position.z);
+      target = proj!.toWorld(here.lon, here.lat);
+      heading = ride.bearing;
+    }
+    const resume = graph!.resumeOnNearest(target, heading);
     if (!resume) throw new Error('aucune route proche');
-    region = { lon, lat, radius: data.radius };
+    region = { lon: here.lon, lat: here.lat, radius: data.radius };
     attachRide(resume.edgeId, resume.s, resume.dir);
     // The projection moved: photo hedges are read again around the new region.
     bocageAnchor.set = false;

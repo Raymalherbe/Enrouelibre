@@ -416,27 +416,40 @@ function stitchLevels(
   levels: Map<number, number[]>,
 ): void {
   for (const node of graph.nodes) {
-    const ends: Array<{ level: number[]; index: number }> = [];
+    const ends: Array<{ level: number[]; index: number; profile: EdgeProfile }> = [];
     for (const id of node.edges) {
       const profile = profiles.get(id);
       const level = levels.get(id);
       if (!profile || !level) continue;
       const edge = graph.edges[id];
       const index = edge.a === node.id ? 0 : edge.b === node.id ? profile.pts.length - 1 : -1;
-      if (index >= 0) ends.push({ level, index });
+      if (index >= 0) ends.push({ level, index, profile });
     }
     if (ends.length < 2) continue;
+    // A road read from a saved GPX trace gives the junction its height: a side
+    // road read from the 30 m DEM can sit metres off, and averaging it in
+    // pulled the col road down over the last twenty metres before the crossing
+    // (then back up after it) — an altitude dip and a slope spike at every
+    // side path. The DEM roads lean onto the GPX height instead.
+    const backed = ends.filter((end) => end.profile.gpx * 2 >= end.profile.pts.length);
+    const reference = backed.length > 0 ? backed : ends;
     let sum = 0;
-    for (const end of ends) sum += end.level[end.index];
-    const shared = sum / ends.length;
+    for (const end of reference) sum += end.level[end.index];
+    const shared = sum / reference.length;
     for (const { level, index } of ends) {
       const delta = shared - level[index];
       if (Math.abs(delta) < 1e-4) continue;
       const dir = index === 0 ? 1 : -1;
-      for (let k = 0; k < STITCH_STATIONS; k++) {
+      // A large gap (a side road far from the trace) takes more stations: it
+      // leans onto the junction height at a ridable grade instead of a wall.
+      const span = Math.min(
+        level.length,
+        Math.max(STITCH_STATIONS, Math.ceil(Math.abs(delta) / (RAMP_FADE_GRADE / 100) / 3)),
+      );
+      for (let k = 0; k < span; k++) {
         const at = index + dir * k;
         if (at < 0 || at >= level.length) break;
-        level[at] += delta * (1 - k / STITCH_STATIONS);
+        level[at] += delta * (1 - k / span);
       }
     }
   }
@@ -627,8 +640,36 @@ function smoothAlongArc(values: readonly number[], arc: readonly number[], windo
   if (n === 1) return [values[0]];
   const headStep = Math.max(1e-3, arc[1] - arc[0]);
   const tailStep = Math.max(1e-3, arc[n - 1] - arc[n - 2]);
-  const headSlope = (values[1] - values[0]) / headStep;
-  const tailSlope = (values[n - 1] - values[n - 2]) / tailStep;
+  // The line each end follows is fitted over its first window by least
+  // squares. The slope of the single end segment jumped where its first
+  // station read the DEM and the next the GPX (250 % on the side road leaving
+  // the junction), and the padded line dived metres under the road.
+  const fit = (from: number, to: number): ((x: number) => number) => {
+    const m = to - from + 1;
+    let sx = 0;
+    let sy = 0;
+    let sxx = 0;
+    let sxy = 0;
+    for (let i = from; i <= to; i++) {
+      const x = arc[i] - arc[from];
+      sx += x;
+      sy += values[i];
+      sxx += x * x;
+      sxy += x * values[i];
+    }
+    const den = m * sxx - sx * sx;
+    const slope = Math.abs(den) > 1e-9 ? (m * sxy - sx * sy) / den : 0;
+    const meanX = sx / m;
+    const meanY = sy / m;
+    const x0 = arc[from];
+    return (x: number) => meanY + slope * (x - x0 - meanX);
+  };
+  let headTo = 0;
+  while (headTo + 1 < n && arc[headTo + 1] - arc[0] <= window) headTo++;
+  let tailFrom = n - 1;
+  while (tailFrom - 1 > headTo && arc[n - 1] - arc[tailFrom - 1] <= window) tailFrom--;
+  const headLine = fit(0, headTo);
+  const tailLine = fit(tailFrom, n - 1);
   // The window keeps its full width past both ends, on the line the road is
   // already following: a window cut short at the foot of a climb averages only
   // the half that rises and dives by metres there, and the bike drops off that
@@ -637,16 +678,18 @@ function smoothAlongArc(values: readonly number[], arc: readonly number[], windo
   const a: number[] = [];
   const v: number[] = [];
   for (let k = pad; k >= 1; k--) {
-    a.push(arc[0] - k * headStep);
-    v.push(values[0] - headSlope * k * headStep);
+    const x = arc[0] - k * headStep;
+    a.push(x);
+    v.push(headLine(x));
   }
   for (let i = 0; i < n; i++) {
     a.push(arc[i]);
     v.push(values[i]);
   }
   for (let k = 1; k <= pad; k++) {
-    a.push(arc[n - 1] + k * tailStep);
-    v.push(values[n - 1] + tailSlope * k * tailStep);
+    const x = arc[n - 1] + k * tailStep;
+    a.push(x);
+    v.push(tailLine(x));
   }
   // The average is the road's true mean over the window, the line between two
   // stations integrated as it is. Counted station by station it is not: the

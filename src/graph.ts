@@ -136,6 +136,13 @@ export function roadWidth(tags: Record<string, string>): number {
 
 const coordKey = (geo: GeoPoint) => `${geo.lat.toFixed(7)},${geo.lon.toFixed(7)}`;
 
+/**
+ * How far along an edge the heading at a junction is read, in metres. Short on
+ * purpose: a mountain road is one long edge from one junction to the next, so a
+ * share of its length lands kilometres away after the bends.
+ */
+const JUNCTION_LOOK = 20;
+
 function isBridge(tags: Record<string, string>): boolean {
   const value = tags.bridge;
   return value !== undefined && value !== 'no' && value !== 'false' && value !== '0';
@@ -278,7 +285,7 @@ export class RoadGraph {
 
   /** Heading near one end of the edge, used for junction geometry. */
   private outgoingBearing(edge: GraphEdge, fromNode: number): number {
-    const look = Math.min(edge.length, Math.max(8, edge.length * 0.35));
+    const look = Math.min(edge.length, JUNCTION_LOOK);
     const dir: 1 | -1 = fromNode === edge.a ? 1 : -1;
     const far = this.pose(edge, look, dir);
     const start = fromNode === edge.a ? edge.pts[0] : edge.pts[edge.pts.length - 1];
