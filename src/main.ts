@@ -83,7 +83,9 @@ import {
   wheelRadiusM,
 } from './rider';
 import { fetchWorldData, searchPlace, WorldData } from './osm';
-import { climbRoad, ColService, roadKey } from './cols';
+import { climbRoad, colFromRoute, ColInfo, ColService, roadKey } from './cols';
+import { BUILTIN_COL_TRACKS, isBuiltinTrack } from './coltracks';
+import { AutoQuality, reducedQuality } from './perf';
 import { cadenceDrivesRide, RidePhysics } from './physics';
 import { RideController, RideListener } from './ride';
 import { CameraSettings, CameraView, Scene3D } from './scene3d';
@@ -123,6 +125,11 @@ const colService = new ColService(elevation);
 let colsToken = 0;
 
 let quality: QualityPreset = quality0;
+/** The rider's shadows switch, before any automatic reduction. */
+let shadowsWanted = quality0.shadows;
+const autoQuality = new AutoQuality();
+let autoQualityOn = true;
+let fpsCounterOn = false;
 let ui!: Ui;
 let pickerMap: MapView | null = null;
 let hudMap: MapView | null = null;
@@ -219,8 +226,42 @@ cadenceSensor.onSample((rpm) => {
 const rideTrack = new RideTrack();
 /** GPX imported on the start screen: the track the cyclist follows. */
 let route: GpxRoute | null = null;
-/** GPX altitudes kept on the phone: they improve the roads they cover. */
-let savedGpxTracks: SavedGpxTrack[] = loadSavedGpxTracks();
+/** Panels and kilometre signs of a built-in col route, read from its GPX trace. */
+let routeCols: ColInfo[] | null = null;
+/** Set when the rider forgot the GPX slopes: the game relief comes back. */
+const GPX_OFF_STORAGE = 'enrouelibre.gpxoff';
+
+function readGpxOff(): boolean {
+  try {
+    return localStorage.getItem(GPX_OFF_STORAGE) === 'on';
+  } catch {
+    return false;
+  }
+}
+
+function saveGpxOff(): void {
+  try {
+    if (gpxOff) localStorage.setItem(GPX_OFF_STORAGE, 'on');
+    else localStorage.removeItem(GPX_OFF_STORAGE);
+  } catch {
+    // Private mode: the choice lives for this session only.
+  }
+}
+
+/**
+ * GPX altitudes kept on the phone. Old stores may still hold a copy of a
+ * built-in col trace: the built-in traces now live with the app, so those
+ * copies are dropped once and the store keeps only the rider's own imports.
+ */
+function initialSavedGpxTracks(): SavedGpxTrack[] {
+  const stored = loadSavedGpxTracks();
+  const kept = stored.filter((track) => !isBuiltinTrack(track));
+  if (kept.length !== stored.length) saveGpxTracks(kept);
+  return kept;
+}
+
+let gpxOff = readGpxOff();
+let savedGpxTracks: SavedGpxTrack[] = initialSavedGpxTracks();
 let guide: RouteGuide | null = null;
 let guideEnded = false;
 let lastGuideWarning = 0;
@@ -407,9 +448,23 @@ function boot(): void {
     },
     onQuality: (id) => applyQuality(id),
     onShadows: (on) => {
-      scene.setQuality({ ...quality, shadows: on });
+      shadowsWanted = on;
+      applyEffectiveQuality();
       ui.setShadows(on);
       ui.toast(on ? 'Ombres activées' : 'Ombres désactivées');
+    },
+    onFps: (on) => {
+      fpsCounterOn = on;
+      savePerfPrefs();
+      ui.setFps(on);
+    },
+    onAutoQuality: (on) => {
+      autoQualityOn = on;
+      autoQuality.reset();
+      savePerfPrefs();
+      ui.setAutoQuality(on);
+      applyEffectiveQuality();
+      ui.updateFps(fpsShown, autoQualityOn ? autoQuality.level : 0);
     },
     onBocage: (on) => void setBocage(on),
     onExportGpx: () => exportGpx(),
@@ -472,7 +527,7 @@ function boot(): void {
   });
 
   ui.showHud(false);
-  ui.setGpxAltInfo(savedGpxInfo());
+  ui.setGpxAltInfo(savedGpxInfo(), canForgetGpx());
   ui.setGear(physics.gear, physics.gearCount);
   ui.setStartBusy('Chargement de la carte…');
   icuKey = readIcuKey();
@@ -480,6 +535,11 @@ function boot(): void {
   applyRider(riderProfile);
   voiceEnabled = readVoice();
   ui.setVoiceEnabled(voiceEnabled);
+  const perf = readPerfPrefs();
+  fpsCounterOn = perf.fps;
+  autoQualityOn = perf.autoQuality;
+  ui.setFps(fpsCounterOn);
+  ui.setAutoQuality(autoQualityOn);
   // The camera chosen last time comes back: numbers, and the handlebar view.
   cameraPrefs = readCameraPrefs() ?? cameraPrefs;
   scene.setCameraSettings(cameraPrefs);
@@ -599,21 +659,41 @@ function routePairs(): Array<[number, number]> {
   return route ? route.points.map((point) => [point.lon, point.lat]) : [];
 }
 
-/** What the saved GPX altitudes improve, shown on the start screen. */
+/** The GPX traces the game uses on its roads: built-in cols first, then the rider's imports. */
+function activeGpxTracks(): SavedGpxTrack[] {
+  if (gpxOff) return [];
+  return [...BUILTIN_COL_TRACKS, ...savedGpxTracks];
+}
+
+/** What the GPX altitudes cover, shown in the home settings tab. */
 function savedGpxInfo(): string | null {
-  if (savedGpxTracks.length === 0) return null;
-  const count = savedGpxTracks.length;
-  const km = formatKm(savedTracksLength(savedGpxTracks));
-  return (
-    `Pentes GPX enregistrées : ${count} parcours (${km} km). ` +
-    'Elles restent utilisées sur ces routes, même sans parcours chargé.'
-  );
+  if (gpxOff) {
+    return 'Pentes GPX oubliées : le relief du jeu est utilisé. Choisis un col ou charge un GPX pour les réactiver.';
+  }
+  const parts: string[] = [];
+  if (BUILTIN_COL_TRACKS.length > 0) {
+    parts.push(`Pentes GPX des ${BUILTIN_COL_TRACKS.length} cols intégrés actives`);
+  }
+  if (savedGpxTracks.length > 0) {
+    const count = savedGpxTracks.length;
+    parts.push(
+      `${count} parcours enregistré${count > 1 ? 's' : ''} (${formatKm(savedTracksLength(savedGpxTracks))} km)`,
+    );
+  }
+  if (parts.length === 0) return null;
+  return `${parts.join(' · ')}. Les pourcentages des routes couvertes viennent de ces traces GPX.`;
+}
+
+function canForgetGpx(): boolean {
+  return !gpxOff && (BUILTIN_COL_TRACKS.length > 0 || savedGpxTracks.length > 0);
 }
 
 function forgetSavedGpx(): void {
   savedGpxTracks = [];
+  gpxOff = true;
   saveGpxTracks(savedGpxTracks);
-  ui.setGpxAltInfo(savedGpxInfo());
+  saveGpxOff();
+  ui.setGpxAltInfo(savedGpxInfo(), canForgetGpx());
   ui.toast('Pentes GPX oubliées : le relief du jeu revient sur ces routes.', 4000);
 }
 
@@ -662,6 +742,10 @@ async function startRide(
 ): Promise<void> {
   if (loading) return;
   loading = true;
+  // Each ride starts on the quality the rider chose; the automatic reduction
+  // measures the new ride from zero.
+  autoQuality.reset();
+  applyEffectiveQuality();
   try {
     ui.setStartBusy('Routes OpenStreetMap…');
     ui.setStartProgress(0);
@@ -763,14 +847,15 @@ async function buildWorld(
   const nextGraph = RoadGraph.build(data.roads, nextProj);
   if (nextGraph.edges.length === 0) throw new Error('Réseau routier vide à cet endroit.');
   const nextHf = new HeightField(elevation, nextProj);
+  const gpxTracks = activeGpxTracks();
   const nextElev =
-    savedGpxTracks.length > 0
-      ? new GpxElevation(savedGpxTracks, nextProj, (lon, lat) => elevation.sample(lon, lat))
+    gpxTracks.length > 0
+      ? new GpxElevation(gpxTracks, nextProj, (lon, lat) => elevation.sample(lon, lat))
       : null;
   nextHf.setGpxElevation(nextElev);
 
   await nextHf.ensure(0, 0, Math.min(radius, 900));
-  await scene.setupWorld(data, nextProj, nextHf, quality, nextGraph, nextElev);
+  await scene.setupWorld(data, nextProj, nextHf, effectiveQuality(), nextGraph, nextElev);
 
   // The swap: from here on the loop, the map and the ride use the new world.
   proj = nextProj;
@@ -795,6 +880,13 @@ function localRoads(data: WorldData): Set<string> {
 /** Panels, kilometre signs and rails of the nearest col, once its profile is known. */
 async function refreshCols(center: { lon: number; lat: number }, roads?: Set<string>): Promise<void> {
   const token = ++colsToken;
+  // A built-in col route carries its own trace: every col has its foot panel
+  // and a kilometre sign per remaining kilometre, even when no OSM pass is
+  // found near the road.
+  if (routeCols) {
+    scene.setCols(routeCols);
+    return;
+  }
   try {
     const cols = await colService.near(
       center,
@@ -900,10 +992,37 @@ function setupHudMap(center: { lon: number; lat: number }): void {
 let lastUiPaint = 0;
 let lastMapPaint = 0;
 let lastBoundaryCheck = 0;
+let lastFrameAt = performance.now();
+let fpsWindowMs = 0;
+let fpsWindowFrames = 0;
+let lastFpsPaint = 0;
+let fpsShown = 0;
 
 function loop(): void {
   requestAnimationFrame(loop);
+  const frameNow = performance.now();
+  const frameMs = frameNow - lastFrameAt;
+  lastFrameAt = frameNow;
   const dt = Math.min(scene.tick(), 0.08);
+
+  // Automatic quality: only real riding frames count, not the loading stalls
+  // of a region or the time the tab spent in the background.
+  if (autoQualityOn && started && !loading && frameMs > 0) {
+    if (autoQuality.frame(frameMs) !== null) applyEffectiveQuality();
+  }
+  if (fpsCounterOn && started && frameMs > 0 && frameMs < 1000) {
+    fpsWindowMs += frameMs;
+    fpsWindowFrames++;
+  }
+  if (frameNow - lastFpsPaint >= 250) {
+    lastFpsPaint = frameNow;
+    if (fpsWindowMs > 0 && fpsWindowFrames > 0) {
+      fpsShown = Math.round((fpsWindowFrames * 1000) / fpsWindowMs);
+      fpsWindowMs = 0;
+      fpsWindowFrames = 0;
+    }
+    if (fpsCounterOn) ui.updateFps(fpsShown, autoQualityOn ? autoQuality.level : 0);
+  }
 
   if (!started || !ride || !hf || !proj || !graph) {
     scene.update(
@@ -1279,9 +1398,50 @@ async function loadBocage(cx: number, cz: number): Promise<void> {
   }
 }
 
+const PERF_STORAGE = 'enrouelibre.perf';
+
+/** Frame counter and automatic quality, kept on the device. */
+function readPerfPrefs(): { fps: boolean; autoQuality: boolean } {
+  try {
+    const raw = localStorage.getItem(PERF_STORAGE);
+    if (raw) {
+      const saved = JSON.parse(raw) as { fps?: boolean; autoQuality?: boolean };
+      return { fps: saved.fps === true, autoQuality: saved.autoQuality !== false };
+    }
+  } catch {
+    // Private mode: defaults.
+  }
+  return { fps: false, autoQuality: true };
+}
+
+function savePerfPrefs(): void {
+  try {
+    localStorage.setItem(
+      PERF_STORAGE,
+      JSON.stringify({ fps: fpsCounterOn, autoQuality: autoQualityOn }),
+    );
+  } catch {
+    // Private mode: the choice lives for this session only.
+  }
+}
+
+/** The rider's preset with what the automatic quality decided for now. */
+function effectiveQuality(): QualityPreset {
+  const base = shadowsWanted === quality.shadows ? quality : { ...quality, shadows: shadowsWanted };
+  return autoQualityOn ? reducedQuality(base, autoQuality.level) : base;
+}
+
+function applyEffectiveQuality(): void {
+  scene.setQuality(effectiveQuality());
+}
+
 function applyQuality(id: QualityPreset['id']): void {
   quality = QUALITY_PRESETS[id];
-  scene.setQuality(quality);
+  shadowsWanted = quality.shadows;
+  autoQuality.reset();
+  ui.setQuality(id);
+  ui.setShadows(shadowsWanted);
+  applyEffectiveQuality();
   ui.toast(`Qualité ${quality.label.toLowerCase()}`);
 }
 
@@ -1294,8 +1454,15 @@ function toggleFullscreen(): void {
   }
 }
 
+/** Panels of a built-in col route; null removes them from the scene. */
+function setRouteCols(cols: ColInfo[] | null): void {
+  routeCols = cols;
+  scene.setCols(cols ?? []);
+}
+
 /** Read a GPX file chosen on the start screen: it becomes the track to follow. */
 async function loadRouteFile(file: File): Promise<void> {
+  setRouteCols(null);
   let xml: string;
   try {
     xml = await file.text();
@@ -1312,7 +1479,13 @@ async function loadBuiltinRoute(file: string): Promise<void> {
   try {
     const res = await fetch(`${import.meta.env.BASE_URL}parcours/${file}`);
     if (!res.ok) throw new Error(`fichier introuvable (${res.status})`);
-    await loadRouteText(await res.text());
+    const xml = await res.text();
+    setRouteCols(null);
+    await loadRouteText(xml);
+    if (route) {
+      const col = colFromRoute(route);
+      if (col) setRouteCols([col]);
+    }
   } catch (error) {
     routeFailed(error);
   } finally {
@@ -1324,6 +1497,7 @@ async function loadBuiltinRoute(file: string): Promise<void> {
 function routeFailed(error: unknown): void {
   route = null;
   guide = null;
+  setRouteCols(null);
   ui.setRouteInfo(null);
   pickerMap?.clearRoute();
   ui.toast(
@@ -1348,12 +1522,20 @@ async function loadRouteText(xml: string): Promise<void> {
     const track = trackWithElevation(parsed);
     let relief = ' Ce GPX n’a pas d’altitude : les pentes suivent le relief du jeu.';
     if (track) {
-      savedGpxTracks = rememberGpxTrack(savedGpxTracks, track);
-      const stored = saveGpxTracks(savedGpxTracks);
-      relief = stored
-        ? ' Altitudes du GPX utilisées pour les pentes et gardées pour ces routes.'
-        : ' Altitudes du GPX utilisées pour les pentes (non gardées : stockage indisponible).';
-      if (stored) ui.setGpxAltInfo(savedGpxInfo());
+      // Loading a GPX brings the GPX percentages back after they were forgotten.
+      gpxOff = false;
+      saveGpxOff();
+      if (isBuiltinTrack(track)) {
+        // Built-in col traces live with the app: no need to store a copy.
+        relief = ' Altitudes du GPX utilisées pour les pentes.';
+      } else {
+        savedGpxTracks = rememberGpxTrack(savedGpxTracks, track);
+        const stored = saveGpxTracks(savedGpxTracks);
+        relief = stored
+          ? ' Altitudes du GPX utilisées pour les pentes et gardées pour ces routes.'
+          : ' Altitudes du GPX utilisées pour les pentes (non gardées : stockage indisponible).';
+      }
+      ui.setGpxAltInfo(savedGpxInfo(), canForgetGpx());
     }
     ui.setRouteInfo(
       `« ${parsed.name} » · ${km} km · ` +
@@ -2104,6 +2286,7 @@ function clearRoute(): void {
   route = null;
   guide = null;
   guideEnded = false;
+  setRouteCols(null);
   ui.setRouteInfo(null);
   pickerMap?.clearRoute();
   hudMap?.clearRoute();

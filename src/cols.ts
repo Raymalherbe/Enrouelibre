@@ -11,6 +11,7 @@
 
 import { ElevationService } from './elevation';
 import { clamp, GeoPoint, haversine } from './geo';
+import { GpxRoute } from './gpx';
 import { roadWidth } from './graph';
 
 export interface ColPoint {
@@ -478,6 +479,90 @@ function sideNear(side: ColSide, at: GeoPoint): boolean {
     if (haversine(at, pts[i]) <= NEAR_SIDE) return true;
   }
   return pts.length > 0 && haversine(at, pts[pts.length - 1]) <= NEAR_SIDE;
+}
+
+/** Altitude of a climb profile at a distance from its foot, in metres. */
+export function altitudeAtDistance(points: readonly ColPoint[], d: number): number {
+  if (points.length === 0) return 0;
+  if (d <= points[0].d) return points[0].ele;
+  const last = points[points.length - 1];
+  if (d >= last.d) return last.ele;
+  let lo = 0;
+  let hi = points.length - 1;
+  while (hi - lo > 1) {
+    const mid = (lo + hi) >> 1;
+    if (points[mid].d <= d) lo = mid;
+    else hi = mid;
+  }
+  const a = points[lo];
+  const b = points[hi];
+  const span = b.d - a.d;
+  const t = span > 1e-6 ? (d - a.d) / span : 0;
+  return a.ele + (b.ele - a.ele) * t;
+}
+
+/** Average grade, in percent, of the next kilometre of a climb from `d`. */
+export function nextKmGrade(side: ColSide, d: number): number {
+  const from = Math.max(0, Math.min(side.length, d));
+  const to = Math.min(side.length, from + 1000);
+  const span = to - from;
+  if (span < 50) return 0;
+  return (
+    (100 * (altitudeAtDistance(side.points, to) - altitudeAtDistance(side.points, from))) / span
+  );
+}
+
+/**
+ * Road furniture profile of a built-in GPX col route: the foot panel and the
+ * kilometre signs follow the loaded trace itself, so every col has its panels
+ * and the next-kilometre grades come from the GPX altitudes.
+ */
+export function colFromRoute(route: GpxRoute, id = -1): ColInfo | null {
+  const src = route.points;
+  if (src.length < 2) return null;
+  const points: ColPoint[] = [];
+  let d = 0;
+  for (let i = 0; i < src.length; i++) {
+    const p = src[i];
+    if (p.ele === null || !Number.isFinite(p.ele)) return null;
+    if (i > 0) d += haversine(src[i - 1], p);
+    points.push({ lat: p.lat, lon: p.lon, d, ele: p.ele, drop: 0, dropSide: 1 });
+  }
+  const length = d;
+  const gain = points[points.length - 1].ele - points[0].ele;
+  if (length < 400 || gain < 60) return null;
+  const avg = (100 * gain) / length;
+  const side: ColSide = {
+    footName: null,
+    roadRef: null,
+    roadName: null,
+    halfWidth: 3,
+    length,
+    gain,
+    avg,
+    max: avg,
+    points,
+  };
+  let max = avg;
+  for (let start = 0; start + 1000 <= length; start += 100) {
+    const g = nextKmGrade(side, start);
+    if (g > max) max = g;
+  }
+  side.max = max;
+  const title = route.name.trim() || 'Col';
+  const split = /^(.*?)\s+depuis\s+(.+)$/i.exec(title);
+  const name = (split ? split[1] : title).trim();
+  side.footName = split ? split[2].trim() : null;
+  const summit = points[points.length - 1];
+  return {
+    id,
+    name,
+    ele: Math.round(summit.ele),
+    lat: summit.lat,
+    lon: summit.lon,
+    since: tourSince(name),
+    sides: [side],
+  };
 }
 
 export class ColService {

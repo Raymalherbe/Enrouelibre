@@ -58,6 +58,21 @@ export function roofRise(span: number): number {
  * walls (the gable ends), the roof planes rise from the two long walls. Works
  * for any starting vertex of the ring, which the old code did not.
  */
+/**
+ * Indices of the two walls that carry the gable ends of a quadrilateral roof:
+ * the shorter pair of opposite walls. Empty for any other footprint, whose
+ * hipped roof has no gable end.
+ */
+export function gableEnds(ring: WorldPoint[]): number[] {
+  if (ring.length !== 4) return [];
+  const length = ring.map((p, i) => {
+    const q = ring[(i + 1) % 4];
+    return Math.hypot(q.x - p.x, q.z - p.z);
+  });
+  // The ridge joins the midpoints of the shorter pair of opposite walls.
+  return length[0] + length[2] <= length[1] + length[3] ? [0, 2] : [1, 3];
+}
+
 export function gablePlan(ring: WorldPoint[]): RoofPlan {
   const length = ring.map((p, i) => {
     const q = ring[(i + 1) % 4];
@@ -67,8 +82,7 @@ export function gablePlan(ring: WorldPoint[]): RoofPlan {
     const q = ring[(i + 1) % 4];
     return { x: (p.x + q.x) / 2, z: (p.z + q.z) / 2 };
   });
-  // The ridge joins the midpoints of the shorter pair of opposite walls.
-  const ends = length[0] + length[2] <= length[1] + length[3] ? [0, 2] : [1, 3];
+  const ends = gableEnds(ring);
   const rise = roofRise(Math.min(...length));
   const faces: RoofFace[] = [];
 

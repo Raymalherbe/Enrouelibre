@@ -20,7 +20,7 @@ import { QualityPreset } from './config';
 import { ROAD_EDGE } from './graph';
 import { HeightField } from './height';
 import { isOutbuilding, WindowPane, windowPlan } from './facade';
-import { gablePlan, hipPlan, RoofPlan, RoofRidge } from './roof';
+import { gableEnds, gablePlan, hipPlan, RoofPlan, RoofRidge } from './roof';
 import { AreaPoly, LandCover, SURFACE } from './landcover';
 import { LocalProjection, WorldPoint } from './geo';
 import { buildHedgeDetail, HedgePiece, LeafClump } from './hedgedetail';
@@ -1558,7 +1558,11 @@ export class DetailLayer {
     shutters: boolean,
     skip?: { wall: number; from: number; to: number }[],
   ): void {
+    // Gable ends stay bare plaster: windows on every short wall of the village
+    // made too many houses look as if their gable carried a whole façade.
+    const gables = ring.length === 4 ? new Set(gableEnds(ring)) : null;
     for (let i = 0; i < ring.length; i++) {
+      if (gables?.has(i)) continue;
       const p = ring[i];
       const q = ring[(i + 1) % ring.length];
       const length = Math.hypot(q.x - p.x, q.z - p.z);

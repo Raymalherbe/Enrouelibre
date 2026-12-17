@@ -118,6 +118,8 @@ interface SettingsPanel {
   fov: HTMLInputElement;
   camview: HTMLElement;
   shadows: HTMLInputElement;
+  fps: HTMLInputElement;
+  autoQuality: HTMLInputElement;
   bocage: HTMLInputElement;
   voice: HTMLInputElement;
   values: {
@@ -165,6 +167,14 @@ const SETTINGS_TEMPLATE = `
   </div>
   <button data-set="recentre" class="wide">Recentrer la vue</button>
   <label class="chk"><input data-set="shadows" type="checkbox" /> Ombres du soleil</label>
+  <label class="chk"><input data-set="fps" type="checkbox" /> Compteur d'images (img/s)</label>
+  <label class="chk">
+    <input data-set="autoQuality" type="checkbox" checked /> Qualité automatique
+  </label>
+  <p class="hint">
+    Quand les images ralentissent, le jeu baisse seul les ombres, la résolution et la
+    distance d'affichage. Choisir une qualité ou décocher cette case remet le réglage choisi.
+  </p>
   <label class="chk">
     <input data-set="bocage" type="checkbox" /> Bocage photo (IGN) — haies lues sur
     l'orthophoto
@@ -239,6 +249,8 @@ export interface UiHandlers {
   onRecentre(): void;
   onQuality(id: QualityPreset['id']): void;
   onShadows(on: boolean): void;
+  onFps(on: boolean): void;
+  onAutoQuality(on: boolean): void;
   onBocage(on: boolean): void;
   onExportGpx(): void;
   onRouteFile(file: File): void;
@@ -371,6 +383,9 @@ export class Ui {
   private envIcon = must('env-icon');
   private statHr = must('stat-hr');
   private stHr = must('st-hr');
+  private statFps = must('stat-fps');
+  private stFps = must('st-fps');
+  private stFpsNote = must('st-fps-note');
   private env: EnvChoice = {
     mode: 'live',
     weather: 'clear',
@@ -1243,6 +1258,8 @@ export class Ui {
       fov: field<HTMLInputElement>('fov'),
       camview: field<HTMLElement>('camview'),
       shadows: field<HTMLInputElement>('shadows'),
+      fps: field<HTMLInputElement>('fps'),
+      autoQuality: field<HTMLInputElement>('autoQuality'),
       bocage: field<HTMLInputElement>('bocage'),
       voice: field<HTMLInputElement>('voice'),
       values: {
@@ -1289,6 +1306,10 @@ export class Ui {
     });
 
     panel.shadows.addEventListener('change', () => this.handlers.onShadows(panel.shadows.checked));
+    panel.fps.addEventListener('change', () => this.handlers.onFps(panel.fps.checked));
+    panel.autoQuality.addEventListener('change', () =>
+      this.handlers.onAutoQuality(panel.autoQuality.checked),
+    );
     panel.bocage.addEventListener('change', () => this.handlers.onBocage(panel.bocage.checked));
     panel.voice.addEventListener('change', () => this.handlers.onVoice(panel.voice.checked));
     field<HTMLButtonElement>('trainer').addEventListener('click', () => this.handlers.onTrainer());
@@ -1340,6 +1361,24 @@ export class Ui {
 
   setShadows(on: boolean): void {
     for (const panel of this.settingsPanels) panel.shadows.checked = on;
+  }
+
+  /** Compteur d'images : la case des deux panneaux et la case du HUD. */
+  setFps(on: boolean): void {
+    for (const panel of this.settingsPanels) panel.fps.checked = on;
+    this.statFps.classList.toggle('hidden', !on);
+  }
+
+  setAutoQuality(on: boolean): void {
+    for (const panel of this.settingsPanels) panel.autoQuality.checked = on;
+  }
+
+  /** Images par seconde affichées, avec la mention quand la qualité auto baisse. */
+  updateFps(fps: number, autoLevel: number): void {
+    const text = fps > 0 ? String(Math.round(fps)) : '—';
+    if (this.stFps.textContent !== text) this.stFps.textContent = text;
+    const note = autoLevel > 0 ? 'qualité auto' : '';
+    if (this.stFpsNote.textContent !== note) this.stFpsNote.textContent = note;
   }
 
   /** Reflect the photo-hedge layer switch and its status line. */
@@ -1786,12 +1825,12 @@ export class Ui {
     must('btn-route-clear').classList.toggle('hidden', text === null);
   }
 
-  /** Saved GPX altitudes and their forget button; hidden when none is kept. */
-  setGpxAltInfo(text: string | null): void {
+  /** GPX altitudes state and the forget button, both in the home settings. */
+  setGpxAltInfo(text: string | null, canForget = text !== null): void {
     const info = must('gpx-saved');
     info.textContent = text ?? '';
     info.classList.toggle('hidden', text === null);
-    must('btn-gpx-alt-clear').classList.toggle('hidden', text === null);
+    must('btn-gpx-alt-clear').classList.toggle('hidden', !canForget);
   }
 
   setVoiceEnabled(on: boolean): void {

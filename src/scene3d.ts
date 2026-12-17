@@ -663,6 +663,7 @@ export class Scene3D {
       this.sea.update(dt);
       this.distant.update(pose.x, pose.z);
     }
+    this.cols.update(pose.x, pose.z, dt);
 
     if (!running) {
       this.lastGroundY = y;

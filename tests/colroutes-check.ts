@@ -2,8 +2,12 @@
 // present under public/parcours/, parses as a long climb with altitudes and
 // has the length and average grade written in the start screen menu.
 
+import { colFromRoute, nextKmGrade } from '../src/cols';
+import { BUILTIN_COL_TRACKS } from '../src/coltracks';
 import { COL_ROUTES } from '../src/colroutes';
+import { bearingXZ, LocalProjection } from '../src/geo';
 import { parseGpx, routeLength } from '../src/gpx';
+import { GpxElevation } from '../src/gpxelev';
 
 const GPX_FILES = import.meta.glob('../public/parcours/*.gpx', {
   query: '?raw',
@@ -66,6 +70,30 @@ export function runColRouteChecks(): void {
         `cols connus : ${col.file} annoncé ${french(avg)} %, mesuré ${avg.toFixed(2)} %`,
       );
     }
+
+    // Every built-in col carries its own road furniture: foot panel with the
+    // total distance and one kilometre sign per remaining kilometre, each with
+    // the grade of the next kilometre from the GPX altitudes.
+    const furniture = colFromRoute(route);
+    const furnitureSide = furniture?.sides[0];
+    if (!furniture || !furnitureSide) {
+      throw new Error(`cols connus : ${col.file} ne donne pas de panneaux de col`);
+    }
+    if (Math.abs(furnitureSide.length - length) > 0.01) {
+      throw new Error(
+        `cols connus : ${col.file} panneaux sur ${furnitureSide.length.toFixed(2)} m au lieu de ${length.toFixed(2)} m`,
+      );
+    }
+    const kmSigns = Math.floor((furnitureSide.length - 150) / 1000);
+    if (kmSigns < 1) throw new Error(`cols connus : ${col.file} n'a aucun panneau kilométrique`);
+    for (let k = 1; k <= kmSigns; k++) {
+      const grade = nextKmGrade(furnitureSide, furnitureSide.length - k * 1000);
+      if (!Number.isFinite(grade) || Math.abs(grade) > 30) {
+        throw new Error(
+          `cols connus : ${col.file} pente du prochain km à ${k} km invalide (${grade.toFixed(2)} %)`,
+        );
+      }
+    }
   }
 
   for (const path of Object.keys(GPX_FILES)) {
@@ -74,5 +102,38 @@ export function runColRouteChecks(): void {
       throw new Error(`cols connus : public/parcours/${file} n'est pas dans la liste du menu`);
     }
   }
-  console.log(`cols connus : ${COL_ROUTES.length} parcours GPX OK`);
+
+  // Every built-in GPX is applied to its roads on every ride without loading
+  // the col route: the app carries one altitude track per col, and each one
+  // must give the trace altitude back at its own points.
+  if (BUILTIN_COL_TRACKS.length !== COL_ROUTES.length) {
+    throw new Error(
+      `cols connus : ${BUILTIN_COL_TRACKS.length} traces d'altitude intégrées pour ${COL_ROUTES.length} cols`,
+    );
+  }
+  for (const col of COL_ROUTES) {
+    const track = BUILTIN_COL_TRACKS.find((item) => item.name === col.name);
+    if (!track) throw new Error(`cols connus : aucune trace d'altitude intégrée pour ${col.file}`);
+    if (track.points.length < 100) {
+      throw new Error(`cols connus : ${col.file} n'a que ${track.points.length} points d'altitude`);
+    }
+    const mid = Math.floor(track.points.length / 2);
+    const a = track.points[mid - 1];
+    const b = track.points[mid];
+    const proj = new LocalProjection(b[0], b[1]);
+    const wa = proj.toWorld(a[0], a[1]);
+    const wb = proj.toWorld(b[0], b[1]);
+    const elev = new GpxElevation([track], proj);
+    const x = (wa.x + wb.x) / 2;
+    const z = (wa.z + wb.z) / 2;
+    const heading = bearingXZ(wb.x - wa.x, wb.z - wa.z);
+    const got = elev.at(x, z, heading);
+    const want = (a[2] + b[2]) / 2;
+    if (got === null || Math.abs(got - want) > 0.5) {
+      throw new Error(
+        `cols connus : ${col.file} altitude intégrée ${got === null ? 'absente' : got.toFixed(1)} au lieu de ${want.toFixed(1)} m`,
+      );
+    }
+  }
+  console.log(`cols connus : ${COL_ROUTES.length} parcours GPX OK (altitudes des ${BUILTIN_COL_TRACKS.length} cols intégrées)`);
 }

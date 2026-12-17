@@ -149,7 +149,8 @@ export function rememberGpxTrack(
   return kept;
 }
 
-function sameRide(a: SavedGpxTrack, b: SavedGpxTrack): boolean {
+/** Same GPX ride: same name and the same start, within 150 m. */
+export function sameRide(a: SavedGpxTrack, b: SavedGpxTrack): boolean {
   if (a.name !== b.name) return false;
   const start = a.points[0];
   const other = b.points[0];

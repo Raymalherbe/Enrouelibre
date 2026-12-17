@@ -7,7 +7,7 @@
 
 import * as THREE from 'three';
 import { addBox, RGB } from './bridges';
-import { ColInfo, ColPoint, ColSide } from './cols';
+import { ColInfo, ColPoint, ColSide, nextKmGrade } from './cols';
 import { LocalProjection } from './geo';
 import { ROAD_EDGE } from './graph';
 import { HeightField } from './height';
@@ -36,6 +36,12 @@ const FOOT_CLEAR = 40;
 const FOOT_ROOM = 2.0;
 /** Free space kept around a post, clear of the building walls. */
 const BORNE_ROOM = 0.6;
+/** A sign starts to grow at this distance from the rider, in metres. */
+const SIGN_NEAR = 45;
+/** At this distance it reaches its full approach size, in metres. */
+const SIGN_CLOSE = 12;
+/** Scale of a sign at close range: the panel stays easy to read. */
+const SIGN_SCALE = 1.75;
 
 /** A building footprint in world metres, with its bounding box. */
 export interface Block {
@@ -52,6 +58,13 @@ interface SignPos {
   dx: number;
   dz: number;
   ele: number;
+}
+
+interface PlacedSign {
+  root: THREE.Group;
+  x: number;
+  z: number;
+  scale: number;
 }
 
 function fr(value: number, digits = 0): string {
@@ -316,12 +329,12 @@ function paintFootSign(col: ColInfo, side: ColSide): HTMLCanvasElement {
   ctx.fillStyle = INK;
   ctx.textAlign = 'left';
 
-  const km = Math.round(side.length / 1000);
+  const kmText = `${fr(side.length / 1000, 1)} KM`;
   drawFlag(ctx, 62, 520, 86, 56);
   ctx.fillStyle = INK;
   ctx.textAlign = 'center';
-  fitText(ctx, `${km} KM`, 290, 62);
-  ctx.fillText(`${km} KM`, 302, 576);
+  fitText(ctx, kmText, 290, 62);
+  ctx.fillText(kmText, 302, 576);
   fitText(ctx, "D'ASCENSION", 290, 24);
   ctx.fillText("D'ASCENSION", 302, 602);
 
@@ -382,7 +395,12 @@ function paintFootSign(col: ColInfo, side: ColSide): HTMLCanvasElement {
 }
 
 /** Kilometre sign on the climb, after the Haute-Bigorre panels (photo 2). */
-function paintKmSign(col: ColInfo, side: ColSide, ele: number, remainingKm: number): HTMLCanvasElement {
+function paintKmSign(
+  col: ColInfo,
+  ele: number,
+  remainingKm: number,
+  nextGrade: number,
+): HTMLCanvasElement {
   const canvas = document.createElement('canvas');
   canvas.width = 512;
   canvas.height = 308;
@@ -413,8 +431,9 @@ function paintKmSign(col: ColInfo, side: ColSide, ele: number, remainingKm: numb
   drawCyclist(ctx, 340, 112, 140);
 
   ctx.textAlign = 'center';
-  fitText(ctx, `Moyenne de la pente : ${fr(side.avg, 0)}%`, 450, 32);
-  ctx.fillText(`Moyenne de la pente : ${fr(side.avg, 0)}%`, 256, 270);
+  const nextText = `Pente du prochain km : ${fr(nextGrade, 1)} %`;
+  fitText(ctx, nextText, 450, 32);
+  ctx.fillText(nextText, 256, 270);
   return canvas;
 }
 
@@ -433,6 +452,7 @@ export class ColLayer {
   private proj: LocalProjection | null = null;
   private radius = 0;
   private blocks: Block[] = [];
+  private signs: PlacedSign[] = [];
 
   constructor() {
     this.group.name = 'cols';
@@ -445,6 +465,7 @@ export class ColLayer {
       if (mesh.isMesh) mesh.geometry.dispose();
     });
     this.group.clear();
+    this.signs = [];
   }
 
   build(hf: HeightField, proj: LocalProjection, radius: number, cols: ColInfo[], blocks: Block[] = []): void {
@@ -570,8 +591,11 @@ export class ColLayer {
     // A panel every kilometre below the summit: 1 km, 2 km, 3 km...
     const kmSigns = Math.floor((side.length - 150) / 1000);
     for (let k = 1; k <= kmSigns; k++) {
-      const pos = this.at(side, side.length - k * 1000);
-      if (pos && Math.hypot(pos.x, pos.z) <= reach) this.addKmSign(col, side, pos, k);
+      const d = side.length - k * 1000;
+      const pos = this.at(side, d);
+      if (pos && Math.hypot(pos.x, pos.z) <= reach) {
+        this.addKmSign(col, side, pos, k, nextKmGrade(side, d));
+      }
     }
 
     // Outer edge: guard rail where the ground drops, red-and-white posts elsewhere.
@@ -790,22 +814,50 @@ export class ColLayer {
       post.position.set(sx, 1.5, -0.075);
       root.add(post);
     }
-    this.shadow(root);
-    this.group.add(root);
+    this.placeSign(root);
   }
 
-  private addKmSign(col: ColInfo, side: ColSide, pos: SignPos, remainingKm: number): void {
+  private addKmSign(
+    col: ColInfo,
+    side: ColSide,
+    pos: SignPos,
+    remainingKm: number,
+    nextGrade: number,
+  ): void {
     const root = this.signRoot(side, pos, side.halfWidth + ROAD_EDGE + 0.95);
     const ele = Math.round(pos.ele);
-    const key = [col.name, col.ele, ele, remainingKm, side.avg.toFixed(0)].join('|');
-    const mat = this.faceMaterial('km', key, paintKmSign(col, side, ele, remainingKm));
+    const key = [col.name, col.ele, ele, remainingKm, nextGrade.toFixed(1)].join('|');
+    const mat = this.faceMaterial('km', key, paintKmSign(col, ele, remainingKm, nextGrade));
     this.addBoard(root, KM_W, KM_H, 1.85, mat, 0.03);
 
     const post = new THREE.Mesh(new THREE.BoxGeometry(0.07, 2.25, 0.07), this.postMat);
     post.position.set(0, 1.0, -0.065);
     root.add(post);
+    this.placeSign(root);
+  }
+
+  /** Add a finished sign and keep it for the approach zoom. */
+  private placeSign(root: THREE.Group): void {
     this.shadow(root);
     this.group.add(root);
+    this.signs.push({ root, x: root.position.x, z: root.position.z, scale: 1 });
+  }
+
+  /** Signs grow as the rider comes close, then return to their own size. */
+  update(px: number, pz: number, dt: number): void {
+    if (this.signs.length === 0) return;
+    const ease = 1 - Math.exp(-6 * Math.max(0, Math.min(0.1, dt)));
+    for (const sign of this.signs) {
+      const dx = px - sign.x;
+      const dz = pz - sign.z;
+      const dist = Math.sqrt(dx * dx + dz * dz);
+      const t = Math.max(0, Math.min(1, (SIGN_NEAR - dist) / (SIGN_NEAR - SIGN_CLOSE)));
+      const smooth = t * t * (3 - 2 * t);
+      const target = 1 + (SIGN_SCALE - 1) * smooth;
+      sign.scale += (target - sign.scale) * ease;
+      if (Math.abs(target - sign.scale) < 0.002) sign.scale = target;
+      sign.root.scale.setScalar(sign.scale);
+    }
   }
 
   private shadow(root: THREE.Object3D): void {

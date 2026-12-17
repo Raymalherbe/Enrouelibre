@@ -39,6 +39,11 @@
             <span id="st-hr">—</span><small>bpm</small>
             <em>cœur</em>
           </div>
+          <!-- Compteur d'images, affiché seulement s'il est coché dans les paramètres. -->
+          <div class="stat hidden" id="stat-fps" title="Images par seconde">
+            <span id="st-fps">—</span><small>img/s</small>
+            <em id="st-fps-note"></em>
+          </div>
           <div class="stat">
             <span id="st-grade">0,0</span><small>% pente</small>
             <em id="st-grade-avg">moy. 0,0</em>
@@ -216,8 +221,6 @@
             Aucun parcours chargé : chaque carrefour te propose ses directions.
           </p>
           <button id="btn-route-clear" class="wide hidden">Retirer le parcours</button>
-          <p class="hint hidden" id="gpx-saved"></p>
-          <button id="btn-gpx-alt-clear" class="wide hidden">Oublier les pentes GPX enregistrées</button>
           <button id="btn-start" class="wide primary" disabled>Démarrer la balade</button>
           <p class="hint">
             Routes et carte : © OpenStreetMap (ODbL). Relief : SRTM via AWS Terrain Tiles.
@@ -273,9 +276,13 @@
           <!-- ================= Paramètres ================= -->
           <div id="tab-settings" class="hidden">
             <p class="hint">
-              Les mêmes réglages que le panneau ⚙ de la balade, sauf le téléchargement GPX.
+              Les mêmes réglages que le panneau ⚙ de la balade. Les pentes GPX se gèrent ici.
             </p>
             <div id="tab-settings-body"></div>
+            <p class="hint hidden" id="gpx-saved"></p>
+            <button id="btn-gpx-alt-clear" class="wide hidden">
+              Oublier les pentes GPX enregistrées
+            </button>
           </div>
 
           <!-- ================= Personnalisation ================= -->

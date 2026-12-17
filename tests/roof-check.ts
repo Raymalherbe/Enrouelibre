@@ -4,7 +4,7 @@
 // cover the same ground twice, which is how a crossing roof reads from below.
 // Run from tests/ride-alignment.test.ts.
 
-import { gablePlan, hipPlan, roofPieces, RoofPlan } from '../src/roof';
+import { gableEnds, gablePlan, hipPlan, roofPieces, RoofPlan } from '../src/roof';
 
 interface PlanPoint {
   x: number;
@@ -196,6 +196,12 @@ export function runRoofChecks(): void {
     ['maison 10 × 6', longFirst],
     ['maison 6 × 10', shortFirst],
   ] as const) {
+    // The gable ends are the short walls: they stay bare of windows.
+    const ends = gableEnds(ring).join(',');
+    const expected = ring === longFirst ? '1,3' : '0,2';
+    if (ends !== expected) {
+      throw new Error(`toits : ${name} — pignons ${ends} au lieu de ${expected}`);
+    }
     const plan = checkFootprint(name, ring, gablePlan, 1);
     const ridge = plan.ridges[0];
     const span = Math.hypot(ridge.m1.x - ridge.m0.x, ridge.m1.z - ridge.m0.z);
