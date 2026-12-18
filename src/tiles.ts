@@ -9,6 +9,7 @@
 // tiles instead of downloading the same area again and again.
 
 import { DEG, GeoPoint } from './geo';
+import { defaultTileStorage, TileStorage } from './offline';
 import { BBox, DownloadProgress, fetchBboxWorldData, RawWay, WorldData } from './osm';
 
 /** Web-Mercator zoom of the map tiles (~1.7 km at the latitude of France). */
@@ -44,6 +45,8 @@ export interface TileSample {
 export interface TileLoaderOptions {
   maxCached?: number;
   maxConcurrent?: number;
+  /** On-device tile cache; null disables it, omitted uses IndexedDB. */
+  storage?: TileStorage | null;
 }
 
 export interface TileLoaderStats {
@@ -51,6 +54,17 @@ export interface TileLoaderStats {
   inflight: number;
   fetches: number;
   failures: number;
+}
+
+/** Tiles around the rider, with only the tiles never delivered to the ride. */
+export interface TileClaim {
+  /** World clipped to the requested disc, as `loadAround` returns. */
+  world: WorldData;
+  /** Every tile of the disc, from the cache or freshly fetched. */
+  samples: TileSample[];
+  /** Tiles never claimed before (including tiles warmed by a prefetch). */
+  fresh: TileSample[];
+  failed: number;
 }
 
 function clampLat(lat: number): number {
@@ -201,7 +215,7 @@ function wayTouchesDisc(way: RawWay, center: GeoPoint, radius: number): boolean 
   return false;
 }
 
-function wayKey(way: RawWay): string {
+export function wayKey(way: RawWay): string {
   if (way.id !== 0) return `id:${way.id}`;
   const a = way.coords[0];
   const b = way.coords[way.coords.length - 1];
@@ -316,6 +330,7 @@ export class TileWorldLoader {
   private readonly fetchTile: TileFetcher;
   private readonly maxCached: number;
   private readonly maxConcurrent: number;
+  private readonly storage: TileStorage | null;
   private cache = new Map<string, CacheEntry>();
   private inflight = new Map<string, Promise<TileOutcome>>();
   private queue: Array<() => void> = [];
@@ -323,6 +338,8 @@ export class TileWorldLoader {
   private tick = 0;
   private fetches = 0;
   private failures = 0;
+  /** Tiles already handed to the ride's decor stream. */
+  private claimed = new Set<string>();
 
   constructor(
     fetchTile: TileFetcher = fetchBboxWorldData,
@@ -331,6 +348,7 @@ export class TileWorldLoader {
     this.fetchTile = fetchTile;
     this.maxCached = Math.max(1, options.maxCached ?? MAX_CACHED_TILES);
     this.maxConcurrent = Math.max(1, options.maxConcurrent ?? MAX_PARALLEL_TILES);
+    this.storage = options.storage === undefined ? defaultTileStorage : options.storage;
   }
 
   stats(): TileLoaderStats {
@@ -342,14 +360,14 @@ export class TileWorldLoader {
     };
   }
 
-  /** Fetch missing tiles around a disc and merge them into one world. */
-  async loadAround(
+  /** Fetch every missing tile of a disc and return the samples in order. */
+  private async acquire(
     center: GeoPoint,
     radius: number,
     onStatus?: (message: string) => void,
     onProgress?: DownloadProgress,
     signal?: AbortSignal,
-  ): Promise<WorldData> {
+  ): Promise<{ samples: TileSample[]; failed: number }> {
     const needed = tilesForCircle(center, radius);
     const protect = new Set(needed.map((tile) => tile.key));
     const outcomes = new Map<string, TileOutcome>();
@@ -413,9 +431,44 @@ export class TileWorldLoader {
       throw new Error(`Impossible de charger les tuiles OSM.${detail}`);
     }
 
-    const merged = mergeTileWorlds(samples, center, radius, failed);
     this.evict(protect);
-    return merged;
+    return { samples, failed };
+  }
+
+  /** Fetch missing tiles around a disc and merge them into one world. */
+  async loadAround(
+    center: GeoPoint,
+    radius: number,
+    onStatus?: (message: string) => void,
+    onProgress?: DownloadProgress,
+    signal?: AbortSignal,
+  ): Promise<WorldData> {
+    const { samples, failed } = await this.acquire(center, radius, onStatus, onProgress, signal);
+    return mergeTileWorlds(samples, center, radius, failed);
+  }
+
+  /** Clear the per-ride claim set; the downloaded tiles stay cached. */
+  resetClaims(): void {
+    this.claimed.clear();
+  }
+
+  /**
+   * Like `loadAround`, but remembers which tiles the ride has already added to
+   * its scene: `fresh` holds only the tiles never delivered before. A tile
+   * warmed by `prefetch` is still fresh until a ride claims it.
+   */
+  async claimAround(
+    center: GeoPoint,
+    radius: number,
+    onStatus?: (message: string) => void,
+    onProgress?: DownloadProgress,
+    signal?: AbortSignal,
+  ): Promise<TileClaim> {
+    const { samples, failed } = await this.acquire(center, radius, onStatus, onProgress, signal);
+    const world = mergeTileWorlds(samples, center, radius, failed);
+    const fresh = samples.filter((sample) => !this.claimed.has(sample.tile.key));
+    for (const sample of samples) this.claimed.add(sample.tile.key);
+    return { world, samples, fresh, failed };
   }
 
   /**
@@ -453,9 +506,18 @@ export class TileWorldLoader {
     let task: Promise<TileOutcome>;
     task = this.schedule(async (): Promise<TileOutcome> => {
       try {
+        // A tile kept on the device from an earlier visit needs no network.
+        const stored = this.storage
+          ? await this.storage.get(tile.key).catch(() => null)
+          : null;
+        if (stored && Array.isArray(stored.roads)) {
+          this.cache.set(tile.key, { data: stored, used: ++this.tick });
+          return { ok: true, data: stored };
+        }
         const data = await this.fetchTile(tile.bbox, onStatus, undefined, signal);
         this.fetches++;
         this.cache.set(tile.key, { data, used: ++this.tick });
+        if (this.storage) void this.storage.put(tile.key, data).catch(() => {});
         return { ok: true, data };
       } catch (error) {
         this.failures++;
@@ -506,5 +568,127 @@ export class TileWorldLoader {
       if (oldestKey === null) break;
       this.cache.delete(oldestKey);
     }
+  }
+}
+
+const WAY_BUCKETS: Array<Exclude<WayBucket, 'trees'>> = [
+  'roads',
+  'buildings',
+  'areas',
+  'waterways',
+  'coastlines',
+  'railways',
+  'barriers',
+];
+
+function emptyWorld(center: GeoPoint, radius: number, source: string): WorldData {
+  return {
+    roads: [],
+    buildings: [],
+    areas: [],
+    waterways: [],
+    coastlines: [],
+    railways: [],
+    barriers: [],
+    trees: [],
+    center: { lon: center.lon, lat: center.lat },
+    radius,
+    source,
+  };
+}
+
+/** The new content brought by one tile, with no item already owned by an earlier tile. */
+export interface TileContribution {
+  tile: TileRef;
+  delta: WorldData;
+}
+
+export interface AccumulationResult {
+  tiles: TileContribution[];
+  /** Every new item of the batch, merged once across the tiles. */
+  delta: WorldData;
+  addedWays: number;
+  addedTrees: number;
+  totalTiles: number;
+}
+
+/**
+ * The decor world of a ride, grown tile after tile. Each way and each tree
+ * enters once, even when two adjacent tiles both return it: the scene can then
+ * append only the fresh content of a tile without ever rebuilding what is
+ * already on screen.
+ */
+export class WorldAccumulator {
+  world: WorldData;
+  private seen = new Map<Exclude<WayBucket, 'trees'>, Set<string>>();
+  private seenTrees = new Set<string>();
+  private sources = new Set<string>();
+  private tileKeys = new Set<string>();
+  private tileCount = 0;
+
+  constructor(center: GeoPoint = { lon: 0, lat: 0 }, radius = 0) {
+    this.world = emptyWorld(center, radius, 'OSM');
+    this.reset(center, radius);
+  }
+
+  reset(center: GeoPoint, radius = 0): void {
+    this.world = emptyWorld(center, radius, 'OSM');
+    this.seen.clear();
+    this.seenTrees.clear();
+    this.sources.clear();
+    this.tileKeys.clear();
+    this.tileCount = 0;
+    for (const bucket of WAY_BUCKETS) this.seen.set(bucket, new Set());
+  }
+
+  /** Add tile samples and return only what was not already in the world. */
+  addSamples(center: GeoPoint, radius: number, samples: TileSample[]): AccumulationResult {
+    const merged = emptyWorld(center, radius, '');
+    const tiles: TileContribution[] = [];
+    let addedWays = 0;
+    let addedTrees = 0;
+
+    for (const sample of samples) {
+      const tileDelta = emptyWorld(center, radius, sample.data.source);
+      for (const bucket of WAY_BUCKETS) {
+        const seen = this.seen.get(bucket)!;
+        const incoming = sample.data[bucket] ?? [];
+        for (const way of incoming) {
+          if (way.coords.length < 2) continue;
+          const key = `${bucket}:${wayKey(way)}`;
+          if (seen.has(key)) continue;
+          seen.add(key);
+          tileDelta[bucket].push(way);
+          merged[bucket].push(way);
+          this.world[bucket].push(way);
+          addedWays++;
+        }
+      }
+      for (const tree of sample.data.trees ?? []) {
+        const key = `${tree.lat.toFixed(7)},${tree.lon.toFixed(7)}`;
+        if (this.seenTrees.has(key)) continue;
+        this.seenTrees.add(key);
+        tileDelta.trees.push(tree);
+        merged.trees.push(tree);
+        this.world.trees.push(tree);
+        addedTrees++;
+      }
+      if (sample.data.source) this.sources.add(sample.data.source);
+      if (!this.tileKeys.has(sample.tile.key)) {
+        this.tileKeys.add(sample.tile.key);
+        this.tileCount++;
+      }
+      tiles.push({ tile: sample.tile, delta: tileDelta });
+    }
+
+    this.world.center = { lon: center.lon, lat: center.lat };
+    this.world.radius = radius;
+    const origins = Array.from(this.sources).join(' + ') || 'OSM';
+    this.world.source = `${origins} · ${this.tileCount} ${this.tileCount > 1 ? 'tuiles' : 'tuile'}`;
+    merged.center = { lon: center.lon, lat: center.lat };
+    merged.radius = radius;
+    merged.source = `${origins} · ${samples.length} ${samples.length > 1 ? 'nouvelles tuiles' : 'nouvelle tuile'}`;
+
+    return { tiles, delta: merged, addedWays, addedTrees, totalTiles: this.tileCount };
   }
 }

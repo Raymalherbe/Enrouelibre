@@ -27,7 +27,7 @@ import {
   savedTracksLength,
   trackWithElevation,
 } from './gpxelev';
-import { DirectionOption, RoadGraph } from './graph';
+import { DirectionOption, GraphEdge, GraphNode, RoadGraph } from './graph';
 import { RouteGuide, routeToWorld } from './guide';
 import { FreewheelSound } from './freewheel';
 import { HeightField } from './height';
@@ -83,7 +83,7 @@ import {
   wheelRadiusM,
 } from './rider';
 import { searchPlace, WorldData } from './osm';
-import { TILE_PREFETCH_MARGIN, TileWorldLoader } from './tiles';
+import { TILE_PREFETCH_MARGIN, TileWorldLoader, WorldAccumulator } from './tiles';
 import { climbRoad, colFromRoute, ColInfo, ColService, roadKey } from './cols';
 import { BUILTIN_COL_TRACKS, isBuiltinTrack } from './coltracks';
 import { AutoQuality, reducedQuality } from './perf';
@@ -136,9 +136,11 @@ let ui!: Ui;
 let pickerMap: MapView | null = null;
 let hudMap: MapView | null = null;
 let world: WorldData | null = null;
+let accumulator: WorldAccumulator | null = null;
 let proj: LocalProjection | null = null;
 let graph: RoadGraph | null = null;
 let hf: HeightField | null = null;
+let gpxElevation: GpxElevation | null = null;
 let ride: RideController | null = null;
 let started = false;
 let loading = false;
@@ -365,6 +367,15 @@ function syncSimPanel(): void {
   ui.setSimVisible(!(trainerLive || cadenceSensor.connected));
 }
 
+/** Keep the app shell on the device so the app opens without network. */
+function registerOfflineShell(): void {
+  if (!import.meta.env.PROD || !('serviceWorker' in navigator)) return;
+  const base = import.meta.env.BASE_URL;
+  void navigator.serviceWorker.register(`${base}sw.js`, { scope: base }).catch(() => {
+    /* service worker refusé (navigation privée) : l'app marche sans */
+  });
+}
+
 function boot(): void {
   ui = new Ui({
     onStart: (center, radius, inverted) => {
@@ -528,6 +539,7 @@ function boot(): void {
     onWorkoutStop: () => stopWorkout(),
   });
 
+  registerOfflineShell();
   ui.showHud(false);
   ui.setGpxAltInfo(savedGpxInfo(), canForgetGpx());
   ui.setGear(physics.gear, physics.gearCount);
@@ -577,6 +589,14 @@ function boot(): void {
     ui.setStartBusy(null);
     pickPlace(DEFAULT_START.lon, DEFAULT_START.lat, DEFAULT_START.label);
   });
+  // Offline, the basemap tiles cannot load: the start screen must still work.
+  window.setTimeout(() => {
+    if (!pickerMap || pickerMap.isReady) return;
+    ui.setStartBusy(null);
+    if (pickerMarkerLon === null) {
+      pickPlace(DEFAULT_START.lon, DEFAULT_START.lat, DEFAULT_START.label);
+    }
+  }, 4000);
 
   window.addEventListener('resize', () => {
     scene.resize();
@@ -751,13 +771,17 @@ async function startRide(
   try {
     ui.setStartBusy('Routes OpenStreetMap…');
     ui.setStartProgress(0);
-    const data = await tileLoader.loadAround(
+    tileLoader.resetClaims();
+    const claim = await tileLoader.claimAround(
       center,
       radius,
       (message) => ui.setStartBusy(message),
       (fraction) =>
         ui.setStartProgress(fraction === 'unknown' ? 'unknown' : 0.02 + fraction * 0.55),
     );
+    accumulator = new WorldAccumulator(center, radius);
+    accumulator.addSamples(center, radius, claim.samples);
+    const data = accumulator.world;
     if (data.roads.length === 0) {
       throw new Error('Aucune route carrossable ici. Choisis un point plus habité.');
     }
@@ -866,7 +890,7 @@ async function buildWorld(
   world = data;
   graph = nextGraph;
   hf = nextHf;
-  void radius;
+  gpxElevation = nextElev;
   void refreshCols(center, localRoads(data));
 }
 
@@ -1228,45 +1252,84 @@ async function reloadRegion(lat: number, lon: number): Promise<void> {
   ui.setRegionLoading('Zone suivante · routes OSM');
   ui.setRegionProgress(0);
   const radius = region.radius;
-  // The rider keeps rolling on the old world while the next one loads: its
-  // projection is kept to find where it stands once the swap is done.
-  const oldProj = proj;
   try {
-    const data = await tileLoader.loadAround(
+    // Fixed projection for the whole ride: the new tiles are merged into the
+    // accumulated world, and only their fresh content is appended to the scene.
+    const claim = await tileLoader.claimAround(
       { lat, lon },
       radius,
       (message) => ui.setRegionLoading(message),
       (fraction) =>
         ui.setRegionProgress(fraction === 'unknown' ? 'unknown' : 0.02 + fraction * 0.55),
     );
-    if (data.roads.length === 0) throw new Error('zone sans route');
+    if (claim.world.roads.length === 0) throw new Error('zone sans route');
+    if (!accumulator) accumulator = new WorldAccumulator({ lat, lon }, radius);
+    const acc = accumulator.addSamples({ lat, lon }, radius, claim.samples);
+    const current = accumulator.world;
+    world = current;
     ui.setRegionLoading('Zone suivante · relief (MNT)');
     ui.setRegionProgress(0.58);
     await elevation.loadArea(lon, lat, radius + 300, (done, total) =>
       ui.setRegionProgress(0.58 + 0.32 * (done / total)),
     );
-    ui.setRegionLoading('Zone suivante · décor 3D');
-    ui.setRegionProgress(0.92);
-    await buildWorld(data, { lon, lat }, radius);
-    // Resume where the rider is now, not at the point that triggered the load:
-    // coming back there made it lose every metre ridden meanwhile, with an
-    // altitude step down and a slope spike at the switch.
-    let here = { lon, lat };
-    let target = { x: 0, z: 0 };
-    let heading = 0;
-    if (ride && oldProj) {
-      here = oldProj.toGeo(ride.position.x, ride.position.z);
-      target = proj!.toWorld(here.lon, here.lat);
-      heading = ride.bearing;
+    const pos = ride?.position ?? { x: 0, z: 0 };
+    const centerX = pos.x;
+    const centerZ = pos.z;
+    const here = proj!.toGeo(centerX, centerZ);
+    let newEdges: GraphEdge[] = [];
+    const hasNew =
+      acc.addedWays > 0 ||
+      acc.addedTrees > 0 ||
+      acc.delta.buildings.length > 0 ||
+      acc.delta.areas.length > 0 ||
+      acc.delta.waterways.length > 0 ||
+      acc.delta.coastlines.length > 0 ||
+      acc.delta.railways.length > 0 ||
+      acc.delta.barriers.length > 0;
+    if (hasNew && proj && graph && hf) {
+      ui.setRegionLoading('Zone suivante · décor 3D');
+      ui.setRegionProgress(0.92);
+      await hf.ensure(centerX, centerZ, Math.min(radius, 900));
+      if (acc.delta.roads.length > 0) {
+        const newWayIds = new Set(acc.delta.roads.map((way) => way.id));
+        graph.rebuild(current.roads, proj);
+        for (const edge of graph.edges) {
+          if (newWayIds.has(edge.wayId)) newEdges.push(edge);
+        }
+        if (ride) {
+          const resume = graph.resumeOnNearest(
+            { x: ride.position.x, z: ride.position.z },
+            ride.bearing,
+          );
+          if (resume) ride.retarget(resume.edgeId, resume.s, resume.dir);
+        }
+      }
+      const touchedNodes = new Map<number, GraphNode>();
+      for (const edge of newEdges) {
+        touchedNodes.set(edge.a, graph.node(edge.a));
+        touchedNodes.set(edge.b, graph.node(edge.b));
+      }
+      await scene.extendWorld(
+        acc.delta,
+        current,
+        proj,
+        hf,
+        graph,
+        newEdges,
+        Array.from(touchedNodes.values()),
+        centerX,
+        centerZ,
+        radius,
+        gpxElevation,
+      );
     }
-    const resume = graph!.resumeOnNearest(target, heading);
-    if (!resume) throw new Error('aucune route proche');
-    region = { lon: here.lon, lat: here.lat, radius: data.radius };
+    // Re-centre on where the rider is once the tiles are added: a slow append
+    // must not leave the region centre behind and trigger another reload at once.
+    const end = ride && proj ? proj.toGeo(ride.position.x, ride.position.z) : here;
+    region = { lon: end.lon, lat: end.lat, radius };
     tilePrefetchAnchor = null;
     lastTilePrefetch = 0;
-    attachRide(resume.edgeId, resume.s, resume.dir);
-    // The projection moved: photo hedges are read again around the new region.
-    bocageAnchor.set = false;
+    if (hasNew) void refreshCols({ lon: end.lon, lat: end.lat }, localRoads(current));
     if (hudMap && graph && proj) {
       hudMap.setRoads(graph, proj);
       hudMap.setTrack(rideTrack.pairs());

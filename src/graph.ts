@@ -245,6 +245,18 @@ export class RoadGraph {
     return g;
   }
 
+  /**
+   * Rebuild the graph in place from the growing world. Every holder (the ride
+   * controller, the scene, the map) keeps the same RoadGraph object, so a new
+   * tile adds its roads without any layer being torn down.
+   */
+  rebuild(ways: RawWay[], proj: LocalProjection): void {
+    const next = RoadGraph.build(ways, proj);
+    this.nodes = next.nodes;
+    this.edges = next.edges;
+    this.nodeByKey = next.nodeByKey;
+  }
+
   edge(id: number): GraphEdge {
     return this.edges[id];
   }

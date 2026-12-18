@@ -211,8 +211,8 @@ export class SeaLayer {
       }
     }
     const shoreOf = (x: number, z: number): number => {
-      const ix = Math.floor((x + half) / step);
-      const iz = Math.floor((z + half) / step);
+      const ix = Math.floor((x - mask.centerX + half) / step);
+      const iz = Math.floor((z - mask.centerZ + half) / step);
       if (ix < 0 || iz < 0 || ix >= n || iz >= n) return 1;
       const d = shoreCells[iz * n + ix];
       if (d < 0) return 1;
@@ -312,8 +312,8 @@ export class SeaLayer {
     for (let iz = 0; iz < n; iz++) {
       for (let ix = 0; ix < n; ix++) {
         const sea = mask.cellIsSea(ix, iz);
-        const x0 = -half + ix * step;
-        const z0 = -half + iz * step;
+        const x0 = mask.centerX - half + ix * step;
+        const z0 = mask.centerZ - half + iz * step;
         const x1 = x0 + step;
         const z1 = z0 + step;
         // Find the nearest coast segment, crossing the cell or not: the mask
@@ -380,13 +380,19 @@ export class SeaLayer {
       addPoint(dx, dz, 1);
       indices.push(base, base + 2, base + 1, base, base + 3, base + 2);
     };
+    const left = mask.centerX - half;
+    const right = mask.centerX + half;
+    const top = mask.centerZ - half;
+    const bottom = mask.centerZ + half;
     for (let i = 0; i < n; i++) {
-      const lo = -half + i * step;
+      const lo = top + i * step;
       const hi = lo + step;
-      if (mask.cellIsSea(0, i)) apron(-half, lo, -half, hi, -half - SEA_APRON, hi, -half - SEA_APRON, lo);
-      if (mask.cellIsSea(n - 1, i)) apron(half, lo, half, hi, half + SEA_APRON, hi, half + SEA_APRON, lo);
-      if (mask.cellIsSea(i, 0)) apron(lo, -half, hi, -half, hi, -half - SEA_APRON, lo, -half - SEA_APRON);
-      if (mask.cellIsSea(i, n - 1)) apron(lo, half, hi, half, hi, half + SEA_APRON, lo, half + SEA_APRON);
+      const lox = left + i * step;
+      const hix = lox + step;
+      if (mask.cellIsSea(0, i)) apron(left, lo, left, hi, left - SEA_APRON, hi, left - SEA_APRON, lo);
+      if (mask.cellIsSea(n - 1, i)) apron(right, lo, right, hi, right + SEA_APRON, hi, right + SEA_APRON, lo);
+      if (mask.cellIsSea(i, 0)) apron(lox, top, hix, top, hix, top - SEA_APRON, lox, top - SEA_APRON);
+      if (mask.cellIsSea(i, n - 1)) apron(lox, bottom, hix, bottom, hix, bottom + SEA_APRON, lox, bottom + SEA_APRON);
     }
 
     const geometry = new THREE.BufferGeometry();

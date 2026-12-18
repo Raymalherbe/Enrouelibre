@@ -202,6 +202,20 @@ export class RideController {
   }
 
   /**
+   * Follow the rebuilt graph without restarting the ride: the bike stays on
+   * the same road at the same place, only its edge reference is refreshed.
+   */
+  retarget(edgeId: number, s: number, dir: 1 | -1): void {
+    this.edge = this.graph.edge(edgeId);
+    this.dir = dir;
+    this.s = clamp(s, 0.5, Math.max(1, this.edge.length - 0.5));
+    this.transition = null;
+    this.junctionOptions = null;
+    this.junctionScanned = false;
+    this.requested = null;
+  }
+
+  /**
    * Turn round and ride back the way the rider came. The slope window counted
    * the road the other way round, so it starts again: the HUD then reads the
    * same gradient with the opposite sign, measured in the new direction.

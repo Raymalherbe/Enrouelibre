@@ -86,12 +86,19 @@ export class LandCover {
   private cells = new Map<number, number[]>();
 
   constructor(areas: AreaPoly[]) {
-    // Bigger polygons win when they overlap (a forest containing a meadow).
-    this.areas = areas.sort((a, b) => b.area - a.area);
-    // Each polygon is listed in the cells its bounding box touches, in the
-    // same order: a point test then reads the few polygons of its cell
-    // instead of walking every wood and meadow of the whole region on each
-    // terrain vertex.
+    this.areas = areas;
+    this.reindex();
+  }
+
+  /**
+   * Bigger polygons win when they overlap (a forest containing a meadow), and
+   * each polygon is listed in the cells its bounding box touches: a point test
+   * then reads the few polygons of its cell instead of walking every wood and
+   * meadow of the whole region on each terrain vertex.
+   */
+  private reindex(): void {
+    this.areas.sort((a, b) => b.area - a.area);
+    this.cells.clear();
     for (let i = 0; i < this.areas.length; i++) {
       const [minX, minZ, maxX, maxZ] = this.areas[i].bbox;
       const x0 = Math.floor(minX / COVER_CELL);
@@ -109,8 +116,13 @@ export class LandCover {
     }
   }
 
-  static build(rawAreas: RawWay[], proj: LocalProjection): LandCover {
-    const areas: AreaPoly[] = [];
+  /**
+   * Add the land-cover polygons of a new tile to the existing cover, in place:
+   * the terrain and details layers share this object, so the next chunks see
+   * the new woods and fields without rebuilding the ones already drawn.
+   */
+  addRawAreas(rawAreas: RawWay[], proj: LocalProjection): number {
+    let added = 0;
     for (const way of rawAreas) {
       const cls = surfaceOf(way.tags);
       if (!cls) continue;
@@ -119,9 +131,17 @@ export class LandCover {
       const bbox = bboxOf(ring);
       const area = (bbox[2] - bbox[0]) * (bbox[3] - bbox[1]);
       if (area < 30) continue;
-      areas.push({ id: areas.length, ring, surface: cls.surface, bbox, area });
+      this.areas.push({ id: this.areas.length + added, ring, surface: cls.surface, bbox, area });
+      added++;
     }
-    return new LandCover(areas);
+    if (added > 0) this.reindex();
+    return added;
+  }
+
+  static build(rawAreas: RawWay[], proj: LocalProjection): LandCover {
+    const cover = new LandCover([]);
+    cover.addRawAreas(rawAreas, proj);
+    return cover;
   }
 
   /** Surface id at a world position, or -1 when unknown. */

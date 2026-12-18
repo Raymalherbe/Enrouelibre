@@ -3,8 +3,11 @@
 // tile seam, the cache must reuse tiles and prefetch the next ring, and a
 // failed tile must not lose the others.
 
+import { ElevationService } from '../src/elevation';
 import { DEG, GeoPoint, LocalProjection } from '../src/geo';
 import { RoadGraph } from '../src/graph';
+import { LandCover } from '../src/landcover';
+import { oldestKeys, type DemStorage, type TileStorage } from '../src/offline';
 import { buildBboxQuery, type BBox, type RawWay, type WorldData } from '../src/osm';
 import {
   mergeTileWorlds,
@@ -14,6 +17,7 @@ import {
   tilesForCircle,
   TILE_ZOOM,
   TileWorldLoader,
+  WorldAccumulator,
   type TileFetcher,
 } from '../src/tiles';
 
@@ -351,8 +355,346 @@ function checkCacheAndPrefetch(): Promise<void> {
   })();
 }
 
+function checkAccumulationAndGraph(): Promise<void> {
+  let seq = 100;
+  const sharedTree = geoAt(0, 0);
+  const fake: TileFetcher = async (bbox: BBox) => {
+    const lon = (bbox.west + bbox.east) / 2;
+    const lat = (bbox.south + bbox.north) / 2;
+    const world = emptyWorld('API OSM', { lon, lat });
+    // Every tile returns the same through-road and a road of its own.
+    world.roads.push(way(100, [geoAt(-300, 0), geoAt(300, 0)]));
+    const id = ++seq;
+    world.roads.push(way(id, [geoAt(-100, 120 + id), geoAt(100, 120 + id)]));
+    world.trees.push({ lon: sharedTree.lon, lat: sharedTree.lat });
+    const ownTree = geoAt(120 + (id % 7), 160);
+    world.trees.push(ownTree);
+    world.areas.push(
+      way(
+        500 + id,
+        [
+          geoAt(-40, 80),
+          geoAt(40, 80),
+          geoAt(40, 160),
+          geoAt(-40, 160),
+          geoAt(-40, 80),
+        ],
+        { natural: 'wood' },
+      ),
+    );
+    return world;
+  };
+  return checkAccumulationAndGraphAsync(fake);
+}
+
+async function checkAccumulationAndGraphAsync(fake: TileFetcher): Promise<void> {
+  const loader = new TileWorldLoader(fake, { maxCached: 60, maxConcurrent: 4 });
+  const radius = 500;
+  const needed1 = tilesForCircle(CENTER, radius);
+  const first = await loader.claimAround(CENTER, radius);
+  if (first.fresh.length !== needed1.length) {
+    throw new Error(
+      `tuiles : premier chargement, ${first.fresh.length} tuiles fraîches au lieu de ${needed1.length}`,
+    );
+  }
+  const acc = new WorldAccumulator(CENTER, radius);
+  const r1 = acc.addSamples(CENTER, radius, first.samples);
+  // Each tile brings one shared road, one road of its own and one wood.
+  const expectedWays = needed1.length * 2 + 1;
+  if (r1.addedWays !== expectedWays || acc.world.roads.length !== needed1.length + 1) {
+    throw new Error(
+      `tuiles : accumulation initiale ${r1.addedWays} objets / ${acc.world.roads.length} routes au lieu de ${expectedWays} / ${needed1.length + 1} (route partagée dédoublonnée)`,
+    );
+  }
+  if (acc.world.areas.length !== needed1.length) {
+    throw new Error(`tuiles : ${acc.world.areas.length} forêts au lieu de ${needed1.length}`);
+  }
+  if (r1.addedTrees !== needed1.length + 1) {
+    throw new Error(
+      `tuiles : ${r1.addedTrees} arbres ajoutés au lieu de ${needed1.length + 1} (arbre partagé dédoublonné)`,
+    );
+  }
+  const deltaSum = r1.tiles.reduce((n, item) => n + item.delta.roads.length, 0);
+  if (deltaSum !== needed1.length + 1) {
+    throw new Error(`tuiles : somme des deltas de routes ${deltaSum} ≠ ${needed1.length + 1}`);
+  }
+  if (r1.totalTiles !== needed1.length || !acc.world.source.includes(`${needed1.length} tuiles`)) {
+    throw new Error(`tuiles : provenance cumulée inattendue « ${acc.world.source} »`);
+  }
+
+  // Claiming the same place again brings no fresh tile and no new decor.
+  const again = await loader.claimAround(CENTER, radius);
+  if (again.fresh.length !== 0) {
+    throw new Error(`tuiles : ${again.fresh.length} tuile(s) fraîche(s) au second passage`);
+  }
+  const r2 = acc.addSamples(CENTER, radius, again.samples);
+  if (r2.addedWays !== 0 || r2.addedTrees !== 0 || r2.totalTiles !== needed1.length) {
+    throw new Error('tuiles : un second passage a réajouté du décor ou recompté les tuiles');
+  }
+
+  // Move away: only the fresh tiles add content, the shared road stays once.
+  const moved = geoAt(2000, 0);
+  const needed2 = tilesForCircle(moved, radius);
+  const freshKeys = needed2
+    .filter((tile) => !needed1.some((old) => old.key === tile.key))
+    .map((tile) => tile.key);
+  const second = await loader.claimAround(moved, radius);
+  const gotFresh = second.fresh.map((sample) => sample.tile.key).sort();
+  if (gotFresh.join() !== [...freshKeys].sort().join()) {
+    throw new Error('tuiles : les tuiles fraîches du déplacement ne correspondent pas au nouveau disque');
+  }
+  const r3 = acc.addSamples(moved, radius, second.samples);
+  if (r3.addedWays !== freshKeys.length * 2 || acc.world.roads.length !== needed1.length + freshKeys.length + 1) {
+    throw new Error(
+      `tuiles : le déplacement a ajouté ${r3.addedWays} objets au lieu de ${freshKeys.length * 2} (la route partagée reste unique)`,
+    );
+  }
+  const nonEmptyTiles = r3.tiles.filter((item) => item.delta.roads.length > 0).length;
+  if (nonEmptyTiles !== freshKeys.length) {
+    throw new Error(`tuiles : ${nonEmptyTiles} tuiles avec décor au lieu de ${freshKeys.length}`);
+  }
+  const totalTiles = needed1.length + freshKeys.length;
+  if (r3.totalTiles !== totalTiles || !acc.world.source.includes(`${totalTiles} tuiles`)) {
+    throw new Error(`tuiles : total cumulé ${r3.totalTiles} au lieu de ${totalTiles}`);
+  }
+
+  // A new ride clears the claims while keeping the cache; every tile is fresh.
+  loader.resetClaims();
+  const reset = await loader.claimAround(moved, radius);
+  if (reset.fresh.length !== needed2.length) {
+    throw new Error(
+      `tuiles : après remise à zéro, ${reset.fresh.length} tuiles fraîches au lieu de ${needed2.length}`,
+    );
+  }
+  const acc2 = new WorldAccumulator(moved, radius);
+  const r4 = acc2.addSamples(moved, radius, reset.samples);
+  if (r4.totalTiles !== needed2.length || r4.addedWays !== needed2.length * 2 + 1) {
+    throw new Error('tuiles : une nouvelle balade ne reconstruit pas son monde depuis les tuiles');
+  }
+
+  // The graph and the land cover grow in place: holders keep the same object.
+  const proj = new LocalProjection(CENTER.lon, CENTER.lat);
+  const base = way(1, [geoAt(-100, 0), geoAt(0, 0), geoAt(100, 0)]);
+  const branch = way(2, [geoAt(0, 0), geoAt(0, 100)]);
+  const graph = RoadGraph.build([base], proj);
+  const graphRef = graph;
+  if (graph.edges.length !== 1) throw new Error('graphe : une route de base doit donner une arête');
+  graph.rebuild([base, branch], proj);
+  const rebuiltEdges = graph.edges.length as number;
+  if (graph !== graphRef || rebuiltEdges !== 3) {
+    throw new Error(
+      `graphe : reconstruction en place attendue (3 arêtes avec le carrefour), obtenu ${rebuiltEdges}`,
+    );
+  }
+  const area = way(
+    3,
+    [geoAt(-40, -40), geoAt(40, -40), geoAt(40, 40), geoAt(-40, 40), geoAt(-40, -40)],
+    { natural: 'wood' },
+  );
+  const secondArea = way(
+    4,
+    [geoAt(80, 80), geoAt(160, 80), geoAt(160, 160), geoAt(80, 160), geoAt(80, 80)],
+    { natural: 'wood' },
+  );
+  const cover = LandCover.build([area], proj);
+  if (cover.areas.length !== 1) throw new Error('couvert : la forêt initiale manque');
+  const added = cover.addRawAreas([secondArea], proj);
+  const areaCount = cover.areas.length as number;
+  if (added !== 1 || areaCount !== 2) {
+    throw new Error('couvert : la forêt de la nouvelle tuile n’est pas ajoutée en place');
+  }
+
+  console.log(
+    `tuiles : accumulation incrémentale OK (${needed1.length} puis +${freshKeys.length} tuiles, route et arbre partagés uniques, deltas par tuile, graphe et couvert mutés en place)`,
+  );
+}
+
+class MapTileStorage implements TileStorage {
+  items = new Map<string, WorldData>();
+
+  async get(key: string): Promise<WorldData | null> {
+    return this.items.get(key) ?? null;
+  }
+
+  async put(key: string, data: WorldData): Promise<void> {
+    this.items.set(key, data);
+  }
+}
+
+class MapDemStorage implements DemStorage {
+  items = new Map<string, Float32Array>();
+
+  async get(key: string): Promise<Float32Array | null> {
+    const data = this.items.get(key);
+    return data ? data.slice() : null;
+  }
+
+  async put(key: string, data: Float32Array): Promise<void> {
+    this.items.set(key, data.slice());
+  }
+}
+
+function tileFetcher(onCall: () => void): TileFetcher {
+  let id = 1000;
+  return async (bbox) => {
+    onCall();
+    const center = { lon: (bbox.west + bbox.east) / 2, lat: (bbox.south + bbox.north) / 2 };
+    const data = emptyWorld('Test', center);
+    // Every tile returns its own road through the disc centre, so merged roads
+    // stay inside the disc whatever corner tile it is.
+    data.roads.push(way(++id, [CENTER, { lon: CENTER.lon + 0.0005, lat: CENTER.lat }]));
+    return data;
+  };
+}
+
+function checkCacheEvictionOrder(): void {
+  const drop = oldestKeys(['a', 'b', 'c', 'd'], [30, 10, 40, 20], 2);
+  if (drop.join(',') !== 'b,d') {
+    throw new Error(`cache local : ordre d’éviction faux (${drop.join(',') || 'vide'} au lieu de b,d)`);
+  }
+  if (oldestKeys(['a', 'b'], [1, 2], 2).length !== 0) {
+    throw new Error('cache local : aucune tuile ne doit être retirée sous la limite');
+  }
+  console.log('cache local : éviction LRU OK (les plus anciennes tuiles sont retirées en premier)');
+}
+
+async function checkOfflineTileCache(): Promise<void> {
+  const storage = new MapTileStorage();
+  let calls = 0;
+  const first = new TileWorldLoader(tileFetcher(() => calls++), {
+    maxCached: 40,
+    maxConcurrent: 2,
+    storage,
+  });
+  const claim1 = await first.claimAround(CENTER, 300);
+  if (calls === 0 || storage.items.size !== claim1.samples.length) {
+    throw new Error(
+      `cache local : les tuiles téléchargées doivent être enregistrées (${storage.items.size}/${claim1.samples.length})`,
+    );
+  }
+
+  // Nouvelle page, même appareil : aucune requête réseau, tout vient du stockage.
+  let offlineCalls = 0;
+  const second = new TileWorldLoader(
+    async () => {
+      offlineCalls++;
+      throw new Error('hors ligne');
+    },
+    { maxCached: 40, maxConcurrent: 2, storage },
+  );
+  const claim2 = await second.claimAround(CENTER, 300);
+  if (offlineCalls !== 0) {
+    throw new Error(`cache local : ${offlineCalls} requête(s) réseau alors que les tuiles sont enregistrées`);
+  }
+  if (claim2.world.roads.length !== claim1.world.roads.length) {
+    throw new Error('cache local : les routes relues ne correspondent pas aux tuiles enregistrées');
+  }
+  if (claim2.fresh.length !== claim2.samples.length) {
+    throw new Error('cache local : les tuiles relues doivent entrer dans le décor d’une nouvelle balade');
+  }
+
+  // Un stockage en panne ne doit jamais bloquer le chargement réseau.
+  const broken: TileStorage = {
+    get: async () => {
+      throw new Error('stockage indisponible');
+    },
+    put: async () => {
+      throw new Error('stockage indisponible');
+    },
+  };
+  let netCalls = 0;
+  const fallback = new TileWorldLoader(tileFetcher(() => netCalls++), {
+    maxCached: 40,
+    maxConcurrent: 2,
+    storage: broken,
+  });
+  const claim3 = await fallback.claimAround(CENTER, 300);
+  if (netCalls === 0 || claim3.samples.length === 0 || claim3.world.roads.length === 0) {
+    throw new Error('cache local : un stockage en panne doit laisser le réseau charger les tuiles');
+  }
+
+  console.log(
+    `tuiles : cache local OK (${storage.items.size} tuiles gardées, 2e chargement hors ligne sans réseau, stockage en panne contourné)`,
+  );
+}
+
+class FakeElevation extends ElevationService {
+  downloads = 0;
+
+  constructor(
+    store: DemStorage | null,
+    private readonly height = 420,
+  ) {
+    super(15, store);
+  }
+
+  protected override async downloadTile(): Promise<Float32Array> {
+    this.downloads++;
+    return new Float32Array(256 * 256).fill(this.height);
+  }
+}
+
+async function checkOfflineElevationCache(): Promise<void> {
+  const tile = tileAt(CENTER.lon, CENTER.lat, 15);
+  const middle = {
+    lon: (tile.bbox.west + tile.bbox.east) / 2,
+    lat: (tile.bbox.south + tile.bbox.north) / 2,
+  };
+  const store = new MapDemStorage();
+  const cold = new FakeElevation(store, 420);
+  await cold.loadArea(middle.lon, middle.lat, 0, undefined, 0);
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  if (cold.downloads !== 1 || store.items.size !== 1) {
+    throw new Error(
+      `relief : la tuile téléchargée doit être enregistrée (${cold.downloads} téléchargement(s), ${store.items.size} enregistrée(s))`,
+    );
+  }
+  if (!cold.hasTile(middle.lon, middle.lat) || Math.abs((cold.sample(middle.lon, middle.lat) ?? -1) - 420) > 0.01) {
+    throw new Error('relief : la tuile téléchargée doit être lisible');
+  }
+
+  // Nouvelle page, même appareil : le relief vient du stockage, sans réseau.
+  const warm = new FakeElevation(store, 999);
+  await warm.loadArea(middle.lon, middle.lat, 0, undefined, 0);
+  if (warm.downloads !== 0) {
+    throw new Error(`relief : ${warm.downloads} téléchargement(s) alors que la tuile est enregistrée`);
+  }
+  const height = warm.sample(middle.lon, middle.lat);
+  if (height === null || Math.abs(height - 420) > 0.01) {
+    throw new Error(`relief : hauteur relue ${height} au lieu de 420`);
+  }
+
+  // Sans cache ou avec un stockage en panne, le téléchargement reste la voie normale.
+  const plain = new FakeElevation(null, 300);
+  await plain.loadArea(middle.lon, middle.lat, 0, undefined, 0);
+  if (plain.downloads !== 1 || Math.abs((plain.sample(middle.lon, middle.lat) ?? -1) - 300) > 0.01) {
+    throw new Error('relief : sans cache, la tuile doit venir du téléchargement');
+  }
+  const broken: DemStorage = {
+    get: async () => {
+      throw new Error('stockage indisponible');
+    },
+    put: async () => {
+      throw new Error('stockage indisponible');
+    },
+  };
+  const fallback = new FakeElevation(broken, 350);
+  await fallback.loadArea(middle.lon, middle.lat, 0, undefined, 0);
+  if (fallback.downloads !== 1 || Math.abs((fallback.sample(middle.lon, middle.lat) ?? -1) - 350) > 0.01) {
+    throw new Error('relief : un stockage en panne doit laisser le réseau fournir la tuile');
+  }
+
+  console.log(
+    'relief : cache local OK (1 tuile enregistrée puis relue hors ligne sans téléchargement, stockage en panne contourné)',
+  );
+}
+
 export async function runTileChecks(): Promise<void> {
   checkGrid();
   checkMergeAndSeam();
   await checkCacheAndPrefetch();
+  await checkAccumulationAndGraph();
+  checkCacheEvictionOrder();
+  await checkOfflineTileCache();
+  await checkOfflineElevationCache();
 }

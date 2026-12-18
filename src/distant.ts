@@ -64,6 +64,12 @@ export class DistantRelief {
   private mesh: THREE.Mesh | null = null;
   private buildId = 0;
   private preloadKey = '';
+  /** Centre of the mesh currently shown, and centre of the latest request. */
+  private centerX = 0;
+  private centerZ = 0;
+  private targetX = 0;
+  private targetZ = 0;
+  private seaCoast = false;
   private elev = new ElevationService(FAR_ZOOM);
   private uniforms = {
     hole: { value: new THREE.Vector2(0, 0) },
@@ -140,15 +146,55 @@ export class DistantRelief {
    * Build the far relief for a region. The near world is already on screen:
    * the far tiles load in the background, then one mesh replaces the old one.
    */
-  build(hf: HeightField, proj: LocalProjection, land: LandCover, sea: SeaMask | null): void {
+  build(
+    hf: HeightField,
+    proj: LocalProjection,
+    land: LandCover,
+    sea: SeaMask | null,
+    centerX = 0,
+    centerZ = 0,
+  ): void {
     // A new region cancels a build that is still fetching its far tiles.
     this.clear();
+    this.centerX = centerX;
+    this.centerZ = centerZ;
+    this.targetX = centerX;
+    this.targetZ = centerZ;
     const id = this.buildId;
     // At the coast the far layer must not fill the sea with a flat green plain:
     // the near water and the empty horizon stay as they are.
-    if (sea && sea.coastlines.length > 0) return;
-    const geo = proj.toGeo(0, 0);
-    void this.buildMesh(id, hf, proj, land, geo);
+    this.seaCoast = !!(sea && sea.coastlines.length > 0);
+    if (this.seaCoast) return;
+    const geo = proj.toGeo(centerX, centerZ);
+    void this.buildMesh(id, hf, proj, land, geo, centerX, centerZ);
+  }
+
+  /**
+   * Follow the rider: when the far mesh no longer covers the view, build a new
+   * one around the rider. The old mesh stays on screen until the new one is
+   * ready, so the skyline never blinks out.
+   */
+  recenter(
+    hf: HeightField,
+    proj: LocalProjection,
+    land: LandCover,
+    sea: SeaMask | null,
+    x: number,
+    z: number,
+  ): void {
+    if (sea && sea.coastlines.length > 0) {
+      this.seaCoast = true;
+      return;
+    }
+    if (this.seaCoast) return;
+    if (Math.hypot(x - this.targetX, z - this.targetZ) < OUTER * 0.34) return;
+    this.targetX = x;
+    this.targetZ = z;
+    this.buildId++;
+    const id = this.buildId;
+    const geo = proj.toGeo(x, z);
+    this.preload(geo.lon, geo.lat);
+    void this.buildMesh(id, hf, proj, land, geo, x, z);
   }
 
   private async buildMesh(
@@ -157,6 +203,8 @@ export class DistantRelief {
     proj: LocalProjection,
     land: LandCover,
     geo: GeoPoint,
+    cx: number,
+    cz: number,
   ): Promise<void> {
     try {
       await this.elev.loadArea(geo.lon, geo.lat, LOAD_RADIUS, undefined, 0);
@@ -173,12 +221,12 @@ export class DistantRelief {
     // right after a world swap: both grid passes hand the frame back in slices.
     let sliceStart = performance.now();
     for (let iz = 0; iz < n; iz++) {
-      const z = -OUTER + iz * STEP;
+      const z = cz - OUTER + iz * STEP;
       for (let ix = 0; ix < n; ix++) {
-        const x = -OUTER + ix * STEP;
+        const x = cx - OUTER + ix * STEP;
         const p = proj.toGeo(x, z);
         let h = this.elev.sample(p.lon, p.lat);
-        const d = Math.hypot(x, z);
+        const d = Math.hypot(x - cx, z - cz);
         if (h !== null && d < NEAR_BLEND) {
           // The close DEM (zoom 15) meets the far one (zoom 13) over a wide
           // band: a single seam would show as a ledge along the near chunks.
@@ -207,9 +255,9 @@ export class DistantRelief {
     const colors = new Float32Array(n * n * 3);
     sliceStart = performance.now();
     for (let iz = 0; iz < n; iz++) {
-      const z = -OUTER + iz * STEP;
+      const z = cz - OUTER + iz * STEP;
       for (let ix = 0; ix < n; ix++) {
-        const x = -OUTER + ix * STEP;
+        const x = cx - OUTER + ix * STEP;
         const i = iz * n + ix;
         const h = heights[i];
         positions[i * 3] = x;
@@ -276,8 +324,15 @@ export class DistantRelief {
     mesh.name = 'distant-relief-mesh';
     mesh.matrixAutoUpdate = false;
     mesh.updateMatrix();
+    const old = this.mesh;
     this.group.add(mesh);
     this.mesh = mesh;
+    this.centerX = cx;
+    this.centerZ = cz;
+    if (old) {
+      this.group.remove(old);
+      old.geometry.dispose();
+    }
   }
 
   private colorAt(

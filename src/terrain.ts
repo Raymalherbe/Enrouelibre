@@ -90,6 +90,13 @@ export class TerrainLayer {
     this.material.customProgramCacheKey = () => 'terrain-season-v1';
   }
 
+  /** Follow the rider's sea mask: chunks are rebuilt with the new shore. */
+  setSeaMask(sea: SeaMask | null): void {
+    if (this.sea === sea) return;
+    this.sea = sea;
+    this.clear();
+  }
+
   /** Snow on the ground and the colours of the season. */
   setEnvironment(snow: number, tint: [number, number, number]): void {
     this.seasonUniforms.snow.value = snow;

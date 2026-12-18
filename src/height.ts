@@ -104,28 +104,39 @@ export class HeightField {
    * keep reading `groundAt`, while the roads and the rider read `at` and
    * therefore ride on the deck.
    */
+  private indexDeck(deck: BridgeDeck, index: number): void {
+    const pad = deck.halfWidth + 1;
+    for (let i = 0; i < deck.pts.length - 1; i++) {
+      const a = deck.pts[i];
+      const b = deck.pts[i + 1];
+      const x0 = Math.floor((Math.min(a.x, b.x) - pad) / DECK_CELL);
+      const x1 = Math.floor((Math.max(a.x, b.x) + pad) / DECK_CELL);
+      const z0 = Math.floor((Math.min(a.z, b.z) - pad) / DECK_CELL);
+      const z1 = Math.floor((Math.max(a.z, b.z) + pad) / DECK_CELL);
+      for (let cx = x0; cx <= x1; cx++) {
+        for (let cz = z0; cz <= z1; cz++) {
+          const key = `${cx},${cz}`;
+          const list = this.deckCells.get(key);
+          if (!list) this.deckCells.set(key, [index]);
+          else if (!list.includes(index)) list.push(index);
+        }
+      }
+    }
+  }
+
   setDecks(decks: BridgeDeck[]): void {
     this.decks = decks;
     this.deckCells.clear();
-    decks.forEach((deck, index) => {
-      const pad = deck.halfWidth + 1;
-      for (let i = 0; i < deck.pts.length - 1; i++) {
-        const a = deck.pts[i];
-        const b = deck.pts[i + 1];
-        const x0 = Math.floor((Math.min(a.x, b.x) - pad) / DECK_CELL);
-        const x1 = Math.floor((Math.max(a.x, b.x) + pad) / DECK_CELL);
-        const z0 = Math.floor((Math.min(a.z, b.z) - pad) / DECK_CELL);
-        const z1 = Math.floor((Math.max(a.z, b.z) + pad) / DECK_CELL);
-        for (let cx = x0; cx <= x1; cx++) {
-          for (let cz = z0; cz <= z1; cz++) {
-            const key = `${cx},${cz}`;
-            const list = this.deckCells.get(key);
-            if (!list) this.deckCells.set(key, [index]);
-            else if (!list.includes(index)) list.push(index);
-          }
-        }
-      }
-    });
+    decks.forEach((deck, index) => this.indexDeck(deck, index));
+  }
+
+  /** Add the decks of a new tile without touching the bridges already indexed. */
+  addDecks(decks: BridgeDeck[]): void {
+    for (const deck of decks) {
+      const index = this.decks.length;
+      this.decks.push(deck);
+      this.indexDeck(deck, index);
+    }
   }
 
   clearDecks(): void {
@@ -214,26 +225,37 @@ export class HeightField {
     return target < h ? target : h;
   }
 
+  private indexShelf(shelf: RoadShelf, index: number): void {
+    // A shelf widened at an underpass must still be found from its new edge.
+    const pad = Math.max(shelf.halfWidth, CUT_HALF) + SHELF_APRON;
+    const x0 = Math.floor((Math.min(shelf.ax, shelf.bx) - pad) / SHELF_CELL);
+    const x1 = Math.floor((Math.max(shelf.ax, shelf.bx) + pad) / SHELF_CELL);
+    const z0 = Math.floor((Math.min(shelf.az, shelf.bz) - pad) / SHELF_CELL);
+    const z1 = Math.floor((Math.max(shelf.az, shelf.bz) + pad) / SHELF_CELL);
+    for (let cx = x0; cx <= x1; cx++) {
+      for (let cz = z0; cz <= z1; cz++) {
+        const key = `${cx},${cz}`;
+        const list = this.shelfCells.get(key);
+        if (list) list.push(index);
+        else this.shelfCells.set(key, [index]);
+      }
+    }
+  }
+
   /** Register the road shelves the terrain has to follow. */
   setShelf(shelves: RoadShelf[]): void {
     this.shelves = shelves;
     this.shelfCells.clear();
-    shelves.forEach((shelf, index) => {
-      // A shelf widened at an underpass must still be found from its new edge.
-      const pad = Math.max(shelf.halfWidth, CUT_HALF) + SHELF_APRON;
-      const x0 = Math.floor((Math.min(shelf.ax, shelf.bx) - pad) / SHELF_CELL);
-      const x1 = Math.floor((Math.max(shelf.ax, shelf.bx) + pad) / SHELF_CELL);
-      const z0 = Math.floor((Math.min(shelf.az, shelf.bz) - pad) / SHELF_CELL);
-      const z1 = Math.floor((Math.max(shelf.az, shelf.bz) + pad) / SHELF_CELL);
-      for (let cx = x0; cx <= x1; cx++) {
-        for (let cz = z0; cz <= z1; cz++) {
-          const key = `${cx},${cz}`;
-          const list = this.shelfCells.get(key);
-          if (!list) this.shelfCells.set(key, [index]);
-          else list.push(index);
-        }
-      }
-    });
+    shelves.forEach((shelf, index) => this.indexShelf(shelf, index));
+  }
+
+  /** Add the shelves of a new tile; the shelves already indexed stay in place. */
+  addShelf(shelves: RoadShelf[]): void {
+    for (const shelf of shelves) {
+      const index = this.shelves.length;
+      this.shelves.push(shelf);
+      this.indexShelf(shelf, index);
+    }
   }
 
   clearShelf(): void {
@@ -260,19 +282,28 @@ export class HeightField {
     return [...seen].map((index) => this.shelves[index]);
   }
 
-  /**
-   * Register the bridge-approach ramps: the stretches of approach road raised
-   * to meet a deck. The terrain follows them, so the embankment is real instead
-   * of a floating ribbon.
-   */
-  setRamps(ramps: RoadRamp[]): void {
-    this.rampSegments = [];
-    this.rampCells.clear();
+  private indexRamp(segment: RampSegment, index: number): void {
+    const pad = segment.halfWidth + SHELF_APRON;
+    const x0 = Math.floor((Math.min(segment.ax, segment.bx) - pad) / SHELF_CELL);
+    const x1 = Math.floor((Math.max(segment.ax, segment.bx) + pad) / SHELF_CELL);
+    const z0 = Math.floor((Math.min(segment.az, segment.bz) - pad) / SHELF_CELL);
+    const z1 = Math.floor((Math.max(segment.az, segment.bz) + pad) / SHELF_CELL);
+    for (let cx = x0; cx <= x1; cx++) {
+      for (let cz = z0; cz <= z1; cz++) {
+        const key = `${cx},${cz}`;
+        const list = this.rampCells.get(key);
+        if (list) list.push(index);
+        else this.rampCells.set(key, [index]);
+      }
+    }
+  }
+
+  private addRampSegments(ramps: RoadRamp[]): void {
     for (const ramp of ramps) {
       for (let i = 0; i < ramp.pts.length - 1; i++) {
         const a = ramp.pts[i];
         const b = ramp.pts[i + 1];
-        this.rampSegments.push({
+        const segment: RampSegment = {
           edgeIds: ramp.edgeIds,
           ax: a.x,
           az: a.z,
@@ -281,24 +312,28 @@ export class HeightField {
           y0: ramp.ys[i],
           y1: ramp.ys[i + 1],
           halfWidth: ramp.halfWidth,
-        });
+        };
+        const index = this.rampSegments.length;
+        this.rampSegments.push(segment);
+        this.indexRamp(segment, index);
       }
     }
-    this.rampSegments.forEach((segment, index) => {
-      const pad = segment.halfWidth + SHELF_APRON;
-      const x0 = Math.floor((Math.min(segment.ax, segment.bx) - pad) / SHELF_CELL);
-      const x1 = Math.floor((Math.max(segment.ax, segment.bx) + pad) / SHELF_CELL);
-      const z0 = Math.floor((Math.min(segment.az, segment.bz) - pad) / SHELF_CELL);
-      const z1 = Math.floor((Math.max(segment.az, segment.bz) + pad) / SHELF_CELL);
-      for (let cx = x0; cx <= x1; cx++) {
-        for (let cz = z0; cz <= z1; cz++) {
-          const key = `${cx},${cz}`;
-          const list = this.rampCells.get(key);
-          if (list) list.push(index);
-          else this.rampCells.set(key, [index]);
-        }
-      }
-    });
+  }
+
+  /**
+   * Register the bridge-approach ramps: the stretches of approach road raised
+   * to meet a deck. The terrain follows them, so the embankment is real instead
+   * of a floating ribbon.
+   */
+  setRamps(ramps: RoadRamp[]): void {
+    this.rampSegments = [];
+    this.rampCells.clear();
+    this.addRampSegments(ramps);
+  }
+
+  /** Add the ramps of a new tile without rebuilding the indexed ones. */
+  addRamps(ramps: RoadRamp[]): void {
+    this.addRampSegments(ramps);
   }
 
   clearRamps(): void {
@@ -394,9 +429,7 @@ export class HeightField {
    * ribbon makes the water visible from bank to bank; the natural ground rises
    * again over RIVER_BANK metres outside it.
    */
-  setRivers(rivers: Array<{ pts: WorldPoint[]; half: number }>): void {
-    this.riverSegments = [];
-    this.riverCells.clear();
+  private addRiverSegments(rivers: Array<{ pts: WorldPoint[]; half: number }>): void {
     const add = (segment: RiverSegment): void => {
       const index = this.riverSegments.length;
       this.riverSegments.push(segment);
@@ -424,6 +457,17 @@ export class HeightField {
         add({ ax: a.x, az: a.z, bx: b.x, bz: b.z, half: river.half, bed: level - RIVER_DEPTH });
       }
     }
+  }
+
+  setRivers(rivers: Array<{ pts: WorldPoint[]; half: number }>): void {
+    this.riverSegments = [];
+    this.riverCells.clear();
+    this.addRiverSegments(rivers);
+  }
+
+  /** Cut the beds of the rivers of a new tile; the old beds stay indexed. */
+  addRivers(rivers: Array<{ pts: WorldPoint[]; half: number }>): void {
+    this.addRiverSegments(rivers);
   }
 
   private carveRiver(x: number, z: number, h: number): number {

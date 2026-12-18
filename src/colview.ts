@@ -451,6 +451,8 @@ export class ColLayer {
   private hf: HeightField | null = null;
   private proj: LocalProjection | null = null;
   private radius = 0;
+  private centerX = 0;
+  private centerZ = 0;
   private blocks: Block[] = [];
   private signs: PlacedSign[] = [];
 
@@ -468,11 +470,21 @@ export class ColLayer {
     this.signs = [];
   }
 
-  build(hf: HeightField, proj: LocalProjection, radius: number, cols: ColInfo[], blocks: Block[] = []): void {
+  build(
+    hf: HeightField,
+    proj: LocalProjection,
+    radius: number,
+    cols: ColInfo[],
+    blocks: Block[] = [],
+    centerX = 0,
+    centerZ = 0,
+  ): void {
     this.clear();
     this.hf = hf;
     this.proj = proj;
     this.radius = radius;
+    this.centerX = centerX;
+    this.centerZ = centerZ;
     this.blocks = blocks;
     if (cols.length === 0) return;
     const railPos: number[] = [];
@@ -584,7 +596,7 @@ export class ColLayer {
 
     // Foot panel beside the road, clear of the junction at the foot.
     const foot = this.footSpot(side);
-    if (foot && Math.hypot(foot.x, foot.z) <= reach) {
+    if (foot && Math.hypot(foot.x - this.centerX, foot.z - this.centerZ) <= reach) {
       this.addFootSign(col, side, foot);
     }
 
@@ -593,7 +605,7 @@ export class ColLayer {
     for (let k = 1; k <= kmSigns; k++) {
       const d = side.length - k * 1000;
       const pos = this.at(side, d);
-      if (pos && Math.hypot(pos.x, pos.z) <= reach) {
+      if (pos && Math.hypot(pos.x - this.centerX, pos.z - this.centerZ) <= reach) {
         this.addKmSign(col, side, pos, k, nextKmGrade(side, d));
       }
     }
@@ -606,7 +618,7 @@ export class ColLayer {
       const p: ColPoint = side.points[i];
       if (p.d < START_D) continue;
       const w = proj.toWorld(p.lon, p.lat);
-      if (Math.hypot(w.x, w.z) > reach) {
+      if (Math.hypot(w.x - this.centerX, w.z - this.centerZ) > reach) {
         prevRail = null;
         continue;
       }

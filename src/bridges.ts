@@ -7,7 +7,7 @@
 
 import * as THREE from 'three';
 import { BridgeDeck, bridgeWorks, deckSampleAt, DECK_SIDE, RoadRamp } from './decks';
-import { RoadGraph } from './graph';
+import { GraphEdge, RoadGraph } from './graph';
 import { HeightField } from './height';
 import { tangentAt } from './polyline';
 import { UnderWorld } from './under';
@@ -40,8 +40,8 @@ interface Point3 {
 
 export class BridgeLayer {
   readonly group = new THREE.Group();
-  private mesh: THREE.Mesh | null = null;
-  private geometry: THREE.BufferGeometry | null = null;
+  private meshes: THREE.Mesh[] = [];
+  private geometries: THREE.BufferGeometry[] = [];
   private material = new THREE.MeshStandardMaterial({
     vertexColors: true,
     roughness: 0.94,
@@ -64,13 +64,33 @@ export class BridgeLayer {
     under?: UnderWorld,
   ): { decks: BridgeDeck[]; ramps: RoadRamp[] } {
     this.dispose();
+    return this.appendEdges(graph.edges, graph, hf, under, 'bridge-decks');
+  }
+
+  /** Draw the bridges of a new tile without touching the earlier ones. */
+  append(
+    graph: RoadGraph,
+    hf: HeightField,
+    edges: GraphEdge[],
+    under?: UnderWorld,
+  ): { decks: BridgeDeck[]; ramps: RoadRamp[] } {
+    return this.appendEdges(edges, graph, hf, under, 'bridge-decks-extension');
+  }
+
+  private appendEdges(
+    edges: GraphEdge[],
+    graph: RoadGraph,
+    hf: HeightField,
+    under: UnderWorld | undefined,
+    name: string,
+  ): { decks: BridgeDeck[]; ramps: RoadRamp[] } {
     const positions: number[] = [];
     const colors: number[] = [];
     const decks: BridgeDeck[] = [];
     const ramps: RoadRamp[] = [];
     const nothing = (): null => null;
 
-    for (const edge of graph.edges) {
+    for (const edge of edges) {
       if (!edge.bridge) continue;
       const requiredAt = under?.forBridge(edge) ?? nothing;
       const works = bridgeWorks(
@@ -92,14 +112,14 @@ export class BridgeLayer {
       geometry.computeVertexNormals();
       geometry.computeBoundingSphere();
       const mesh = new THREE.Mesh(geometry, this.material);
-      mesh.name = 'bridge-decks';
+      mesh.name = name;
       mesh.castShadow = true;
       mesh.receiveShadow = true;
       mesh.matrixAutoUpdate = false;
       mesh.updateMatrix();
       this.group.add(mesh);
-      this.mesh = mesh;
-      this.geometry = geometry;
+      this.meshes.push(mesh);
+      this.geometries.push(geometry);
     }
 
     return { decks, ramps };
@@ -223,12 +243,10 @@ export class BridgeLayer {
   }
 
   dispose(): void {
-    if (this.mesh) {
-      this.group.remove(this.mesh);
-      this.mesh = null;
-    }
-    this.geometry?.dispose();
-    this.geometry = null;
+    for (const mesh of this.meshes) this.group.remove(mesh);
+    for (const geometry of this.geometries) geometry.dispose();
+    this.meshes = [];
+    this.geometries = [];
   }
 
   destroy(): void {

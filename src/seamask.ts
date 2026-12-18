@@ -30,6 +30,9 @@ export class SeaMask {
     readonly halfSize: number,
     readonly cells: number,
     readonly step: number,
+    /** World position of the grid centre: the mask follows the rider. */
+    readonly centerX = 0,
+    readonly centerZ = 0,
   ) {
     this.water = new Uint8Array(cells * cells);
   }
@@ -44,8 +47,10 @@ export class SeaMask {
     demAt: (x: number, z: number) => number | null,
     halfSize: number,
     cells: number,
+    centerX = 0,
+    centerZ = 0,
   ): SeaMask {
-    const mask = new SeaMask(halfSize, cells, (2 * halfSize) / cells);
+    const mask = new SeaMask(halfSize, cells, (2 * halfSize) / cells, centerX, centerZ);
     mask.coastlines = coastlines.map((line) => line.slice());
     if (coastlines.length === 0 || cells < 2) return mask;
     const n = cells;
@@ -73,13 +78,14 @@ export class SeaMask {
         }
       }
     }
-    const coord = (index: number) => -halfSize + (index + 0.5) * step;
+    const coordX = (index: number) => centerX - halfSize + (index + 0.5) * step;
+    const coordZ = (index: number) => centerZ - halfSize + (index + 0.5) * step;
 
     // Sea bed candidates: ground at or under the water line.
     const candidate = new Uint8Array(n * n);
     for (let iz = 0; iz < n; iz++) {
       for (let ix = 0; ix < n; ix++) {
-        const h = demAt(coord(ix), coord(iz));
+        const h = demAt(coordX(ix), coordZ(iz));
         if (h !== null && h <= SEA_GROUND) candidate[iz * n + ix] = 1;
       }
     }
@@ -95,8 +101,8 @@ export class SeaMask {
         const steps = Math.max(1, Math.ceil(Math.hypot(b.x - a.x, b.z - a.z) / (step / WALL_SAMPLES)));
         for (let k = 0; k <= steps; k++) {
           const t = k / steps;
-          const ix = Math.floor((a.x + (b.x - a.x) * t + halfSize) / step);
-          const iz = Math.floor((a.z + (b.z - a.z) * t + halfSize) / step);
+          const ix = Math.floor((a.x + (b.x - a.x) * t - centerX + halfSize) / step);
+          const iz = Math.floor((a.z + (b.z - a.z) * t - centerZ + halfSize) / step);
           if (ix >= 0 && iz >= 0 && ix < n && iz < n) wall[iz * n + ix] = 1;
         }
       }
@@ -134,7 +140,7 @@ export class SeaMask {
     const seed = (ix: number, iz: number): void => {
       const i = iz * n + ix;
       if (!candidate[i] || wall[i] || water[i]) return;
-      if (!waterSide(coord(ix), coord(iz))) return;
+      if (!waterSide(coordX(ix), coordZ(iz))) return;
       water[i] = 1;
       queue.push(i);
     };
@@ -171,8 +177,8 @@ export class SeaMask {
   }
 
   isSea(x: number, z: number): boolean {
-    const ix = Math.floor((x + this.halfSize) / this.step);
-    const iz = Math.floor((z + this.halfSize) / this.step);
+    const ix = Math.floor((x - this.centerX + this.halfSize) / this.step);
+    const iz = Math.floor((z - this.centerZ + this.halfSize) / this.step);
     return this.cellIsSea(ix, iz);
   }
 

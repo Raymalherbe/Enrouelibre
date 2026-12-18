@@ -127,6 +127,7 @@ const TOP_LEVELS = [115.7, 132, 150, 170, 192, 216, 240, 260, 276.1];
 export class LandmarkLayer {
   readonly group = new THREE.Group();
   private night = 0;
+  private built = new Set<string>();
 
   private iron = new THREE.MeshStandardMaterial({
     color: 0xffffff,
@@ -159,35 +160,39 @@ export class LandmarkLayer {
     roughness: 0.4,
   });
 
-  /** Rebuild both monuments for the loaded region. */
-  build(hf: HeightField, proj: LocalProjection, radius: number): void {
+  /** Rebuild the monuments for the loaded region. */
+  build(hf: HeightField, proj: LocalProjection, radius: number, centerX = 0, centerZ = 0): void {
     this.dispose();
+    this.ensureAround(hf, proj, radius, centerX, centerZ);
+  }
+
+  /**
+   * Add the monuments now in reach of the rider, without touching those
+   * already built: the layer grows with the tiles as the ride goes on.
+   */
+  ensureAround(
+    hf: HeightField,
+    proj: LocalProjection,
+    radius: number,
+    centerX = 0,
+    centerZ = 0,
+  ): void {
     const reach = radius + 400;
-
-    const eiffel = proj.toWorld(EIFFEL.lon, EIFFEL.lat);
-    if (Math.hypot(eiffel.x, eiffel.z) <= reach) {
-      const ground = this.groundAt(hf, eiffel.x, eiffel.z);
-      if (ground !== null) this.buildEiffel(eiffel.x, ground, eiffel.z);
-    }
-
-    const arc = proj.toWorld(ARC.lon, ARC.lat);
-    if (Math.hypot(arc.x, arc.z) <= reach) {
-      const ground = this.groundAt(hf, arc.x, arc.z);
-      if (ground !== null) this.buildArc(arc.x, ground, arc.z);
-    }
-
-    const ventoux = proj.toWorld(VENTOUX.lon, VENTOUX.lat);
-    if (Math.hypot(ventoux.x, ventoux.z) <= reach) {
-      const ground = this.groundAt(hf, ventoux.x, ventoux.z);
-      if (ground !== null) this.buildVentoux(ventoux.x, ground, ventoux.z);
-    }
-
-    const radome = proj.toWorld(VENTOUX_RADOME.lon, VENTOUX_RADOME.lat);
-    if (Math.hypot(radome.x, radome.z) <= reach) {
-      const ground = this.groundAt(hf, radome.x, radome.z);
-      if (ground !== null) this.buildRadome(radome.x, ground, radome.z);
-    }
-
+    const place = (key: string, lon: number, lat: number, make: (x: number, z: number, ground: number) => void): void => {
+      if (this.built.has(key)) return;
+      const p = proj.toWorld(lon, lat);
+      if (Math.hypot(p.x - centerX, p.z - centerZ) > reach) return;
+      const ground = this.groundAt(hf, p.x, p.z);
+      if (ground === null) return;
+      make(p.x, p.z, ground);
+      this.built.add(key);
+    };
+    place('eiffel', EIFFEL.lon, EIFFEL.lat, (x, z, g) => this.buildEiffel(x, g, z));
+    place('arc', ARC.lon, ARC.lat, (x, z, g) => this.buildArc(x, g, z));
+    place('ventoux', VENTOUX.lon, VENTOUX.lat, (x, z, g) => this.buildVentoux(x, g, z));
+    place('radome', VENTOUX_RADOME.lon, VENTOUX_RADOME.lat, (x, z, g) =>
+      this.buildRadome(x, g, z),
+    );
     this.setNight(this.night);
   }
 
@@ -704,6 +709,7 @@ export class LandmarkLayer {
   }
 
   dispose(): void {
+    this.built.clear();
     // The materials are shared between builds and survive; only the geometry
     // and the few one-off materials of this build are released.
     const shared: THREE.Material[] = [

@@ -3,7 +3,7 @@
 
 import * as THREE from 'three';
 import { HeightField, RoadShelf } from './height';
-import { ROAD_EDGE, RoadGraph, GraphEdge } from './graph';
+import { ROAD_EDGE, RoadGraph, GraphEdge, GraphNode } from './graph';
 import { bearingXZ, WorldPoint } from './geo';
 import { GpxElevation } from './gpxelev';
 import { resamplePolyline } from './polyline';
@@ -35,9 +35,9 @@ const PAVED = new Set([
 
 export class RoadLayer {
   readonly group = new THREE.Group();
-  private geometry: THREE.BufferGeometry | null = null;
+  private geometries: THREE.BufferGeometry[] = [];
   private material: THREE.MeshStandardMaterial;
-  private mesh: THREE.Mesh | null = null;
+  private meshes: THREE.Mesh[] = [];
 
   constructor() {
     this.group.name = 'roads';
@@ -121,8 +121,79 @@ export class RoadLayer {
       this.addDisc(node.x, node.z, h + ROAD_LIFT - 0.02, radius, positions, colors, indices);
     }
 
-    if (positions.length === 0) return;
+    this.addMesh(positions, colors, indices, 'road-network');
+  }
 
+  /**
+   * Plan and draw only the roads of a new tile, on top of those already shown:
+   * the road meshes of earlier tiles stay untouched in the group.
+   */
+  async appendEdges(
+    graph: RoadGraph,
+    hf: HeightField,
+    edges: GraphEdge[],
+    nodes: GraphNode[],
+    elev?: GpxElevation | null,
+    breathe?: () => Promise<void>,
+    planned = false,
+  ): Promise<void> {
+    if (edges.length === 0) return;
+    if (!planned) this.planAppend(graph, hf, edges, elev);
+    const positions: number[] = [];
+    const colors: number[] = [];
+    const indices: number[] = [];
+
+    let drawn = 0;
+    for (const edge of edges) {
+      this.addEdge(edge, hf, positions, colors, indices);
+      if (breathe && ++drawn % 80 === 0) await breathe();
+    }
+    if (breathe) await breathe();
+    for (const node of nodes) {
+      if (node.edges.length < 3) continue;
+      const h = hf.at(node.x, node.z);
+      if (h === null) continue;
+      let radius = 0;
+      for (const id of node.edges) radius = Math.max(radius, graph.edges[id].width * 0.62);
+      radius = Math.max(radius, 2.4);
+      this.addDisc(node.x, node.z, h + ROAD_LIFT - 0.02, radius, positions, colors, indices);
+    }
+
+    this.addMesh(positions, colors, indices, 'road-extension');
+  }
+
+  /** Plan shelves and levels for a subset of edges (incremental tile append). */
+  planAppend(
+    graph: RoadGraph,
+    hf: HeightField,
+    edges: GraphEdge[],
+    elev?: GpxElevation | null,
+  ): void {
+    if (edges.length === 0) return;
+    const profiles = new Map<number, EdgeProfile>();
+    for (const edge of edges) {
+      const profile = profileOf(edge, hf, elev);
+      if (profile) profiles.set(edge.id, profile);
+    }
+    const shelves: RoadShelf[] = [];
+    const ramps = planRamps(graph, profiles);
+    const levels = planLevels(graph, profiles, ramps);
+    stitchLevels(graph, profiles, levels);
+    for (const edge of edges) {
+      const profile = profiles.get(edge.id);
+      const level = levels.get(edge.id);
+      if (profile && level) pushShelves(edge, profile, level, shelves);
+    }
+    hf.addShelf(shelves);
+  }
+
+  private addMesh(
+    positions: number[],
+    colors: number[],
+    indices: number[],
+    name: string,
+  ): void {
+    if (positions.length === 0) return;
     const geometry = new THREE.BufferGeometry();
     geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
     geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
@@ -131,11 +202,11 @@ export class RoadLayer {
     geometry.computeBoundingSphere();
 
     const mesh = new THREE.Mesh(geometry, this.material);
-    mesh.name = 'road-network';
+    mesh.name = name;
     mesh.receiveShadow = true;
     this.group.add(mesh);
-    this.geometry = geometry;
-    this.mesh = mesh;
+    this.meshes.push(mesh);
+    this.geometries.push(geometry);
   }
 
   private addEdge(
@@ -222,12 +293,10 @@ export class RoadLayer {
   }
 
   dispose(): void {
-    if (this.mesh) {
-      this.group.remove(this.mesh);
-      this.mesh = null;
-    }
-    this.geometry?.dispose();
-    this.geometry = null;
+    for (const mesh of this.meshes) this.group.remove(mesh);
+    for (const geometry of this.geometries) geometry.dispose();
+    this.meshes = [];
+    this.geometries = [];
   }
 
   destroy(): void {

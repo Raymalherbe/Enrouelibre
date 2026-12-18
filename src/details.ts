@@ -369,6 +369,8 @@ export class DetailLayer {
   private junctions: JunctionDisc[] = [];
   /** Carriageway axes, so a door faces the lane rather than the back garden. */
   private roadIndex: RoadIndex | null = null;
+  /** Cells written by the tile currently being ingested, refreshed at its end. */
+  private ingestTouched: Set<string> | null = null;
   private proj: LocalProjection | null = null;
   /** Cells that received at least one hedge read from the orthophoto. */
   private photoCells = new Set<string>();
@@ -530,15 +532,50 @@ export class DetailLayer {
     breathe?: () => Promise<void>,
     junctions: JunctionDisc[] = [],
   ): Promise<void> {
+    await this.ingest(world, proj, breathe, junctions, false, this.land);
+  }
+
+  /**
+   * Bucket the content of a new tile into the existing cells, in place. The
+   * cells already drawn are refreshed one by one without touching the rest of
+   * the layer, and the next cells streamed use the new data.
+   */
+  async append(
+    delta: WorldData,
+    proj: LocalProjection,
+    allRoads: RawWay[],
+    cover: LandCover,
+    breathe?: () => Promise<void>,
+    junctions: JunctionDisc[] = [],
+  ): Promise<void> {
+    const world: WorldData = { ...delta, roads: allRoads };
+    await this.ingest(world, proj, breathe, junctions, true, cover);
+    this.hedgeDetailDirty = true;
+  }
+
+  private async ingest(
+    world: WorldData,
+    proj: LocalProjection,
+    breathe: (() => Promise<void>) | undefined,
+    junctions: JunctionDisc[],
+    incremental: boolean,
+    cover: LandCover,
+  ): Promise<void> {
     this.junctions = junctions;
-    this.data.clear();
-    this.boxesByCell.clear();
-    this.boxCache = null;
-    this.clearHedgeDetail();
+    const touched = new Set<string>();
+    this.ingestTouched = touched;
+    if (!incremental) {
+      this.data.clear();
+      this.boxesByCell.clear();
+      this.boxCache = null;
+      this.clearHedgeDetail();
+      this.photoCells.clear();
+    }
     this.hedgeDetailDirty = true;
 
     const cellOf = (x: number, z: number) => `${Math.floor(x / CELL)},${Math.floor(z / CELL)}`;
     const ensure = (key: string): CellData => {
+      touched.add(key);
       let d = this.data.get(key);
       if (!d) {
         d = { buildings: [], trees: [], rocks: [], waters: [], rivers: [], barriers: [], yards: [] };
@@ -623,7 +660,7 @@ export class DetailLayer {
     if (breathe) await breathe();
 
     // --- Water areas -----------------------------------------------------
-    for (const area of this.land.waterAreas()) {
+    for (const area of cover.waterAreas()) {
       const cx = (area.bbox[0] + area.bbox[2]) / 2;
       const cz = (area.bbox[1] + area.bbox[3]) / 2;
       ensure(cellOf(cx, cz)).waters.push(area);
@@ -639,8 +676,9 @@ export class DetailLayer {
     }
 
     // --- Walls, hedges and fences ------------------------------------------
-    this.photoCells.clear();
-    this.bucketBarriers(world.barriers ?? [], proj, false, roads);
+    for (const key of this.bucketBarriers(world.barriers ?? [], proj, false, roads)) {
+      touched.add(key);
+    }
     if (breathe) await breathe();
 
     // --- Trees: OSM nodes + procedural forests ---------------------------
@@ -664,8 +702,8 @@ export class DetailLayer {
     }
 
     const forestAreas = [
-      ...this.land.withSurface(SURFACE.Forest),
-      ...this.land.withSurface(SURFACE.Grass).slice(0, 60),
+      ...cover.withSurface(SURFACE.Forest),
+      ...cover.withSurface(SURFACE.Grass).slice(0, 60),
     ];
     let budget = 26000;
     let wooded = 0;
@@ -745,14 +783,57 @@ export class DetailLayer {
     // their stones. The scans stay around the start, where the rider looks:
     // a budget spent on the far edge of the region is a budget not seen.
     const reach = Math.min(700, world.radius);
+    let scanMinX = -reach;
+    let scanMaxX = reach;
+    let scanMinZ = -reach;
+    let scanMaxZ = reach;
+    if (incremental) {
+      let minX = Infinity;
+      let minZ = Infinity;
+      let maxX = -Infinity;
+      let maxZ = -Infinity;
+      const grow = (x: number, z: number): void => {
+        minX = Math.min(minX, x);
+        maxX = Math.max(maxX, x);
+        minZ = Math.min(minZ, z);
+        maxZ = Math.max(maxZ, z);
+      };
+      for (const area of cover.areas) {
+        grow(area.bbox[0], area.bbox[1]);
+        grow(area.bbox[2], area.bbox[3]);
+      }
+      for (const bucket of [world.roads, world.buildings, world.barriers ?? []]) {
+        for (const way of bucket) {
+          for (const c of way.coords) {
+            const p = proj.toWorld(c.lon, c.lat);
+            grow(p.x, p.z);
+          }
+        }
+      }
+      for (const tree of world.trees) {
+        const p = proj.toWorld(tree.lon, tree.lat);
+        grow(p.x, p.z);
+      }
+      if (Number.isFinite(minX)) {
+        scanMinX = minX - 60;
+        scanMaxX = maxX + 60;
+        scanMinZ = minZ - 60;
+        scanMaxZ = maxZ + 60;
+      } else {
+        scanMinX = 0;
+        scanMaxX = 0;
+        scanMinZ = 0;
+        scanMaxZ = 0;
+      }
+    }
     let stoneRows = 0;
-    for (let z = -reach; z <= reach && freeStones.left > 0; z += 34) {
+    for (let z = scanMinZ; z <= scanMaxZ && freeStones.left > 0; z += 34) {
       if (breathe && ++stoneRows % 6 === 0) await breathe();
-      for (let x = -reach; x <= reach && freeStones.left > 0; x += 34) {
+      for (let x = scanMinX; x <= scanMaxX && freeStones.left > 0; x += 34) {
         if (hash(x, z, 117) > 0.2) continue;
         const jx = x + hash(x, z, 119) * 34;
         const jz = z + hash(x, z, 121) * 34;
-        if (this.land.at(jx, jz) !== -1) continue;
+        if (cover.at(jx, jz) !== -1) continue;
         plantStone(jx, jz, 700, freeStones);
       }
     }
@@ -761,9 +842,9 @@ export class DetailLayer {
     // looks, and a pasture stone a hundred metres away is only a speck. The
     // scan stays around the start, where the climb is in view.
     let vergeStones = 800;
-    for (let z = -reach; z <= reach && vergeStones > 0; z += 7) {
+    for (let z = scanMinZ; z <= scanMaxZ && vergeStones > 0; z += 7) {
       if (breathe && ++stoneRows % 8 === 0) await breathe();
-      for (let x = -reach; x <= reach && vergeStones > 0; x += 7) {
+      for (let x = scanMinX; x <= scanMaxX && vergeStones > 0; x += 7) {
         if (hash(x, z, 131) > 0.25) continue;
         const jx = x + hash(x, z, 133) * 7;
         const jz = z + hash(x, z, 137) * 7;
@@ -773,7 +854,7 @@ export class DetailLayer {
         if (hit.dist < edge + 1 || hit.dist > edge + 9) continue;
         const h = this.hf.rawGroundAt(jx, jz);
         if (h === null || h < 700) continue;
-        if (this.land.at(jx, jz) === SURFACE.Water) continue;
+        if (cover.at(jx, jz) === SURFACE.Water) continue;
         ensure(cellOf(jx, jz)).rocks.push({
           x: jx,
           z: jz,
@@ -784,7 +865,7 @@ export class DetailLayer {
     }
 
     let scanned = 0;
-    for (const area of this.land.withSurface(SURFACE.Rock)) {
+    for (const area of cover.withSurface(SURFACE.Rock)) {
       if (breathe && ++scanned % 8 === 0) await breathe();
       const [minX, minZ, maxX, maxZ] = area.bbox;
       const step = 26 / Math.max(0.4, this.quality.treeDensity);
@@ -800,7 +881,7 @@ export class DetailLayer {
     }
 
     let grassy = 0;
-    for (const area of this.land.withSurface(SURFACE.Grass)) {
+    for (const area of cover.withSurface(SURFACE.Grass)) {
       if (breathe && ++grassy % 8 === 0) await breathe();
       const [minX, minZ, maxX, maxZ] = area.bbox;
       const step = 26 / Math.max(0.4, this.quality.treeDensity);
@@ -814,9 +895,24 @@ export class DetailLayer {
         }
       }
     }
+
+    this.ingestTouched = null;
+    if (incremental) {
+      // Existing cells are rebuilt in place one after another, without a hole:
+      // the old group stays until its replacement is ready.
+      let refreshed = 0;
+      for (const key of touched) {
+        if (!this.cells.has(key)) continue;
+        await this.refreshCell(key);
+        if (breathe && ++refreshed % 4 === 0) await breathe();
+      }
+      this.boxCache = null;
+      this.hedgeDetailDirty = true;
+    }
   }
 
   private cellData(key: string): CellData {
+    this.ingestTouched?.add(key);
     let data = this.data.get(key);
     if (!data) {
       data = { buildings: [], trees: [], rocks: [], waters: [], rivers: [], barriers: [], yards: [] };

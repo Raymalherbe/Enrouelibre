@@ -7,7 +7,7 @@ import { Cyclist } from './cyclist';
 import { RiderProfile } from './rider';
 import { DetailLayer } from './details';
 import { DistantRelief } from './distant';
-import { DirectionOption } from './graph';
+import { DirectionOption, GraphEdge, GraphNode } from './graph';
 import { GpxElevation } from './gpxelev';
 import { HeightField } from './height';
 import { LandCover } from './landcover';
@@ -25,6 +25,7 @@ import { waterHalfWidth } from './water';
 import { ROAD_LIFT, RoadLayer } from './roads3d';
 import { TerrainLayer } from './terrain';
 import { RawWay, WorldData } from './osm';
+import { WorldPoint } from './geo';
 import { RidePose } from './ride';
 import { EnvLook, resolveLook } from './environment';
 import { WeatherFx } from './weatherfx';
@@ -101,6 +102,8 @@ export class Scene3D {
   private cols = new ColLayer();
   private colData: ColInfo[] = [];
   private colRadius = 0;
+  private colCenterX = 0;
+  private colCenterZ = 0;
   private colShown: ColInfo[] | null = null;
   private details: DetailLayer;
   private cyclist = new Cyclist();
@@ -123,6 +126,8 @@ export class Scene3D {
   private shadowPlane: THREE.Mesh;
   private quality: QualityPreset;
   private world: WorldRefs | null = null;
+  private seaMask: SeaMask | null = null;
+  private coastlines: WorldPoint[][] = [];
   private camLook = new THREE.Vector3();
   private camInitialised = false;
   private clock = new THREE.Clock();
@@ -404,6 +409,10 @@ export class Scene3D {
     this.distant.build(hf, proj, land, seaMask);
 
     this.world = { graph, proj, hf, land, quality, blocks };
+    this.seaMask = seaMask;
+    this.coastlines = coastlines;
+    this.colCenterX = 0;
+    this.colCenterZ = 0;
     this.renderer.shadowMap.enabled = quality.shadows;
     this.sun.castShadow = quality.shadows;
     // The new terrain and trees take the season back: a region change must not
@@ -411,6 +420,132 @@ export class Scene3D {
     this.applyEnvironment(this.look);
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, quality.maxPixelRatio));
     this.camInitialised = false;
+  }
+
+  /**
+   * Grow the current world with a new tile, without rebuilding what is already
+   * on screen: the same layers and groups receive new meshes, shelves, decks,
+   * cells and signs around the rider.
+   */
+  async extendWorld(
+    delta: WorldData,
+    allWorld: WorldData,
+    proj: LocalProjection,
+    hf: HeightField,
+    graph: RoadGraph,
+    newEdges: GraphEdge[],
+    touchedNodes: GraphNode[],
+    centerX: number,
+    centerZ: number,
+    radius: number,
+    gpxElev: GpxElevation | null = null,
+  ): Promise<void> {
+    const refs = this.world;
+    if (!refs) return;
+    const land = refs.land;
+    land.addRawAreas(delta.areas, proj);
+    // The delta cover only holds the new tile's woods, rocks and water areas.
+    const deltaLand = LandCover.build(delta.areas, proj);
+    await this.breathe();
+
+    hf.addRivers(
+      (delta.waterways ?? [])
+        .filter((way) => way.tags.waterway === 'river' || way.tags.waterway === 'canal')
+        .map((way) => ({
+          pts: way.coords.map((c) => proj.toWorld(c.lon, c.lat)),
+          half: waterHalfWidth(way.tags),
+        })),
+    );
+    for (const way of delta.coastlines ?? []) {
+      if (way.coords.length >= 2) {
+        this.coastlines.push(way.coords.map((c) => proj.toWorld(c.lon, c.lat)));
+      }
+    }
+    let seaMask = this.seaMask;
+    if (this.coastlines.length > 0) {
+      seaMask = SeaMask.build(
+        this.coastlines,
+        (x, z) => hf.rawGroundAt(x, z),
+        radius + 300,
+        160,
+        centerX,
+        centerZ,
+      );
+      this.seaMask = seaMask;
+      this.terrain.setSeaMask(seaMask);
+      this.sea.build(seaMask);
+      this.sea.group.visible = true;
+    }
+
+    const under = buildUnderWorld(graph, delta, proj, hf, land, seaMask);
+    this.roads.planAppend(graph, hf, newEdges, gpxElev);
+    const built = this.bridges.append(graph, hf, newEdges, under);
+    hf.addDecks(built.decks);
+    hf.addRamps(built.ramps);
+    await this.roads.appendEdges(
+      graph,
+      hf,
+      newEdges,
+      touchedNodes,
+      gpxElev,
+      () => this.breathe(),
+      true,
+    );
+
+    const junctions = graph.nodes
+      .filter((node) => node.edges.length >= 3)
+      .map((node) => ({
+        x: node.x,
+        z: node.z,
+        radius: Math.max(2.4, ...node.edges.map((id) => graph.edges[id].width * 0.62)),
+      }));
+    await this.details.append(
+      delta,
+      proj,
+      allWorld.roads,
+      deltaLand,
+      () => this.breathe(),
+      junctions,
+    );
+    this.rails.append(delta.railways ?? [], proj, hf, under);
+    await this.breathe();
+
+    for (const way of delta.buildings) {
+      const pts = way.coords.map((c) => proj.toWorld(c.lon, c.lat));
+      if (pts.length < 3) continue;
+      const a = pts[0];
+      const b = pts[pts.length - 1];
+      if (a.x === b.x && a.z === b.z) pts.pop();
+      if (pts.length < 3) continue;
+      let minX = Infinity;
+      let maxX = -Infinity;
+      let minZ = Infinity;
+      let maxZ = -Infinity;
+      for (const p of pts) {
+        if (p.x < minX) minX = p.x;
+        if (p.x > maxX) maxX = p.x;
+        if (p.z < minZ) minZ = p.z;
+        if (p.z > maxZ) maxZ = p.z;
+      }
+      refs.blocks.push({ pts, minX, maxX, minZ, maxZ });
+    }
+    this.landmarks.ensureAround(hf, proj, radius, centerX, centerZ);
+    this.colRadius = radius;
+    this.colCenterX = centerX;
+    this.colCenterZ = centerZ;
+    if (this.colData.length > 0) {
+      this.cols.build(
+        hf,
+        proj,
+        radius,
+        this.colData,
+        refs.blocks,
+        centerX,
+        centerZ,
+      );
+      this.colShown = this.colData;
+    }
+    this.distant.recenter(hf, proj, land, seaMask, centerX, centerZ);
   }
 
   /** Hand the frame back so the ride keeps rendering between build steps. */
@@ -495,7 +630,15 @@ export class Scene3D {
   setCols(cols: ColInfo[]): void {
     this.colData = cols;
     if (!this.world || this.colShown === cols) return;
-    this.cols.build(this.world.hf, this.world.proj, this.colRadius, cols, this.world.blocks);
+    this.cols.build(
+      this.world.hf,
+      this.world.proj,
+      this.colRadius,
+      cols,
+      this.world.blocks,
+      this.colCenterX,
+      this.colCenterZ,
+    );
     this.colShown = cols;
   }
 

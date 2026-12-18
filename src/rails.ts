@@ -94,8 +94,8 @@ function groundStations(pts: WorldPoint[], hf: HeightField): Station[] {
 
 export class RailLayer {
   readonly group = new THREE.Group();
-  private mesh: THREE.Mesh | null = null;
-  private geometry: THREE.BufferGeometry | null = null;
+  private meshes: THREE.Mesh[] = [];
+  private geometries: THREE.BufferGeometry[] = [];
   private material = new THREE.MeshStandardMaterial({
     vertexColors: true,
     roughness: 0.82,
@@ -114,6 +114,17 @@ export class RailLayer {
     under?: UnderWorld,
   ): void {
     this.dispose();
+    this.append(ways, proj, hf, under);
+  }
+
+  /** Add the rails of a new tile; the meshes of earlier tiles stay in place. */
+  append(
+    ways: RawWay[],
+    proj: LocalProjection,
+    hf: HeightField,
+    under?: UnderWorld,
+  ): void {
+    if (ways.length === 0) return;
     const positions: number[] = [];
     const colors: number[] = [];
 
@@ -160,8 +171,8 @@ export class RailLayer {
     mesh.castShadow = true;
     mesh.receiveShadow = true;
     this.group.add(mesh);
-    this.mesh = mesh;
-    this.geometry = geometry;
+    this.meshes.push(mesh);
+    this.geometries.push(geometry);
   }
 
   /**
@@ -477,12 +488,10 @@ export class RailLayer {
   }
 
   dispose(): void {
-    if (this.mesh) {
-      this.group.remove(this.mesh);
-      this.mesh = null;
-    }
-    this.geometry?.dispose();
-    this.geometry = null;
+    for (const mesh of this.meshes) this.group.remove(mesh);
+    for (const geometry of this.geometries) geometry.dispose();
+    this.meshes = [];
+    this.geometries = [];
   }
 
   destroy(): void {
