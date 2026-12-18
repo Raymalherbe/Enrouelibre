@@ -33,6 +33,11 @@ export interface GraphEdge {
    * (the way's own coordinate order). Null when untagged or unreadable.
    */
   incline: number | null;
+  /**
+   * OSM `oneway`: 1 rides a -> b only, -1 b -> a only, 0 both ways. The
+   * destination itinerary obeys it; free choice at junctions keeps all roads.
+   */
+  oneway: 1 | -1 | 0;
 }
 
 export interface EdgePose {
@@ -163,6 +168,17 @@ export function parseIncline(tags: Record<string, string>): number | null {
   return value;
 }
 
+/**
+ * OSM `oneway`: "yes", "true" or "1" ride a -> b; "-1" or "reverse" ride
+ * b -> a. Anything else (missing, "no") leaves the road open both ways.
+ */
+export function parseOneway(tags: Record<string, string>): 1 | -1 | 0 {
+  const raw = tags.oneway?.trim().toLowerCase();
+  if (raw === 'yes' || raw === 'true' || raw === '1') return 1;
+  if (raw === '-1' || raw === 'reverse') return -1;
+  return 0;
+}
+
 export class RoadGraph {
   nodes: GraphNode[] = [];
   edges: GraphEdge[] = [];
@@ -236,6 +252,7 @@ export class RoadGraph {
           length,
           bridge: isBridge(way.tags),
           incline: parseIncline(way.tags),
+          oneway: parseOneway(way.tags),
         });
         if (!g.nodes[a].edges.includes(id)) g.nodes[a].edges.push(id);
         if (!g.nodes[b].edges.includes(id)) g.nodes[b].edges.push(id);

@@ -368,7 +368,12 @@ export class WorkoutRunner {
 
   private applyTarget(): void {
     const power = this.targetPower;
-    if (power !== null) this.physics.power = clamp(power, 0, 600);
+    // On a home trainer the measured watts stay the truth: the block's target
+    // goes to the trainer as ERG (0x05) and must not replace what the rider
+    // really produces in the HUD and the averages.
+    if (power !== null && !this.physics.powerFromHardware) {
+      this.physics.power = clamp(power, 0, 600);
+    }
   }
 }
 

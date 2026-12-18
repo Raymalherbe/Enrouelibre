@@ -195,6 +195,27 @@ export function runWorkoutChecks(): void {
     throw new Error(`entraînement : fin annoncée « ${said[said.length - 1]} »`);
   }
 
+  // On a home trainer the measured power stays the truth: the block's target
+  // goes to the trainer as ERG but never replaces the rider's real watts in
+  // the HUD and the averages.
+  const measuredPhysics = new RidePhysics();
+  measuredPhysics.running = true;
+  measuredPhysics.powerFromHardware = true;
+  measuredPhysics.setMeasuredPower(205);
+  const measuredRunner = new WorkoutRunner(workout, measuredPhysics, {
+    announce: () => {},
+  });
+  measuredRunner.start();
+  measuredRunner.update(1);
+  if (measuredPhysics.power !== 205) {
+    throw new Error(
+      `entraînement : la cible a écrasé la puissance mesurée (${measuredPhysics.power} W au lieu de 205 W)`,
+    );
+  }
+  if (measuredRunner.targetPower !== 138) {
+    throw new Error(`entraînement : la cible ERG reste ${measuredRunner.targetPower} W au lieu de 138 W`);
+  }
+
   // Skipping: the next block starts at once, its resistance is applied, and
   // skipping the last block ends the session.
   const skipPhysics = new RidePhysics();

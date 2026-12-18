@@ -16,7 +16,7 @@ import {
 } from './bocage';
 import { DEFAULT_START, DEM_ZOOM, QUALITY_PRESETS, QualityPreset } from './config';
 import { ElevationService } from './elevation';
-import { LocalProjection } from './geo';
+import { haversine, LocalProjection } from './geo';
 import { GpxRoute, RideTrack, gpxFileName, parseGpx, routeLength, toGpx } from './gpx';
 import {
   GpxElevation,
@@ -29,6 +29,7 @@ import {
 } from './gpxelev';
 import { DirectionOption, GraphEdge, GraphNode, RoadGraph } from './graph';
 import { RouteGuide, routeToWorld } from './guide';
+import { DESTINATION_ARRIVAL, planRoute, RoutePlan } from './itinerary';
 import { FreewheelSound } from './freewheel';
 import { HeightField } from './height';
 import {
@@ -87,7 +88,12 @@ import { TILE_PREFETCH_MARGIN, TileWorldLoader, WorldAccumulator } from './tiles
 import { climbRoad, colFromRoute, ColInfo, ColService, roadKey } from './cols';
 import { BUILTIN_COL_TRACKS, isBuiltinTrack } from './coltracks';
 import { AutoQuality, reducedQuality } from './perf';
-import { cadenceDrivesRide, RidePhysics } from './physics';
+import {
+  cadenceDrivesRide,
+  RidePhysics,
+  ROLLING_RESISTANCE,
+  WIND_RESISTANCE_CW,
+} from './physics';
 import { RideController, RideListener } from './ride';
 import { CameraSettings, CameraView, Scene3D } from './scene3d';
 import { FtmsTrainer, SimulatedTrainer, TrainerLink } from './trainer';
@@ -160,6 +166,10 @@ let lastCadenceAt = 0;
 /** Latest rpm from each source: a connected trainer wins over a crank sensor. */
 let trainerCadence: number | null = null;
 let sensorCadence: number | null = null;
+/** When the last trainer packet arrived: a silent trainer is a stopped rider. */
+let lastTrainerAt = 0;
+/** Puissance de la simulation mise de côté pendant qu'un home trainer la remplace. */
+let simPowerBeforeTrainer: number | null = null;
 let liveWeather: (LiveWeather & { lat: number; lon: number }) | null = null;
 const ENV_STORAGE = 'enrouelibre.environment';
 let envChoice: EnvChoice = readEnvChoice();
@@ -274,6 +284,14 @@ let trackTimer = 0;
 let lastSpeedAnnounce = 0;
 /** Throttles the whole-track check that notices a detour and a return to it. */
 let lastRouteFollow = 0;
+/** Destination chosen on the start screen: the ride is guided to it. */
+let destination: { lon: number; lat: number; label: string } | null = null;
+/** Itinerary to that destination, computed on the loaded road graph. */
+let destPlan: RoutePlan | null = null;
+/** Set once the destination was reached on this ride. */
+let destinationArrived = false;
+/** Throttles the remaining-distance display. */
+let lastGuidePaint = 0;
 /** intervals.icu: the key never leaves the phone, the week shown is local. */
 let icuKey = '';
 let icuWeek = mondayOf(new Date());
@@ -395,6 +413,19 @@ function boot(): void {
       ui.setPickerPacked(true);
       pickerMap?.reveal(hit.lon, hit.lat);
     },
+    onDestinationSearch: (query) => {
+      ui.setStartBusy('Recherche du lieu…');
+      searchPlace(query)
+        .then((hits) => ui.renderDestinationResults(hits))
+        .catch((error: Error) => ui.toast(`Recherche impossible : ${error.message}`))
+        .finally(() => ui.setStartBusy(null));
+    },
+    onPickDestination: (hit) => {
+      setDestination(hit.lon, hit.lat, hit.name.split(',').slice(0, 3).join(','));
+      ui.setPickerPacked(true);
+      pickerMap?.reveal(hit.lon, hit.lat);
+    },
+    onClearDestination: () => clearDestination(),
     onGeolocate: () => geolocate(),
     onDefaultPlace: () => {
       pickPlace(DEFAULT_START.lon, DEFAULT_START.lat, DEFAULT_START.label);
@@ -582,7 +613,11 @@ function boot(): void {
     lon: DEFAULT_START.lon,
     lat: DEFAULT_START.lat,
     zoom: 13,
-    onClick: (lon, lat) => pickPlace(lon, lat, `${lat.toFixed(5)}, ${lon.toFixed(5)}`),
+    onClick: (lon, lat) => {
+      const label = `${lat.toFixed(5)}, ${lon.toFixed(5)}`;
+      if (ui.pickTarget === 'destination') setDestination(lon, lat, label);
+      else pickPlace(lon, lat, label);
+    },
   });
 
   pickerMap.onReady(() => {
@@ -676,8 +711,18 @@ function formatKm(metres: number): string {
   return (metres / 1000).toFixed(1).replace('.', ',');
 }
 
-/** The imported track in [lon, lat] pairs, the shape MapLibre draws. */
+/**
+ * The active guidance in [lon, lat] pairs, the shape MapLibre draws: the
+ * destination itinerary when there is one, otherwise the imported GPX track.
+ */
 function routePairs(): Array<[number, number]> {
+  if (destination && destPlan && proj) {
+    const local = proj;
+    return destPlan.points.map((point) => {
+      const geo = local.toGeo(point.x, point.z);
+      return [geo.lon, geo.lat];
+    });
+  }
   return route ? route.points.map((point) => [point.lon, point.lat]) : [];
 }
 
@@ -727,6 +772,86 @@ function pickPlace(lon: number, lat: number, label: string): void {
     if (pickerMarkerLon === null) pickerMap.centerOn(lon, lat, 15);
     pickerMarkerLon = lon;
   }
+}
+
+/** Choose the place to reach: the itinerary is computed when the ride starts. */
+function setDestination(lon: number, lat: number, label: string): void {
+  const replacedRoute = route !== null;
+  if (replacedRoute) dropGpxRoute();
+  destination = { lon, lat, label };
+  destPlan = null;
+  destinationArrived = false;
+  ui.setDestination(lon, lat, label);
+  pickerMap?.setDestination(lon, lat);
+  ui.toast(
+    replacedRoute ? `Destination : ${label} · parcours GPX retiré` : `Destination : ${label}`,
+    3000,
+  );
+}
+
+/** Forget the destination: junctions are offered freely again. */
+function clearDestination(quiet = false): void {
+  if (!destination) return;
+  destination = null;
+  destPlan = null;
+  destinationArrived = false;
+  ui.clearDestination();
+  ui.setGuideRemaining(null);
+  pickerMap?.clearDestination();
+  hudMap?.clearDestination();
+  if (!quiet) {
+    ui.toast('Destination retirée : chaque carrefour te propose ses directions.', 3600);
+  }
+}
+
+/** A destination inside the loaded area snaps to its nearest road, however far it sits. */
+function destinationPlanOptions(): { destinationInArea: boolean } {
+  if (!destination || !proj) return { destinationInArea: false };
+  const point = proj.toWorld(destination.lon, destination.lat);
+  const centre = proj.toWorld(region.lon, region.lat);
+  return {
+    destinationInArea:
+      Math.hypot(point.x - centre.x, point.z - centre.z) <= region.radius * 0.9,
+  };
+}
+
+/**
+ * Direction to leave from when a destination is chosen: try both legal ways
+ * along the starting edge and keep the itinerary that gets closest to the
+ * destination, then the shortest.
+ */
+function destinationStart(
+  edgeId: number,
+  sFromA: number,
+): { dir: 1 | -1; sFromA: number } | null {
+  if (!graph || !proj || !destination) return null;
+  const edge = graph.edge(edgeId);
+  const target = proj.toWorld(destination.lon, destination.lat);
+  const opts = destinationPlanOptions();
+  let best: { dir: 1 | -1; sFromA: number; plan: RoutePlan } | null = null;
+  for (const dir of [1, -1] as const) {
+    if (edge.oneway !== 0 && edge.oneway !== dir) continue;
+    const s = dir === 1 ? sFromA : edge.length - sFromA;
+    const plan = planRoute(graph, { edgeId, s, dir }, target, opts);
+    if (!plan) continue;
+    if (best && !betterPlan(plan, target, best.plan)) continue;
+    best = { dir, sFromA, plan };
+  }
+  return best ? { dir: best.dir, sFromA: best.sFromA } : null;
+}
+
+/** Closer to the destination wins; at equal closeness, the shorter itinerary. */
+function betterPlan(candidate: RoutePlan, target: { x: number; z: number }, current: RoutePlan): boolean {
+  const away = (plan: RoutePlan): number => {
+    const end = plan.points[plan.points.length - 1];
+    return Math.hypot(end.x - target.x, end.z - target.z);
+  };
+  if (candidate.reached !== current.reached) return candidate.reached;
+  if (!candidate.reached) {
+    const gap = away(candidate) - away(current);
+    if (Math.abs(gap) > 1) return gap < 0;
+  }
+  return candidate.length < current.length;
 }
 
 function geolocate(): void {
@@ -817,7 +942,20 @@ async function startRide(
     rideTrack.clear();
 
     const edge = graph!.edge(nearest.edgeId);
-    attachRide(nearest.edgeId, inverted ? edge.length - nearest.s : nearest.s, inverted ? -1 : 1);
+    let startDir: 1 | -1 = inverted ? -1 : 1;
+    let startS = inverted ? edge.length - nearest.s : nearest.s;
+    if (destination) {
+      // The guided ride leaves in the direction of the itinerary, whatever the
+      // sense checkbox says: the route decides which way is shorter.
+      const best = destinationStart(nearest.edgeId, nearest.s);
+      if (best) {
+        startDir = best.dir;
+        startS = best.dir === 1 ? best.sFromA : edge.length - best.sFromA;
+      }
+    }
+    destinationArrived = false;
+    ui.setGuideRemaining(null);
+    attachRide(nearest.edgeId, startS, startDir);
     // The rider chosen on the start screen takes his bike now, not while the
     // sliders were moving behind the start panel.
     if (riderGeometryStale) {
@@ -842,6 +980,13 @@ async function startRide(
     if (route && guideSpeechAllowed()) {
       speak(
         `Parcours ${route.name} : ${formatKm(routeLength(route.points))} kilomètres à suivre.`,
+      );
+    }
+    if (destination && destPlan && guideSpeechAllowed()) {
+      speak(
+        destPlan.reached
+          ? `Itinéraire vers ${destination.label} : ${formatKm(destPlan.length)} kilomètres.`
+          : `Guidage vers ${destination.label} activé.`,
       );
     }
     // The first photo scan starts right away, once `loading` is off, instead
@@ -934,8 +1079,9 @@ function attachRide(edgeId: number, s: number, dir: 1 | -1): void {
   const listener: RideListener = {
     onJunctionAhead: (options) => showSigns(options),
     onIntersection: (options, autoTakeIn) => {
-      // An imported GPX takes the junction instead of asking: its branch is
-      // the one staying closest to the track.
+      // Active guidance (destination itinerary or imported GPX) takes the
+      // junction instead of asking: its branch is the one staying closest to
+      // the planned route.
       if (guide && ride) {
         const index = guide.choose(options, graph!);
         if (index >= 0) {
@@ -943,13 +1089,21 @@ function attachRide(edgeId: number, s: number, dir: 1 | -1): void {
           const side = sideOf(option);
           const words = side === 'uturn' ? 'demi-tour' : SIDE_TEXT[side];
           ride.take(index);
-          ui.toast(`Parcours GPX : ${words} sur ${option.name}`, 2400);
-          if (guideSpeechAllowed()) speak(`Parcours : ${words} sur ${option.name}`);
+          const label = destination ? 'Itinéraire' : 'Parcours GPX';
+          ui.toast(`${label} : ${words} sur ${option.name}`, 2400);
+          if (guideSpeechAllowed()) {
+            speak(`${destination ? 'Itinéraire' : 'Parcours'} : ${words} sur ${option.name}`);
+          }
           return;
         }
         if (performance.now() - lastGuideWarning > 15_000) {
           lastGuideWarning = performance.now();
-          ui.toast('Tu as quitté le parcours GPX : carrefour laissé au choix.', 4000);
+          ui.toast(
+            destination
+              ? "Tu as quitté l'itinéraire : carrefour laissé au choix."
+              : 'Tu as quitté le parcours GPX : carrefour laissé au choix.',
+            4000,
+          );
         }
       }
       ui.beginChoice(options, autoTakeIn);
@@ -965,22 +1119,111 @@ function attachRide(edgeId: number, s: number, dir: 1 | -1): void {
       ui.setRoadName(name);
     },
   };
-  // A locked HUD arrow would override the imported track at every junction.
-  if (route) autoSide = null;
+  // A locked HUD arrow would override the guidance at every junction.
+  if (route || destination) autoSide = null;
   ride = new RideController(graph, hf, physics, listener);
   ride.setAutoSide(autoSide);
   ride.startAt(edgeId, s, dir);
   attachGuide();
 }
 
-/** Project the imported track into the current world and catch the rider up. */
+/** Project the active guidance into the current world and catch the rider up. */
 function attachGuide(): void {
   guide = null;
   guideEnded = false;
-  if (!route || !proj || !ride) return;
+  destPlan = null;
+  if (!proj || !ride) return;
+  if (destination) {
+    refreshDestinationRoute();
+    return;
+  }
+  if (!route) return;
   guide = new RouteGuide(routeToWorld(route.points, proj));
   const start = ride.position;
   guide.seek(start.x, start.z);
+}
+
+/**
+ * Compute (or recompute) the itinerary to the destination from where the rider
+ * stands. Called at the start and after every region reload: new tiles extend
+ * the graph, so a far destination is approached step by step and a detour is
+ * planned again. The existing RouteGuide follows the returned polyline.
+ */
+function refreshDestinationRoute(): void {
+  guide = null;
+  destPlan = null;
+  if (!destination || !graph || !proj || !ride || destinationArrived) {
+    ui.setGuideRemaining(null);
+    drawGuideRoute();
+    return;
+  }
+  const target = proj.toWorld(destination.lon, destination.lat);
+  const plan = planRoute(
+    graph,
+    { edgeId: ride.edge.id, s: ride.s, dir: ride.dir },
+    target,
+    destinationPlanOptions(),
+  );
+  destPlan = plan;
+  if (!plan) {
+    ui.setGuideRemaining(null);
+    drawGuideRoute();
+    return;
+  }
+  guide = new RouteGuide(plan.points);
+  // The plan starts exactly under the rider: no search over the whole track,
+  // where a loop later in the ride could capture the cursor.
+  guide.cursor = 0;
+  drawGuideRoute();
+  paintGuideRemaining(ride.position.x, ride.position.z);
+}
+
+/** Draw the active route and destination flag on the ride map. */
+function drawGuideRoute(): void {
+  if (!hudMap) return;
+  if (destination) {
+    hudMap.setDestination(destination.lon, destination.lat);
+    if (routePairs().length > 0) hudMap.showRoute(routePairs());
+    else hudMap.clearRoute();
+  } else if (route) {
+    hudMap.clearDestination();
+    hudMap.showRoute(routePairs());
+  } else {
+    hudMap.clearRoute();
+    hudMap.clearDestination();
+  }
+}
+
+/**
+ * Remaining distance beside the road name: along the route once the
+ * destination is reachable, straight-line while the loaded network still has
+ * to grow toward it.
+ */
+function paintGuideRemaining(x: number, z: number): void {
+  if (!destination || destinationArrived || !destPlan || !proj) {
+    ui.setGuideRemaining(null);
+    return;
+  }
+  if (destPlan.reached && guide) {
+    ui.setGuideRemaining(guide.remainingMetres);
+    return;
+  }
+  const here = proj.toGeo(x, z);
+  ui.setGuideRemaining(haversine(here, { lon: destination.lon, lat: destination.lat }));
+}
+
+/** The destination is reached: guidance stops, free riding continues. */
+function finishDestination(): void {
+  if (!destination) return;
+  const label = destination.label;
+  destinationArrived = true;
+  guideEnded = true;
+  guide = null;
+  destPlan = null;
+  ui.setGuideRemaining(null);
+  hudMap?.clearRoute();
+  ui.toast(`Destination atteinte : ${label}. Tu peux continuer librement.`, 6500);
+  if (guideSpeechAllowed()) speak('Destination atteinte.');
 }
 
 /** Junction whose signs are already standing (avoids rebuilding them twice). */
@@ -1007,8 +1250,7 @@ function setupHudMap(center: { lon: number; lat: number }): void {
   }
   hudMap.setRoads(graph, proj);
   hudMap.setTrack(rideTrack.pairs());
-  if (route) hudMap.showRoute(routePairs());
-  else hudMap.clearRoute();
+  drawGuideRoute();
   hudMap.onReady(() => hudMap?.centerOn(center.lon, center.lat, 15));
   hudMap.resize();
 }
@@ -1083,6 +1325,13 @@ function loop(): void {
   // the crank sensor drives the ride instead of the power slider; a structured
   // session keeps its watt targets, so it still wins while one is running.
   const trainerLive = trainer.kind === 'ftms' && trainer.connected;
+  // The trainer's measured watts drive the ride, the HUD and its averages.
+  physics.powerFromHardware = trainerLive;
+  if (trainerLive && lastTrainerAt > 0 && frameNow - lastTrainerAt > 3500) {
+    // No packet for a few seconds: the rider has stopped or the link is silent.
+    physics.setMeasuredPower(0);
+    trainerCadence = 0;
+  }
   const trainerRpm = trainerLive ? trainerCadence : null;
   const sensorRpm = cadenceSensor.connected ? sensorCadence : null;
   physics.cadenceSource = trainerRpm ?? sensorRpm;
@@ -1135,27 +1384,50 @@ function loop(): void {
     ui.showWorkout(false);
   }
 
-  // Follow the imported GPX track; once its end is reached the junctions are
-  // offered again.
+  // Follow the active guidance (destination itinerary or imported GPX track);
+  // once its end is reached the junctions are offered again.
   if (guide) {
     guide.advance(pose.x, pose.z);
-    // Away from the track the junctions are free; the moment the rider is back
-    // on it, the GPX becomes the itinerary again — and says so out loud.
+    // Away from the route the junctions are free; the moment the rider is back
+    // on it, the guidance takes the hand again — and says so out loud.
     if (now - lastRouteFollow > 250) {
       lastRouteFollow = now;
       const change = guide.follow(pose.x, pose.z);
-      if (change === 'left') {
+      if (destination) {
+        if (change === 'left') {
+          ui.toast("Tu as quitté l'itinéraire : les carrefours te sont proposés.", 4000);
+        } else if (change === 'rejoined') {
+          ui.toast('Itinéraire retrouvé : le guidage reprend.', 4200);
+          if (guideSpeechAllowed()) speak('Itinéraire retrouvé. Le guidage reprend.');
+        }
+      } else if (change === 'left') {
         ui.toast('Tu as quitté le parcours GPX : les carrefours te sont proposés.', 4000);
       } else if (change === 'rejoined') {
         ui.toast('Parcours GPX retrouvé : la trace reprend la main.', 4200);
         if (guideSpeechAllowed()) speak('Parcours GPX retrouvé. Tu reprends la trace importée.');
       }
     }
-    if (!guideEnded && guide.finishedAt(pose.x, pose.z)) {
+    if (destination) {
+      const end = destPlan?.points[destPlan.points.length - 1];
+      if (
+        !destinationArrived &&
+        destPlan?.reached &&
+        end &&
+        Math.hypot(end.x - pose.x, end.z - pose.z) <= DESTINATION_ARRIVAL
+      ) {
+        finishDestination();
+      }
+    } else if (!guideEnded && guide.finishedAt(pose.x, pose.z)) {
       guideEnded = true;
       guide = null;
       ui.toast('Parcours GPX terminé : les carrefours te sont à nouveau proposés.', 5000);
     }
+  }
+
+  // Remaining distance to the destination, refreshed about once a second.
+  if (destination && now - lastGuidePaint > 900) {
+    lastGuidePaint = now;
+    paintGuideRemaining(pose.x, pose.z);
   }
 
   // Track + map
@@ -1188,13 +1460,15 @@ function loop(): void {
     const erg = workoutRunner?.targetPower ?? null;
     if (erg !== null) trainer.setTargetPower?.(erg);
     else {
-      // Free ride: the virtual gear scales the whole brake — slope, rolling and
-      // air — so a low gear really lightens a col and a high gear hardens it.
+      // Free ride: the real slope and the model's own Crr and Cw, so the brake
+      // matches the displayed speed. The virtual gear scales that whole brake
+      // — slope, rolling and air — so a low gear lightens a col and a high gear
+      // hardens it.
       const resistance = physics.trainerResistanceFactor;
-      void ftms.setSimulation(
-        (pose.grade + physics.gradeOverride) * resistance,
-        0.004 * resistance,
-        0.51 * resistance,
+      ftms.setSimulation(
+        physics.trainerGrade(pose.grade + physics.gradeOverride),
+        ROLLING_RESISTANCE * resistance,
+        WIND_RESISTANCE_CW * resistance,
       );
     }
   }
@@ -1334,6 +1608,9 @@ async function reloadRegion(lat: number, lon: number): Promise<void> {
       hudMap.setRoads(graph, proj);
       hudMap.setTrack(rideTrack.pairs());
     }
+    // The graph grew (or the rider moved away): extend or recompute the
+    // destination itinerary from where the rider stands.
+    if (destination && !destinationArrived) refreshDestinationRoute();
     ui.toast('Zone suivante chargée.');
   } catch (error) {
     ui.toast(`Extension impossible : ${error instanceof Error ? error.message : error}`, 6000);
@@ -1600,6 +1877,8 @@ function routeFailed(error: unknown): void {
 async function loadRouteText(xml: string): Promise<void> {
   try {
     const parsed = parseGpx(xml);
+    // One guidance at a time: a loaded GPX replaces the chosen destination.
+    if (destination) clearDestination(true);
     route = parsed;
     guide = null;
     guideEnded = false;
@@ -2372,7 +2651,8 @@ async function removeJersey(): Promise<void> {
   ui.toast('Maillot retiré du dressing : la couleur du maillot revient.');
 }
 
-function clearRoute(): void {
+/** Remove the imported GPX track and its guidance, without any message. */
+function dropGpxRoute(): void {
   route = null;
   guide = null;
   guideEnded = false;
@@ -2380,6 +2660,10 @@ function clearRoute(): void {
   ui.setRouteInfo(null);
   pickerMap?.clearRoute();
   hudMap?.clearRoute();
+}
+
+function clearRoute(): void {
+  dropGpxRoute();
   ui.toast(
     'Parcours GPX retiré : choix libre aux carrefours. Les pentes GPX gardées restent actives.',
     4200,
@@ -2607,6 +2891,10 @@ function quitRide(): void {
   started = false;
   physics.running = false;
   ride = null;
+  guide = null;
+  destPlan = null;
+  guideEnded = false;
+  ui.setGuideRemaining(null);
   autoSide = null;
   signsNodeId = null;
   bocageAnchor.set = false;
@@ -2625,6 +2913,13 @@ async function connectTrainer(): Promise<void> {
     trainer.disconnect();
     trainer = new SimulatedTrainer();
     trainerCadence = null;
+    lastTrainerAt = 0;
+    physics.powerFromHardware = false;
+    if (simPowerBeforeTrainer !== null) {
+      physics.power = simPowerBeforeTrainer;
+      simPowerBeforeTrainer = null;
+    }
+    ui.setPower(physics.power);
     ui.setSensorState('trainer', 'off', 'Non connecté');
     ui.setTrainerStatus('Home trainer déconnecté. Simulation locale active.');
     ui.toast('Home trainer déconnecté');
@@ -2633,14 +2928,13 @@ async function connectTrainer(): Promise<void> {
   }
   const ftms = new FtmsTrainer();
   trainerCadence = null;
+  lastTrainerAt = 0;
   ftms.onStatus((status) => ui.setTrainerStatus(status));
   ftms.onSample((sample) => {
-    if (sample.power !== undefined) {
-      physics.power = Math.round(sample.power);
-      ui.setPower(physics.power);
-    }
-    // Zero cadence on the trainer means the rider stopped pedalling: the bike
-    // freewheels even if the power reading takes a moment to follow.
+    lastTrainerAt = performance.now();
+    // The measured watts are the rider's real power: the HUD, the speed and
+    // the averages follow them, never a workout target.
+    if (sample.power !== undefined) physics.setMeasuredPower(Math.round(sample.power));
     if (sample.cadence !== undefined) trainerCadence = sample.cadence;
   });
   ui.setTrainerStatus('Recherche de home trainers FTMS à proximité…');
@@ -2648,9 +2942,12 @@ async function connectTrainer(): Promise<void> {
   try {
     await ftms.connect();
     trainer = ftms;
+    simPowerBeforeTrainer = physics.power;
+    physics.powerFromHardware = true;
+    physics.setMeasuredPower(0);
     ui.setSensorState('trainer', 'on', ftms.name);
     ui.setTrainerStatus(
-      `Connecté à ${ftms.name}. La résistance peut suivre la pente réelle (FTMS, expérimental).`,
+      `Connecté à ${ftms.name}. La résistance suit la pente, le braquet et les blocs (FTMS).`,
     );
     ui.toast(`Connecté : ${ftms.name}`);
   } catch (error) {

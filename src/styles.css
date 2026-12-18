@@ -317,6 +317,11 @@ button.icon {
   text-overflow: ellipsis;
 }
 
+#guide-dist {
+  margin-left: 8px;
+  color: #ffb347;
+}
+
 /* Vue guidon : le nom de la rue masquerait la route juste devant le guidon. */
 body.bar-view #road-badge {
   display: none;
@@ -425,8 +430,9 @@ body.bar-view #road-badge {
 #sim {
   position: absolute;
   left: calc(10px + var(--safe-l));
-  /* Le braquet occupe le bas à gauche : le panneau se pose juste au-dessus. */
-  bottom: calc(70px + var(--safe-b));
+  /* Le braquet et sa cassette occupent le bas à gauche : le panneau se pose
+     juste au-dessus. */
+  bottom: calc(114px + var(--safe-b));
   width: min(320px, 46vw);
   padding: 10px 12px 12px;
 }
@@ -486,9 +492,17 @@ body.bar-view #road-badge {
 
 .sim-gear {
   display: flex;
-  align-items: center;
-  gap: 6px;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 2px;
   margin: 0;
+  padding: 6px;
+}
+
+.gear-head {
+  display: flex;
+  align-items: center;
+  gap: 5px;
 }
 
 .sim-gear .gear-title {
@@ -497,7 +511,7 @@ body.bar-view #road-badge {
   font-size: 9px;
   color: var(--dim);
   text-transform: uppercase;
-  letter-spacing: 0.06em;
+  letter-spacing: 0.05em;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -507,16 +521,110 @@ body.bar-view #road-badge {
   flex: 0 0 40px;
   width: 40px;
   height: 40px;
+  min-width: 40px;
   min-height: 40px;
   padding: 0;
   font-size: 18px;
 }
 
 .sim-gear b {
-  flex: 0 0 44px;
+  flex: 0 0 40px;
   text-align: center;
   font-size: 14px;
   font-variant-numeric: tabular-nums;
+}
+
+/* La cassette : un pignon par braquet, du plus grand (le plus souple) au plus
+   petit. Le pignon engagé s'allume et tourne, un repère glisse d'un cran à
+   chaque changement de vitesse. */
+.cassette {
+  width: 180px;
+  max-width: 100%;
+  pointer-events: none;
+}
+
+.cassette svg {
+  display: block;
+  width: 100%;
+  height: 42px;
+  overflow: visible;
+}
+
+.cassette .cog {
+  color: #5f6e7e;
+  transition: color 0.18s;
+}
+
+.cassette .cog .disc {
+  fill: currentColor;
+  opacity: 0.22;
+  transition: opacity 0.18s;
+}
+
+.cassette .cog .teeth {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.9;
+  stroke-linecap: round;
+}
+
+.cassette .cog .hub {
+  fill: #0b1119;
+  stroke: currentColor;
+  stroke-width: 1;
+}
+
+.cassette .cog.on {
+  color: var(--accent);
+  filter: drop-shadow(0 0 3px rgba(182, 242, 74, 0.55));
+}
+
+.cassette .cog.on .disc {
+  opacity: 0.42;
+}
+
+.cassette .cog.on .cog-spin {
+  animation: cog-spin 1.7s linear infinite;
+}
+
+.cassette .cassette-mark {
+  fill: var(--accent);
+  transition: transform 0.2s cubic-bezier(0.2, 0.8, 0.25, 1);
+}
+
+@keyframes cog-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes cog-bump-up {
+  0% {
+    transform: scale(0.74);
+  }
+  55% {
+    transform: scale(1.28);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+@keyframes cog-bump-down {
+  0% {
+    transform: scale(1.24);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+.sim-gear.shift-up .cog.on .cog-pop {
+  animation: cog-bump-up 0.26s ease-out;
+}
+
+.sim-gear.shift-down .cog.on .cog-pop {
+  animation: cog-bump-down 0.22s ease-out;
 }
 
 /* Panneau de simulation replié : une barre fine en bas à gauche, pour que les
@@ -868,6 +976,25 @@ button.mini {
   color: var(--accent);
 }
 
+#dest-info.loaded {
+  color: #ffb347;
+  font-weight: 600;
+}
+
+.pick-target {
+  margin: 2px 0 8px;
+}
+
+.dest-pick {
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.dest-pick .search {
+  margin-bottom: 0;
+}
+
 code {
   background: rgba(255, 255, 255, 0.08);
   padding: 1px 4px;
@@ -1106,7 +1233,8 @@ code {
   font-size: 13px;
 }
 
-#search-results {
+#search-results,
+#dest-results {
   display: flex;
   flex-direction: column;
   gap: 4px;
@@ -1115,11 +1243,13 @@ code {
   margin-bottom: 8px;
 }
 
-#search-results:empty {
+#search-results:empty,
+#dest-results:empty {
   margin: 0;
 }
 
-#search-results button {
+#search-results button,
+#dest-results button {
   text-align: left;
   font-size: 12px;
   font-weight: 500;
@@ -1128,7 +1258,8 @@ code {
   color: var(--dim);
 }
 
-#search-results button:hover {
+#search-results button:hover,
+#dest-results button:hover {
   color: var(--fg);
 }
 
@@ -1885,6 +2016,20 @@ code {
   box-shadow: 0 0 0 6px rgba(182, 242, 74, 0.25);
 }
 
+/* marqueur de destination */
+.dest-marker {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  background: #ff9f1c;
+  border: 3px solid #1f1300;
+  box-shadow: 0 0 0 6px rgba(255, 159, 28, 0.28);
+  font-size: 14px;
+  line-height: 1;
+}
+
 .rider-marker {
   width: 0;
   height: 0;
@@ -1972,7 +2117,7 @@ code {
   }
 
   #sim {
-    bottom: calc(138px + var(--safe-b));
+    bottom: calc(180px + var(--safe-b));
   }
 
   #turns {

@@ -213,6 +213,10 @@ export interface UiHandlers {
   onStart(center: { lon: number; lat: number }, radius: number, inverted: boolean): void;
   onSearch(query: string): void;
   onPickPlace(hit: PlaceHit): void;
+  /** Search and choose the destination the ride is guided to. */
+  onDestinationSearch(query: string): void;
+  onPickDestination(hit: PlaceHit): void;
+  onClearDestination(): void;
   onGeolocate(): void;
   onDefaultPlace(): void;
   onPlayToggle(): void;
@@ -326,6 +330,13 @@ export class Ui {
   private btnStart = must<HTMLButtonElement>('btn-start');
   private searchInput = must<HTMLInputElement>('search-input');
   private searchResults = must('search-results');
+  private destInput = must<HTMLInputElement>('dest-input');
+  private destResults = must('dest-results');
+  private destInfo = must('dest-info');
+  private btnDestClear = must<HTMLButtonElement>('btn-dest-clear');
+  private pickTargetButtons = must('pick-target');
+  private destination: { lon: number; lat: number; label: string } | null = null;
+  private pickTargetValue: 'start' | 'destination' = 'start';
   private slRadius = must<HTMLInputElement>('sl-radius');
   private valRadius = must('val-radius');
   private chkSense = must<HTMLInputElement>('chk-sense');
@@ -361,6 +372,13 @@ export class Ui {
   private gearValue = must('gear-value');
   private gearDown = must<HTMLButtonElement>('gear-down');
   private gearUp = must<HTMLButtonElement>('gear-up');
+  private gearPanel = must('gear');
+  private cassette = must('cassette');
+  private cassetteCogs: Element[] = [];
+  private cassetteMark: SVGElement | null = null;
+  private cassettePositions: number[] = [];
+  private gearShown: number | null = null;
+  private gearShiftTimer: number | null = null;
   private slSpeed = must<HTMLInputElement>('sl-speed');
   private valSpeed = must('val-speed');
   private chkTarget = must<HTMLInputElement>('chk-target');
@@ -526,6 +544,8 @@ export class Ui {
   private toastEl = must('toast');
   private toastTimer: number | null = null;
   private gpxRoute = must('gpx-route');
+  private guideDist = must('guide-dist');
+  private guideDistText = '';
   private regionLoading = must('region-loading');
   private regionLoadingText = must('region-loading-text');
   private regionBar = must('region-bar');
@@ -571,6 +591,24 @@ export class Ui {
     this.searchInput.addEventListener('keydown', (event) => {
       if (event.key === 'Enter') submitSearch();
     });
+
+    const submitDestSearch = () => {
+      const q = this.destInput.value.trim();
+      if (q.length < 2) return;
+      this.handlers.onDestinationSearch(q);
+    };
+    must('btn-dest-search').addEventListener('click', submitDestSearch);
+    this.destInput.addEventListener('keydown', (event) => {
+      if (event.key === 'Enter') submitDestSearch();
+    });
+    this.btnDestClear.addEventListener('click', () => this.handlers.onClearDestination());
+    for (const button of this.pickTargetButtons.querySelectorAll<HTMLButtonElement>(
+      'button[data-pick]',
+    )) {
+      button.addEventListener('click', () =>
+        this.setPickTarget(button.dataset.pick === 'dest' ? 'destination' : 'start'),
+      );
+    }
 
     // Fold the whole panel down to its title: the map is left alone on screen.
     must('picker-fold').addEventListener('click', () => {
@@ -633,6 +671,68 @@ export class Ui {
     this.pick = null;
     this.pickInfo.textContent = 'Touche la carte pour placer le départ.';
     this.btnStart.disabled = true;
+  }
+
+  /** What a tap on the start-screen map places: the departure or the destination. */
+  get pickTarget(): 'start' | 'destination' {
+    return this.pickTargetValue;
+  }
+
+  setPickTarget(target: 'start' | 'destination'): void {
+    this.pickTargetValue = target;
+    for (const button of this.pickTargetButtons.querySelectorAll<HTMLButtonElement>(
+      'button[data-pick]',
+    )) {
+      button.classList.toggle(
+        'on',
+        (button.dataset.pick === 'dest') === (target === 'destination'),
+      );
+    }
+    if (target === 'destination' && !this.destination) {
+      this.destInfo.textContent = 'Touche la carte pour placer la destination.';
+    } else if (target === 'start' && !this.pick) {
+      this.pickInfo.textContent = 'Touche la carte pour placer le départ.';
+    }
+  }
+
+  /** Destination chosen for the guidance, shown on the start screen and before leaving. */
+  setDestination(lon: number, lat: number, label: string): void {
+    this.destination = { lon, lat, label };
+    this.destInfo.textContent = `Destination : ${label}`;
+    this.destInfo.classList.add('loaded');
+    this.btnDestClear.classList.remove('hidden');
+  }
+
+  clearDestination(): void {
+    this.destination = null;
+    this.destInput.value = '';
+    this.destResults.replaceChildren();
+    this.destInfo.textContent =
+      this.pickTargetValue === 'destination'
+        ? 'Touche la carte pour placer la destination.'
+        : 'Aucune destination : chaque carrefour te propose ses directions.';
+    this.destInfo.classList.remove('loaded');
+    this.btnDestClear.classList.add('hidden');
+  }
+
+  renderDestinationResults(hits: PlaceHit[]): void {
+    this.destResults.replaceChildren();
+    for (const hit of hits) {
+      const button = document.createElement('button');
+      button.textContent = hit.name;
+      button.addEventListener('click', () => {
+        this.destResults.replaceChildren();
+        this.destInput.value = hit.name.split(',')[0];
+        this.handlers.onPickDestination(hit);
+      });
+      this.destResults.append(button);
+    }
+    if (hits.length === 0) {
+      const empty = document.createElement('p');
+      empty.className = 'hint';
+      empty.textContent = 'Aucun lieu trouvé.';
+      this.destResults.append(empty);
+    }
   }
 
   renderSearchResults(hits: PlaceHit[]): void {
@@ -823,11 +923,64 @@ export class Ui {
     this.simPower.textContent = `${Math.round(value)} W`;
   }
 
-  /** Le braquet choisi, et les deux boutons bornés au plus souple / plus dur. */
+  /** Le braquet choisi, ses boutons bornés et la cassette qui montre le pignon. */
   setGear(gear: number, count: number): void {
+    const previous = this.gearShown;
+    this.gearShown = gear;
     this.gearValue.textContent = `${gear}/${count}`;
     this.gearDown.disabled = gear <= 1;
     this.gearUp.disabled = gear >= count;
+    if (this.cassetteCogs.length !== count) this.buildCassette(count);
+    const active = Math.max(0, Math.min(count - 1, gear - 1));
+    this.cassetteCogs.forEach((cog, index) => cog.classList.toggle('on', index === active));
+    if (this.cassetteMark) {
+      this.cassetteMark.style.transform = `translateX(${(this.cassettePositions[active] ?? 0).toFixed(2)}px)`;
+    }
+    this.cassette.setAttribute('aria-label', `Cassette : braquet ${gear} sur ${count}`);
+    this.gearPanel.setAttribute('data-gear', String(gear));
+    if (previous !== null && previous !== gear) {
+      // Un petit sursaut du pignon engagé, vers le haut ou vers le bas, pour
+      // voir le changement de vitesse même sans regarder le numéro.
+      this.gearPanel.classList.remove('shift-up', 'shift-down');
+      void this.gearPanel.offsetWidth;
+      this.gearPanel.classList.add(gear > previous ? 'shift-up' : 'shift-down');
+      if (this.gearShiftTimer !== null) window.clearTimeout(this.gearShiftTimer);
+      this.gearShiftTimer = window.setTimeout(() => {
+        this.gearShiftTimer = null;
+        this.gearPanel.classList.remove('shift-up', 'shift-down');
+      }, 320);
+    }
+  }
+
+  /** Dessine la cassette : un pignon par braquet, du plus grand au plus petit. */
+  private buildCassette(count: number): void {
+    const width = 180;
+    const height = 42;
+    const cy = 20;
+    const margin = 11;
+    const step = count > 1 ? (width - margin * 2) / (count - 1) : 0;
+    this.cassettePositions = [];
+    const parts: string[] = [`<svg viewBox="0 0 ${width} ${height}" aria-hidden="true">`];
+    for (let index = 0; index < count; index++) {
+      const x = margin + step * index;
+      this.cassettePositions.push(x);
+      const radius = 8.6 - (index / Math.max(1, count - 1)) * 4.4;
+      const tooth = Math.max(1.4, radius * 0.5);
+      parts.push(
+        `<g class="cog" transform="translate(${x.toFixed(2)} ${cy})">` +
+          `<g class="cog-pop"><g class="cog-spin">` +
+          `<circle class="disc" r="${(radius * 0.62).toFixed(2)}"/>` +
+          `<circle class="teeth" r="${radius.toFixed(2)}" stroke-dasharray="${tooth.toFixed(2)} ${(tooth * 1.3).toFixed(2)}"/>` +
+          `<circle class="hub" r="${(radius * 0.24).toFixed(2)}"/>` +
+          `</g></g></g>`,
+      );
+    }
+    // Repère sous les pignons, pointé vers le pignon engagé.
+    parts.push('<path class="cassette-mark" d="M -3.4 42 L 3.4 42 L 0 37 Z"/>');
+    parts.push('</svg>');
+    this.cassette.innerHTML = parts.join('');
+    this.cassetteCogs = Array.from(this.cassette.querySelectorAll('.cog'));
+    this.cassetteMark = this.cassette.querySelector('.cassette-mark') as SVGElement | null;
   }
 
   /**
@@ -1160,7 +1313,9 @@ export class Ui {
   /** The window opened by « Démarrer la balade », before anything loads. */
   openPreride(): void {
     if (!this.pick) return;
-    this.preridePlace.textContent = `Départ : ${this.pick.label}`;
+    this.preridePlace.textContent = this.destination
+      ? `Départ : ${this.pick.label} · Destination : ${this.destination.label}`
+      : `Départ : ${this.pick.label}`;
     this.preride.classList.remove('hidden');
     this.renderEnv();
     // The live weather is asked again: the place may have changed since the
@@ -1815,6 +1970,20 @@ export class Ui {
     ).catch(() => {
       // An unreadable picture is already reported by the import toast.
     });
+  }
+
+  /** Remaining distance to the destination beside the road name; null hides it. */
+  setGuideRemaining(metres: number | null): void {
+    const text =
+      metres === null
+        ? ''
+        : metres < 1000
+          ? `${Math.max(0, Math.round(metres))} m`
+          : `${(metres / 1000).toFixed(1).replace('.', ',')} km`;
+    if (text === this.guideDistText) return;
+    this.guideDistText = text;
+    this.guideDist.textContent = text ? `🏁 ${text}` : '';
+    this.guideDist.classList.toggle('hidden', !text);
   }
 
   /** Summary of the imported GPX track, or the default hint when none is loaded. */

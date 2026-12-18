@@ -27,6 +27,12 @@ const CRR = 0.0058;
 const CDA = 0.4;
 const RHO = 1.225;
 const DRIVE_EFFICIENCY = 0.97;
+/** Crr sent to a home trainer: the same rolling resistance as the model. */
+export const ROLLING_RESISTANCE = CRR;
+/** FTMS Cw (kg/m): the drag force is Cw·v², i.e. ½·ρ·CdA of the model. */
+export const WIND_RESISTANCE_CW = 0.5 * RHO * CDA;
+/** Small slope offset (%) per unit of gear factor, so shifting is felt on the flat. */
+const VIRTUAL_SHIFT_FLAT_GRADE = 2;
 /**
  * Virtual drivetrain: twelve ratios from a 1:1 climbing gear to a 4.5 top gear.
  * The eighth (2.54) is the reference, so a ride that never shifts keeps the same
@@ -81,6 +87,8 @@ export class RidePhysics {
    * first, a crank sensor otherwise. Null when neither gives a figure.
    */
   cadenceSource: number | null = null;
+  /** Watts come from a connected home trainer: they are used and shown as read. */
+  powerFromHardware = false;
   /**
    * The watts come from the cranks — a crank sensor alone, no trainer — so a
    * rider without a power meter still moves the bike by pedalling.
@@ -108,6 +116,9 @@ export class RidePhysics {
    * power, or cranks standing still, both let it roll.
    */
   get coasting(): boolean {
+    // A trainer's measured power is the truth: a missing cadence packet, or a
+    // cadence of 0 while watts are still produced, must not stop the bike.
+    if (this.powerFromHardware) return this.power <= 0;
     if (this.cadenceSource !== null) return this.cadenceSource < 1;
     return this.power <= 0;
   }
@@ -136,6 +147,12 @@ export class RidePhysics {
 
   adjustPower(delta: number): void {
     this.power = clamp(this.power + delta, 0, 600);
+    this.powerSmooth = this.power;
+  }
+
+  /** Measured power of a connected trainer: shown and averaged as it is. */
+  setMeasuredPower(watts: number): void {
+    this.power = clamp(watts, 0, 2000);
     this.powerSmooth = this.power;
   }
 
@@ -176,6 +193,16 @@ export class RidePhysics {
     return this.gearFactor;
   }
 
+  /**
+   * Slope sent to a home trainer for the current gear: the real slope scaled
+   * by the gear, plus a small offset so a shift is felt on the flat too (some
+   * trainers ignore Crr and Cw). The reference gear sends the true slope.
+   */
+  trainerGrade(gradePercent: number): number {
+    const factor = this.gearFactor;
+    return gradePercent * factor + (factor - 1) * VIRTUAL_SHIFT_FLAT_GRADE;
+  }
+
   /** `gradePercent` is the real slope under the wheels; simulation adds an offset. */
   update(dt: number, gradePercent: number, altitude: number): Telemetry {
     const effectiveGrade = clamp(gradePercent + this.gradeOverride, -22, 26);
@@ -198,6 +225,9 @@ export class RidePhysics {
     const dragForce = 0.5 * RHO * CDA * v * v;
     const rollForce = CRR * this.mass * GRAVITY * cosT;
     const gravityForce = this.mass * GRAVITY * sinT;
+    // A trainer reports power at the flywheel, after the drivetrain: the whole
+    // of it reaches the road. A simulated rider loses a little in the chain.
+    const driveEfficiency = this.powerFromHardware ? 1 : DRIVE_EFFICIENCY;
 
     let acceleration: number;
     let powerUsed = this.power;
@@ -215,7 +245,8 @@ export class RidePhysics {
       const diff = target - this.speed;
       acceleration = clamp(diff * 1.6, -2.6, 2.2);
       // Watts actually needed at that speed (what a smart trainer would report).
-      powerUsed = ((dragForce + rollForce + gravityForce) * Math.max(this.speed, 0)) / DRIVE_EFFICIENCY;
+      powerUsed =
+        ((dragForce + rollForce + gravityForce) * Math.max(this.speed, 0)) / driveEfficiency;
     } else if (!pedalling) {
       // Freewheel: no watts, the slope and the rider's weight do the rest — it
       // runs away downhill, dies out uphill, and coasts to a stop on the flat.
@@ -224,9 +255,10 @@ export class RidePhysics {
     } else {
       if (this.speed < 0.4) {
         acceleration =
-          (powerUsed * DRIVE_EFFICIENCY) / (this.mass * 0.6) - (gravityForce + rollForce) / this.mass;
+          (powerUsed * driveEfficiency) / (this.mass * 0.6) -
+          (gravityForce + rollForce) / this.mass;
       } else {
-        const driveForce = (powerUsed * DRIVE_EFFICIENCY) / this.speed;
+        const driveForce = (powerUsed * driveEfficiency) / this.speed;
         acceleration = (driveForce - dragForce - rollForce - gravityForce) / this.mass;
       }
       acceleration = clamp(acceleration, -3.2, 3.2);
@@ -255,18 +287,23 @@ export class RidePhysics {
       this.cadenceSmooth += (0 - this.cadenceSmooth) * Math.min(1, dt * 7);
     }
     this.cadence = this.cadenceSmooth;
-    this.powerSmooth += (powerUsed - this.powerSmooth) * Math.min(1, dt * 4);
+    if (this.powerFromHardware) {
+      this.powerSmooth = powerUsed;
+    } else {
+      this.powerSmooth += (powerUsed - this.powerSmooth) * Math.min(1, dt * 4);
+    }
 
     // Averages are weighted by time, so a long climb counts like a long climb.
+    // They use the power really produced, never a delayed copy of it.
     this.sampled += dt;
     const weight = dt / this.sampled;
     this.avgSpeed += (this.speed - this.avgSpeed) * weight;
-    this.avgPower += (this.powerSmooth - this.avgPower) * weight;
+    this.avgPower += (powerUsed - this.avgPower) * weight;
     this.avgCadence += (this.cadence - this.avgCadence) * weight;
     this.avgGrade += (effectiveGrade - this.avgGrade) * weight;
     this.avgAltitude += (altitude - this.avgAltitude) * weight;
     this.maxSpeed = Math.max(this.maxSpeed, this.speed);
-    this.maxPower = Math.max(this.maxPower, this.powerSmooth);
+    this.maxPower = Math.max(this.maxPower, powerUsed);
     this.maxCadence = Math.max(this.maxCadence, this.cadence);
 
     return this.telemetry();

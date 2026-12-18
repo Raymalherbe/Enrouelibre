@@ -69,6 +69,7 @@ export class MapView {
   private pending: Array<() => void> = [];
   private marker: maplibregl.Marker | null = null;
   private pickMarker: maplibregl.Marker | null = null;
+  private destinationMarker: maplibregl.Marker | null = null;
   private arrow: HTMLElement | null = null;
   private followUntil = 0;
   private lastFollow = 0;
@@ -328,6 +329,30 @@ export class MapView {
     });
   }
 
+  /** Red flag of the chosen destination, on the start screen and the ride map. */
+  setDestination(lon: number, lat: number): void {
+    this.onReady(() => {
+      if (!this.destinationMarker) {
+        const element = document.createElement('div');
+        element.className = 'dest-marker';
+        element.textContent = '🏁';
+        element.setAttribute('aria-label', 'Destination');
+        this.destinationMarker = new maplibregl.Marker({ element, anchor: 'center' })
+          .setLngLat([lon, lat])
+          .addTo(this.map);
+      } else {
+        this.destinationMarker.setLngLat([lon, lat]);
+      }
+    });
+  }
+
+  clearDestination(): void {
+    this.onReady(() => {
+      this.destinationMarker?.remove();
+      this.destinationMarker = null;
+    });
+  }
+
   /** Marker used on the start screen to show the chosen departure point. */
   setPick(lon: number, lat: number): void {
     this.onReady(() => {
@@ -412,6 +437,7 @@ export class MapView {
 
   destroy(): void {
     this.marker?.remove();
+    this.destinationMarker?.remove();
     this.map.remove();
   }
 

@@ -177,7 +177,7 @@ En arrivant à 60 % du rayon, la zone suivante est automatiquement rechargée
 | ⏸ / ▶ | démarre / met en pause la simulation |
 | ⏹ | arrête (vitesse à zéro, compteurs conservés) |
 | ＋ / − | ajuste la puissance (±15 W) |
-| Braquet − / ＋ | change de **vitesse virtuelle** : 12 braquets, du plus souple au plus dur (aussi avec les touches + et −) |
+| Braquet − / ＋ | change de **vitesse virtuelle** : 12 braquets, du plus souple au plus dur (aussi avec les touches + et −) ; la **cassette** sous les boutons montre le pignon engagé |
 | ⚙ (barre du bas) | déplie / replie Puissance, Vitesse cible et Pente simulée — replié, le panneau reste une barre fine d'environ 100 px pour laisser voir les panneaux de direction |
 | Puissance / Vitesse cible | pilotage libre en watts ou vitesse imposée |
 | Pente simulée | ajoute −12 % … +15 % à la pente réelle (test des montées) |
@@ -219,23 +219,34 @@ watts** (séance construite sur le cœur, au bpm), le capteur entraîne le vélo
 comme en balade libre ; seuls les blocs en watts gardent la main. Un **home trainer connecté** garde
 la priorité : sa cadence est celle affichée au HUD et celle des manivelles 3D,
 même si un capteur de manivelle est appairé en plus ; ce dernier ne sert qu'en
-secours, quand le trainer n'annonce pas de cadence. Le **braquet virtuel**
-module le frein du home trainer : un braquet plus dur augmente la pente simulée
-et les résistances de roulement et d'air, un braquet plus souple les réduit.
-Pendant une séance en **ERG**, c'est la puissance cible du bloc qui tient la
-résistance, et le braquet ne la change pas.
+secours, quand le trainer n'annonce pas de cadence. Sa **puissance mesurée**
+est celle du HUD, de la vitesse et des moyennes : en séance, la cible du bloc
+part au trainer en **ERG** (`0x05`) mais ne remplace jamais les watts réels.
+La connexion FTMS demande le contrôle (`0x00`) et attend sa réponse, démarre
+la machine (`0x07`) puis envoie une commande à la fois en attendant l'accusé
+(`0x11` pour la pente, `0x05` pour l'ERG). La **pente réelle** est envoyée au
+pourcentage vrai, avec le Crr (`0,0058`) et le Cw (`0,25 kg/m`) du modèle
+physique : le frein ressenti correspond à la vitesse affichée. Pendant une
+séance en **ERG**, c'est la puissance cible du bloc qui tient la résistance :
+la pente et le braquet ne la changent pas.
 
 Le **braquet virtuel** (12 vitesses, de **1,0 à 4,5**, affichées `8/12` dans son
-panneau en bas à gauche) se change avec **− / ＋** ou les **touches + et −**. La barre de
+panneau en bas à gauche) se change avec **− / ＋** ou les **touches + et −**.
+Une **cassette animée** sous les boutons montre le pignon engagé : il s'allume
+et tourne, un repère glisse vers lui à chaque changement. La barre de
 simulation s'efface dès qu'un home trainer ou un capteur de cadence est
 connecté ; le braquet, lui, reste en place. Sans capteur de
 cadence, il règle la cadence à la vitesse du moment : un grand braquet fait
 tourner les jambes plus lentement. Avec un **capteur de cadence seul**, il règle
 l'effort demandé à cadence donnée — monter de braquet pousse plus fort à la même
-cadence, donc plus vite. Un **home trainer** qui mesure puissance et cadence
-garde la main : ses chiffres restent ceux du vélo. Chaque balade repart au
-**braquet de référence (8/12, 2,54)** : le même effort qu'avant, avec sept
-braquets plus souples pour les cols et quatre plus durs pour la descente.
+cadence, donc plus vite. Sur un **home trainer**, le braquet module le frein :
+un braquet plus dur augmente la pente simulée et les résistances de roulement et
+d'air, un braquet plus souple les réduit, à partir du **braquet de référence
+(8/12, 2,54)** qui envoie la pente vraie ; sur le plat, un petit décalage de
+pente rend le changement perceptible même si le trainer ignore Crr et Cw. Un **home trainer** qui mesure
+puissance et cadence garde la main : ses chiffres restent ceux du vélo. Chaque
+balade repart au braquet de référence, avec sept braquets plus souples pour les
+cols et quatre plus durs pour la descente.
 
 Chaque chiffre du HUD porte **sa moyenne** en dessous (`moy.`), pondérée par le
 temps passé : une longue montée compte comme une longue montée, pas comme une
@@ -264,8 +275,9 @@ l'altitude, la cadence et les watts point par point :
 Les deux s'importent dans Garmin Connect par *Activités → Importer une
 activité*.
 
-**À puissance 0 (ou cadence 0 sur un home trainer), le cycliste ne pédale
-plus** : les manivelles s'arrêtent, les roues continuent. Arrêté (et au départ
+**À puissance 0 — ou cadence 0 sans home trainer (sur un home trainer, c'est la
+puissance mesurée qui décide) — le cycliste ne pédale plus** : les manivelles
+s'arrêtent, les roues continuent. Arrêté (et au départ
 de la balade), il **pose le pied droit au sol** et garde l'autre pied dans la
 pédale ; dès que la cadence repart, il réenclenche et se remet en route. Le vélo roule alors sur
 son élan, avec la seule topographie et le poids du cycliste (poids + vélo +
@@ -317,6 +329,20 @@ la balade ou quand la page passe en arrière-plan.
   retrouvé » si les consignes sont activées. Elle est dessinée en orange
   (départ vert, arrivée rouge) sur la carte de l'écran de départ comme sur la carte
   2D du roulage, où la partie déjà parcourue reste en vert.
+- **Destination choisie et guidée** : dans l'onglet Balade, le champ « Destination »
+  (recherche Nominatim) ou le bouton « Destination » puis un toucher sur la carte
+  choisit le point à rejoindre, marqué d'un drapeau orange. Au départ, l'itinéraire
+  le plus court est calculé sur le réseau routier chargé, en respectant les sens
+  uniques OSM (`oneway=yes` et `oneway=-1`). Il est dessiné en orange sur la carte 2D
+  du roulage, la distance restante s'affiche près du nom de la rue, et chaque carrefour
+  est pris automatiquement par la branche de l'itinéraire (mêmes annonces vocales que
+  le GPX : « Itinéraire : à droite sur… »). Si la destination dépasse la zone chargée,
+  le guidage mène au point atteignable le plus proche et l'itinéraire est recalculé à
+  chaque nouvelle zone, jusqu'à l'arrivée (« Destination atteinte »). Quitter la trace
+  laisse les carrefours au choix ; le guidage reprend au retour sur la trace ou au
+  recalcul de zone. Charger un GPX remplace la destination, et l'inverse. Le point
+  choisi est ramené sur la route la plus proche ; dans la zone chargée, même un point
+  éloigné des routes y est ramené, hors zone il faut une route à moins de 120 m.
 - **Cols connus en GPX intégrés** : la liste « Cols connus » de l'écran de départ
   propose les montées des cols les plus réputés, du pied au sommet, avec l'altitude
   à chaque point (trace sur route réelle, altimétrie IGN RGE ALTI). Les fichiers
@@ -361,13 +387,19 @@ garde son propre niveau au lieu de monter sur le tablier.
 - **Streaming** : chunks de terrain (320 m) construits/détruits autour du cycliste,
   cellules de décor (300 m) chargées/déchargées, LOD/résolution par preset.
 - **Home trainer FTMS** : `src/trainer.ts` implémente Web Bluetooth (service `0x1826`,
-  Indoor Bike Data `0x2AD2`, Control Point `0x2AD9`, opcode `0x11` pour la pente).
+  Indoor Bike Data `0x2AD2`, Control Point `0x2AD9`) : indications du Control Point,
+  Request Control `0x00`, Start `0x07`, pente `0x11` (pente vraie, Crr et Cw du
+  modèle, braquet virtuel en facteur) et ERG `0x05`, une commande à la fois avec
+  sa réponse et la dernière valeur qui gagne.
 
 ## Limites assumées (non implémenté / à vérifier)
 
-- **FTMS non testé sur matériel réel** : le décodage des flags et l'opcode 0x11 sont
-  conformes à la spécification, mais chaque trainer expose un sous-ensemble différent.
-  À valider avec un vélo connecté ; la simulation reste le mode par défaut.
+- **FTMS à confirmer sur chaque home trainer** : le décodage des flags, la pente
+  (`0x11`, bornée à ±20 %) et l'ERG (`0x05`) suivent la spécification et la réponse
+  du Control Point est maintenant lue, mais chaque marque expose un sous-ensemble
+  différent et le trainer ne connaît pas le poids du cycliste (il utilise le sien).
+  Si un réglage est refusé, le message s'affiche dans les réglages ; la simulation
+  reste le mode par défaut.
 - **Mobilier urbain partiel** : murets, haies, clôtures et alignements d'arbres sont
   là, mais pas les panneaux routiers OSM, lampadaires, églises/monuments détaillés ;
   les portails et barrières ponctuelles restent des trous dans un mur. Un `barrier=*`
@@ -386,7 +418,9 @@ garde son propre niveau au lieu de monter sur le tablier.
   pas être suivis — le carrefour est alors laissé au choix et un message le signale.
   Le guidage compare des géométries à 180 m, il ne recalcule pas d'itinéraire et ne
   connaît ni les sens uniques ni les interdictions ; une trace très dense est ramenée
-  à 20 000 points.
+  à 20 000 points. L'itinéraire vers une destination, lui, respecte les sens uniques
+  pour son calcul, mais un choix manuel ou une trace GPX peut toujours prendre une rue
+  à contresens.
 - **Personnalisation : les données du cycliste sont approximatives** : la taille
   étire le corps depuis la selle et fait monter la selle avec les hanches (les
   mains restent sur le guidon et les pieds sur les pédales), le poids épaissit
@@ -437,9 +471,11 @@ recadrer à la main. Les images ne quittent pas l'appareil.
   watts déjà résolus (`_power`) sont préférés, les répétitions (`reps`) et les rampes
   sont dépliées. Un bloc défini uniquement par une distance, ou un pourcentage sans
   FTP connu, reste « libre » (aucune résistance imposée) au lieu d'être deviné. La
-  cible ERG (opcode FTMS `0x05`) est écrite dans le code mais **pas testée sur
-  matériel** ; sans home trainer, la puissance du bloc passe par la simulation.
-  Les annonces vocales dépendent de la voix française installée sur le téléphone.
+  cible ERG (opcode FTMS `0x05`) pilote le home trainer, où la puissance mesurée
+  reste celle affichée et moyennée ; sans home trainer, la puissance du bloc
+  passe par la simulation. En ERG, la pente et le braquet ne changent pas la
+  résistance. Les annonces vocales dépendent de la voix française installée sur
+  le téléphone.
 - **Connexions : intervals.icu seulement, et à valider avec une vraie clé** : l'appel
   (`GET /api/v1/athlete/0/events` en Basic `API_KEY:clé`) est vérifié côté CORS et
   côté code, mais pas encore avec une clé réelle ni sur un compte de production. Une
@@ -455,8 +491,10 @@ recadrer à la main. Les images ne quittent pas l'appareil.
   l'obstacle, sans câbles, arche ni courbure réelle ; une voie taguée `bridge=yes` qui
   déborde de l'ouvrage dans OSM donne un tablier trop long. Les tunnels ne sont pas
   modélisés — la route traverse la colline.
-- **Sens uniques non respectés** : on peut prendre n'importe quelle branche (choix libre
-  demandé dans le cahier des charges). Les ronds-points sont traités comme des
+- **Sens uniques : choix libre en manuel** : l'itinéraire vers une destination
+  respecte `oneway=yes` / `oneway=-1`, mais le choix libre à un carrefour et le
+  guidage d'un GPX importé peuvent toujours prendre n'importe quelle branche (choix
+  libre demandé dans le cahier des charges). Les ronds-points sont traités comme des
   intersections, sans logique de voie/anneau.
 - **Façades simplifiées** : fenêtres procédurales (pas de photo-façade), pas de balcons,
   toits à deux pans uniquement sur les emprises à 4 sommets (le reste : toit plat).
@@ -500,6 +538,7 @@ src/bocage.ts         haies lues sur l'orthophoto IGN (calque optionnel, OSM pri
 src/geo.ts            projection locale (x=est, z=sud), caps, lissages
 src/gpx.ts            trace de la sortie : échantillonnage par distance, export GPX (pur)
 src/guide.ts          suivi d'un parcours GPX importé : choix de branche, sortie/retour (pur)
+src/itinerary.ts      itinéraire vers une destination : plus court chemin, sens uniques (pur)
 src/intervals.ts      calendrier intervals.icu : dates, semaine, séances, appel API (pur)
 src/workout.ts        séance structurée : blocs, rampes, reps, cibles watts, lecteur + annonces (pur)
 src/rider.ts          profil cycliste : poids, taille, FTP, FC max, zones, couleurs, stockage (pur)
@@ -553,4 +592,4 @@ le jeton utilisé pour pousser le fichier de workflow ait la permission
 1. Valider le FTMS sur un vrai home trainer (puissance, cadence, résistance à la pente).
 2. Tunnels (portails + obscurité).
 3. Streamer le réseau routier en tuiles plutôt que par rayon, pour des sorties de 100 km.
-4. Modes one-way + guidage d'itinéraire (choisir une destination).
+4. Modes one-way : respecter les sens uniques aussi dans le choix libre et les GPX.

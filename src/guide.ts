@@ -164,11 +164,18 @@ export class RouteGuide {
   choose(options: readonly DirectionOption[], graph: RoadGraph): number {
     if (this.route.length < 2 || options.length === 0) return -1;
     const to = this.windowEnd(this.cursor);
+    // Compare the branches only over the part of the track that is still to
+    // ride after the junction: past the finish, the right road kept straight
+    // on would drift away from the track and lose to a wrong branch near the
+    // junction (a finish 77 m after a junction, road continuing beyond).
+    const startEdge = graph.edge(options[0].edgeId);
+    const start = graph.pose(startEdge, 0, options[0].dir);
+    const left = this.trackLeftFrom(start.x, start.z);
     let bestIndex = -1;
     let bestScore = Infinity;
     options.forEach((option, index) => {
       const edge = graph.edge(option.edgeId);
-      const limit = Math.min(edge.length, ROUTE_LOOKAHEAD);
+      const limit = Math.min(edge.length, ROUTE_LOOKAHEAD, Math.max(1, left));
       let total = 0;
       let samples = 0;
       for (let s = SAMPLE_STEP; s <= limit + 1e-6; s += SAMPLE_STEP) {
@@ -177,7 +184,7 @@ export class RouteGuide {
         samples++;
       }
       if (samples === 0) {
-        const pose = graph.pose(edge, Math.min(edge.length, 1), option.dir);
+        const pose = graph.pose(edge, Math.min(edge.length, limit), option.dir);
         total += distanceToRoute(this.route, pose.x, pose.z, this.cursor, to);
         samples = 1;
       }
@@ -188,6 +195,47 @@ export class RouteGuide {
       }
     });
     return bestScore <= OFF_ROUTE ? bestIndex : -1;
+  }
+
+  /**
+   * Length of track left from the track point nearest (x, z) in the guidance
+   * window, in metres.
+   */
+  private trackLeftFrom(x: number, z: number): number {
+    const first = Math.max(0, this.cursor);
+    const last = Math.min(this.windowEnd(this.cursor), this.route.length - 1);
+    if (first >= last) {
+      const end = this.route[this.route.length - 1];
+      return Math.hypot(end.x - x, end.z - z);
+    }
+    let bestDistance = Infinity;
+    let bestSegment = first;
+    let bestT = 0;
+    for (let i = first; i < last; i++) {
+      const a = this.route[i];
+      const b = this.route[i + 1];
+      const vx = b.x - a.x;
+      const vz = b.z - a.z;
+      const length2 = vx * vx + vz * vz;
+      let t = length2 > 1e-9 ? ((x - a.x) * vx + (z - a.z) * vz) / length2 : 0;
+      t = t < 0 ? 0 : t > 1 ? 1 : t;
+      const distance = Math.hypot(x - (a.x + vx * t), z - (a.z + vz * t));
+      if (distance < bestDistance) {
+        bestDistance = distance;
+        bestSegment = i;
+        bestT = t;
+      }
+    }
+    const a = this.route[bestSegment];
+    const b = this.route[bestSegment + 1];
+    let metres = Math.hypot(b.x - a.x, b.z - a.z) * (1 - bestT);
+    for (let i = bestSegment + 1; i < this.route.length - 1; i++) {
+      metres += Math.hypot(
+        this.route[i + 1].x - this.route[i].x,
+        this.route[i + 1].z - this.route[i].z,
+      );
+    }
+    return metres;
   }
 
   /** Track index reached after `ROUTE_WINDOW` metres, for the target window. */
