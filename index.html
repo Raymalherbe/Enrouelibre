@@ -13,8 +13,8 @@
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <link rel="manifest" href="/Enrouelibre/manifest.webmanifest" />
     <link rel="icon" href="/Enrouelibre/icon.svg" type="image/svg+xml" />
-    <script type="module" crossorigin src="/Enrouelibre/assets/index-CZgujgmE.js"></script>
-    <link rel="stylesheet" crossorigin href="/Enrouelibre/assets/index-5cWGJXNU.css">
+    <script type="module" crossorigin src="/Enrouelibre/assets/index-DwnzHioZ.js"></script>
+    <link rel="stylesheet" crossorigin href="/Enrouelibre/assets/index-BseHUMoU.css">
   </head>
   <body>
     <div id="app">
@@ -85,7 +85,13 @@
           <button id="btn-fullscreen" class="icon" title="Plein écran">⛶</button>
         </div>
 
-        <div id="road-badge"><span id="road-name">—</span></div>
+        <div id="road-badge">
+          <span id="road-name">—</span><span
+            id="guide-dist"
+            class="hidden"
+            title="Distance restante jusqu’à la destination"
+          ></span>
+        </div>
 
         <div id="map-panel">
           <div id="map"></div>
@@ -124,12 +130,16 @@
 
         <!-- Changement de vitesse virtuelle : hors du panneau de simulation,
              pour rester en bas à gauche quand un home trainer ou un capteur de
-             cadence prend la main. Douze braquets, à portée du pouce. -->
+             cadence prend la main. Douze braquets, et une cassette qui montre
+             le pignon engagé. -->
         <div id="gear" class="panel sim-gear">
-          <span class="gear-title">Braquet</span>
-          <button id="gear-down" class="gear-step" title="Braquet plus souple (−)" aria-label="Braquet plus souple">−</button>
-          <b id="gear-value" aria-live="polite">8/12</b>
-          <button id="gear-up" class="gear-step" title="Braquet plus dur (+)" aria-label="Braquet plus dur">＋</button>
+          <div class="gear-head">
+            <span class="gear-title">Braquet</span>
+            <button id="gear-down" class="gear-step" title="Braquet plus souple (−)" aria-label="Braquet plus souple">−</button>
+            <b id="gear-value" aria-live="polite">8/12</b>
+            <button id="gear-up" class="gear-step" title="Braquet plus dur (+)" aria-label="Braquet plus dur">＋</button>
+          </div>
+          <div id="cassette" class="cassette" aria-hidden="true"></div>
         </div>
 
         <!-- Flèches de direction : disponibles pendant tout le roulage, hors
@@ -209,7 +219,27 @@
             <label>Rayon de chargement <b id="val-radius">1,2 km</b></label>
             <input id="sl-radius" type="range" min="600" max="2500" step="100" value="1200" />
           </div>
+          <div class="seg pick-target" id="pick-target">
+            <button type="button" data-pick="start" class="on" title="Toucher la carte place le départ">
+              Départ
+            </button>
+            <button type="button" data-pick="dest" title="Toucher la carte place la destination">
+              Destination
+            </button>
+          </div>
           <p id="pick-info">Touche la carte pour placer le départ.</p>
+          <div class="route-pick dest-pick">
+            <label for="dest-input">Destination <small>(guidage automatique)</small></label>
+            <div class="search">
+              <input id="dest-input" type="search" placeholder="Ville, col, rue…" />
+              <button id="btn-dest-search">Chercher</button>
+            </div>
+            <div id="dest-results"></div>
+            <p class="hint" id="dest-info">
+              Aucune destination : chaque carrefour te propose ses directions.
+            </p>
+            <button id="btn-dest-clear" class="wide hidden">Retirer la destination</button>
+          </div>
           <div class="route-pick">
             <label for="gpx-cols">Cols connus <small>(parcours GPX intégrés)</small></label>
             <select id="gpx-cols">
