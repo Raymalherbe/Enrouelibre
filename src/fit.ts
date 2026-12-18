@@ -30,6 +30,9 @@ export interface FitRide {
   maxSpeed: number;
 }
 
+/** Title Garmin shows for the ride: the sport profile name and the file name. */
+export const GARMIN_TITLE = 'Enrouelibre séance virtuelle';
+
 /** FIT times count seconds from 1989-12-31 00:00:00 UTC, not from 1970. */
 const FIT_EPOCH = 631065600;
 const RECORD_SPORT_CYCLING = 2;
@@ -43,10 +46,13 @@ const BASE_UINT16 = 0x84;
 const BASE_SINT32 = 0x85;
 const BASE_UINT32 = 0x86;
 const BASE_UINT32Z = 0x8c;
+const BASE_STRING = 0x07;
 
 interface Field {
   num: number;
   type: number;
+  /** Fixed byte count for a string field, including its NUL terminator. */
+  size?: number;
 }
 
 /** The fields of one message, in the order its values are given to `write`. */
@@ -69,8 +75,8 @@ function sizeOf(type: number): number {
 /** Little-endian data records, with a definition before each first message. */
 class FitData {
   readonly bytes: number[] = [];
-  /** Width in bytes of each field, in definition order, per local handle. */
-  private readonly widths = new Map<number, number[]>();
+  /** Type and width in bytes of each field, in definition order, per handle. */
+  private readonly fields = new Map<number, { type: number; width: number }[]>();
 
   private u16(value: number): void {
     this.bytes.push(value & 0xff, (value >>> 8) & 0xff);
@@ -89,27 +95,38 @@ class FitData {
     this.bytes.push(0x40 | local, 0, 0);
     this.u16(global);
     this.bytes.push(layout.length);
-    const widths: number[] = [];
+    const fields: { type: number; width: number }[] = [];
     for (const field of layout) {
-      const width = sizeOf(field.type);
-      widths.push(width);
+      const width = field.size ?? sizeOf(field.type);
+      fields.push({ type: field.type, width });
       this.bytes.push(field.num, width, field.type);
     }
-    this.widths.set(local, widths);
+    this.fields.set(local, fields);
   }
 
   /** A data message: one value per field of its layout, in that order. */
-  write(local: number, values: readonly number[]): void {
+  write(local: number, values: readonly (number | string)[]): void {
     this.bytes.push(local);
-    const widths = this.widths.get(local) ?? [];
-    for (let i = 0; i < widths.length; i++) this.put(widths[i], Math.round(values[i]));
+    const fields = this.fields.get(local) ?? [];
+    for (let i = 0; i < fields.length; i++) {
+      this.put(fields[i], values[i]);
+    }
   }
 
   /** A value on the wire, in the width its field was defined with. */
-  private put(width: number, value: number): void {
-    if (width === 1) this.bytes.push(value & 0xff);
-    else if (width === 2) this.u16(value & 0xffff);
-    else this.u32(value);
+  private put(field: { type: number; width: number }, value: number | string): void {
+    if (field.type === BASE_STRING) {
+      // UTF-8, cut on a whole character, then NUL and zero padding.
+      const bytes = Array.from(new TextEncoder().encode(String(value)));
+      let n = Math.min(bytes.length, field.width - 1);
+      while (n > 0 && (bytes[n] & 0xc0) === 0x80) n--;
+      for (let i = 0; i < field.width; i++) this.bytes.push(i < n ? bytes[i] : 0);
+      return;
+    }
+    const number = Math.round(Number(value));
+    if (field.width === 1) this.bytes.push(number & 0xff);
+    else if (field.width === 2) this.u16(number & 0xffff);
+    else this.u32(number);
   }
 }
 
@@ -206,6 +223,13 @@ const LAP: Layout = [
   { num: 25, type: BASE_ENUM }, // sport
 ];
 
+/** `sport`: the sport, its sub-sport and the profile name Garmin names the ride by. */
+const SPORT: Layout = [
+  { num: 0, type: BASE_ENUM }, // sport
+  { num: 1, type: BASE_ENUM }, // sub-sport
+  { num: 3, type: BASE_STRING, size: 32 }, // name: activity title
+];
+
 /** `session`: the lap again, plus the sport and the sub-sport Garmin files it by. */
 const SESSION: Layout = [
   { num: 253, type: BASE_UINT32 }, // timestamp
@@ -230,6 +254,7 @@ const SESSION: Layout = [
   { num: 22, type: BASE_UINT16 }, // total ascent, metres
   { num: 25, type: BASE_UINT16 }, // first lap index
   { num: 26, type: BASE_UINT16 }, // number of laps
+  { num: 110, type: BASE_STRING, size: 32 }, // sport profile name: activity title
 ];
 
 /** `activity`: which sessions this file holds, and the local clock of the ride. */
@@ -354,6 +379,7 @@ export function toFit(ride: FitRide): Uint8Array {
     ascent,
     0, // first lap index
     1, // one lap
+    GARMIN_TITLE,
   ]);
 
   // --- activity ----------------------------------------------------------
@@ -369,6 +395,10 @@ export function toFit(ride: FitRide): Uint8Array {
     // shows the local hour instead of a UTC one.
     setTimestamp(endMs) - new Date(endMs).getTimezoneOffset() * 60,
   ]);
+
+  // --- sport: the title Garmin shows for the ride -------------------------
+  data.define(5, 12, SPORT);
+  data.write(5, [RECORD_SPORT_CYCLING, SUB_SPORT_VIRTUAL_ACTIVITY, GARMIN_TITLE]);
 
   // --- header, data, CRC ------------------------------------------------
   const headerSize = 14;
@@ -393,8 +423,8 @@ export function toFit(ride: FitRide): Uint8Array {
   return Uint8Array.from(all);
 }
 
-/** e.g. `en-roue-libre-2026-12-04-1030.fit`, in UTC like the track. */
+/** e.g. `Enrouelibre séance virtuelle 2026-12-04 1030.fit`, in UTC like the track. */
 export function fitFileName(time: number): string {
   const stamp = new Date(time).toISOString();
-  return `en-roue-libre-${stamp.slice(0, 10)}-${stamp.slice(11, 16).replace(':', '')}.fit`;
+  return `${GARMIN_TITLE} ${stamp.slice(0, 10)} ${stamp.slice(11, 16).replace(':', '')}.fit`;
 }

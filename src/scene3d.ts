@@ -3,7 +3,7 @@
 
 import * as THREE from 'three';
 import { QualityPreset } from './config';
-import { Cyclist } from './cyclist';
+import { Cyclist, standTarget } from './cyclist';
 import { RiderProfile } from './rider';
 import { DetailLayer } from './details';
 import { DistantRelief } from './distant';
@@ -29,16 +29,6 @@ import { WorldPoint } from './geo';
 import { RidePose } from './ride';
 import { EnvLook, resolveLook } from './environment';
 import { WeatherFx } from './weatherfx';
-
-/**
- * 0 sitting on the saddle, 1 out of the saddle: the rider stands for the steep
- * ramps and for the big efforts, and sits again on the flat or when cruising.
- */
-function standTarget(grade: number, power: number): number {
-  const slope = clamp((grade - 4) / 4, 0, 1);
-  const effort = clamp((power - 330) / 150, 0, 1);
-  return Math.max(slope, effort * 0.85);
-}
 
 export interface CameraSettings {
   distance: number;
@@ -753,13 +743,17 @@ export class Scene3D {
     const y = pose.altitude + ROAD_LIFT + 0.004;
     this.cyclist.group.position.set(pose.x, y, pose.z);
     this.cyclist.group.rotation.y = (-pose.bearing * Math.PI) / 180;
+    // Standing on the pedals: in the ramps and on hard efforts, never when
+    // coasting, stopped or at zero watts (a planted foot stays seated).
+    const standing =
+      running && !pose.coasting && pose.power > 0 ? standTarget(pose.grade, pose.power) : 0;
     this.cyclist.update(
       dt,
       0,
       this.lastDistance,
       pose.lean,
       Math.atan(pose.grade / 100),
-      standTarget(pose.grade, pose.power),
+      standing,
       !pose.coasting,
       footDown,
       pose.cadence,

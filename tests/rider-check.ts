@@ -3,7 +3,7 @@
 // colours and the wheel size, and the physics using the mass and the wheel.
 
 import * as THREE from 'three';
-import { Cyclist } from '../src/cyclist';
+import { Cyclist, standTarget } from '../src/cyclist';
 import { RidePhysics } from '../src/physics';
 import {
   BIKE_MASS_KG,
@@ -133,6 +133,48 @@ export function runRiderChecks(): void {
   }
   if (cyclist.matchesGeometry({ ...profile, wheelSize: '700x32' })) {
     throw new Error('cycliste : un changement de roue ne reconstruit pas le modèle');
+  }
+
+  // Danseuse : assis en croisière sur le plat, debout dans les rampes et sur
+  // les efforts appuyés, avec les hanches levées et le buste penché en avant.
+  if (standTarget(0, 160) !== 0) {
+    throw new Error(`cycliste : debout à plat à 160 W (${standTarget(0, 160)})`);
+  }
+  if (standTarget(-5, 300) !== 0) {
+    throw new Error(`cycliste : debout en descente (${standTarget(-5, 300)})`);
+  }
+  if (standTarget(5, 160) < 0.5) {
+    throw new Error(`cycliste : reste assis dans une rampe à 5 % (${standTarget(5, 160)})`);
+  }
+  if (standTarget(7, 160) < 1) {
+    throw new Error(`cycliste : pas debout à fond dans une rampe à 7 % (${standTarget(7, 160)})`);
+  }
+  if (standTarget(0, 360) < 0.8) {
+    throw new Error(`cycliste : reste assis à 360 W à plat (${standTarget(0, 360)})`);
+  }
+  const seated = new Cyclist(DEFAULT_RIDER);
+  for (let i = 0; i < 180; i++) {
+    seated.update(1 / 60, 8, i * 0.1, 0, 0, 0, true, false, 90);
+  }
+  const standing = new Cyclist(DEFAULT_RIDER);
+  for (let i = 0; i < 180; i++) {
+    standing.update(1 / 60, 8, i * 0.1, 0, 0, 1, true, false, 90);
+  }
+  const standPose = (standing as unknown as { stand: number; upper: THREE.Group }).stand;
+  const standUpper = (standing as unknown as { upper: THREE.Group }).upper;
+  const seatUpper = (seated as unknown as { upper: THREE.Group }).upper;
+  if (standPose < 0.98) {
+    throw new Error(`cycliste : la danseuse ne monte pas (${standPose.toFixed(2)})`);
+  }
+  if (standUpper.position.y - seatUpper.position.y < 0.08) {
+    throw new Error(
+      `cycliste : les hanches ne se lèvent pas en danseuse (${(standUpper.position.y - seatUpper.position.y).toFixed(2)} m)`,
+    );
+  }
+  if (standUpper.rotation.x > -0.18) {
+    throw new Error(
+      `cycliste : le buste ne se penche pas en avant en danseuse (${standUpper.rotation.x.toFixed(2)} rad)`,
+    );
   }
 
   // A taller rider is actually taller on screen.

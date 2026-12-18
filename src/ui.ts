@@ -393,6 +393,9 @@ export class Ui {
 
   private preride = must('preride');
   private preridePlace = must('preride-place');
+  private prerideWorkout = must('preride-workout');
+  private prerideWorkoutName = must('preride-workout-name');
+  private prerideErg = must('preride-erg');
   private envMode = must('env-mode');
   private envManual = must('env-manual');
   private envWeather = must<HTMLSelectElement>('env-weather');
@@ -1022,13 +1025,28 @@ export class Ui {
     this.workoutPanel.classList.toggle('hidden', !visible);
   }
 
-  /** Le bouton ERG du panneau de séance, allumé quand la cible impose les watts. */
+  /**
+   * Le mode ERG, dans le panneau de séance comme dans « Avant de partir » :
+   * allumé, la cible du bloc tient la résistance ; éteint, la pente et le
+   * braquet pilotent et la cible reste affichée.
+   */
   setWorkoutErg(on: boolean): void {
     this.wkErg.classList.toggle('on', on);
     this.wkErg.setAttribute('aria-pressed', on ? 'true' : 'false');
     this.wkErg.title = on
       ? 'Mode ERG activé : la puissance cible du bloc tient la résistance'
       : 'Mode ERG désactivé : la pente et le braquet pilotent la résistance';
+    for (const button of this.prerideErg.querySelectorAll<HTMLButtonElement>('button[data-erg]')) {
+      const active = (button.dataset.erg === 'on') === on;
+      button.classList.toggle('on', active);
+      button.setAttribute('aria-pressed', active ? 'true' : 'false');
+    }
+  }
+
+  /** La séance choisie dans le calendrier, rappelée dans « Avant de partir ». */
+  setPendingWorkout(name: string | null): void {
+    this.prerideWorkout.classList.toggle('hidden', !name);
+    this.prerideWorkoutName.textContent = name ? `Séance : ${name}` : '';
   }
 
   paintWorkout(view: WorkoutView): void {
@@ -1307,6 +1325,12 @@ export class Ui {
       this.env.hour = Math.round(deviceHour(new Date())) % 24;
       this.renderEnv();
       this.emitEnvironment();
+    });
+    this.prerideErg.addEventListener('click', (event) => {
+      const button = (event.target as HTMLElement).closest<HTMLButtonElement>('button[data-erg]');
+      const choice = button?.dataset.erg;
+      if (choice !== 'on' && choice !== 'off') return;
+      this.handlers.onWorkoutErg(choice === 'on');
     });
     must('preride-close').addEventListener('click', () => this.closePreride());
     must('preride-start').addEventListener('click', () => {

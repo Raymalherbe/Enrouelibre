@@ -149,9 +149,10 @@ les mains sur les cocottes ; le vélo reprend les cotes d'un vrai vélo de route
 (empattement 0,99 m, bases 0,405 m, boîtier 27 cm, cadre compact à tige de selle
 visible, cintre course à ruban noir, freins à disque, compteur déporté, plateau
 et chaîne), les pédales restant à plat sous les chaussures. Le coureur se met
-**en danseuse** dans les rampes au-delà de 4 % et sur les efforts au-delà de
-330 W : les hanches se lèvent au-dessus de la selle, le corps balance au rythme
-des pédales et la main reste sur les cocottes.
+**en danseuse** dans les rampes (dès 2,5 %, entier à 6,5 %) et sur les efforts
+appuyés (dès 240 W, entier à 380 W) : les hanches se lèvent au-dessus de la
+selle, le buste se penche sur les cocottes et le corps balance au rythme des
+pédales. Il se rassoit sur le plat sans effort, en descente, en roue libre ou à l'arrêt.
 
 L'onglet **Connexions** relie **intervals.icu** avec une clé API personnelle et
 ouvre son calendrier : la séance du jour, les autres jours de la semaine (◀ ▶,
@@ -187,7 +188,7 @@ En arrivant à 60 % du rayon, la zone suivante est automatiquement rechargée
 | Glisser un doigt | fait le tour du cycliste (à gauche / à droite) ; vers le haut monte la caméra, vers le bas la descend, en continu et dans tous les sens : le doigt n'est arrêté par aucun mur. La caméra descend jusqu'à la roue, et remonte jusqu'à la vue plongeante. En **vue guidon**, le même glissement vertical lève le regard vers le ciel ou le baisse vers la route devant la roue. La caméra vise loin devant, si bien que le cycliste occupe le bas de l'image et que la route reste visible. Un seul glissement d'un bord à l'autre suffit pour passer derrière lui à devant lui. Un tap reste un tap : les panneaux de direction se touchent toujours. |
 | Pincement | deux doigts sur la vue 3D : les écarter rapproche la caméra du cycliste (les serrer l'éloigne), les tourner fait aussi le tour du cycliste. Le pincement garde le cycliste en vue, derrière comme devant. Au plus près, la caméra se décale sur la gauche pour laisser voir la route devant lui. Au plus près, un pincement qui continue d'écarter les doigts passe à la **vue guidon** ; un pincement qui les rapproche la quitte. Le bouton 🚲 fait la même chose. Dans cette vue, le nom de la rue est masqué. Les deux doigts qui montent ensemble **lèvent la caméra**, ceux qui descendent la baissent : c'est le réglage « hauteur », sans ouvrir les réglages. |
 | ⚙ | qualité graphique, caméra (recul / hauteur / angle / FOV), ombres, bocage photo IGN, consignes vocales, téléchargement GPX, home trainer |
-| Séance chargée | panneau sous les stats : nom, bloc en cours, puissance cible, temps restant, bloc suivant ; bouton **ERG** pour garder ou retirer le mode ERG ; ✕ retire l'entraînement |
+| Séance chargée | panneau sous les stats : nom, bloc en cours, puissance cible, temps restant, bloc suivant ; bouton **ERG** pour garder ou retirer le mode ERG ; ✕ retire l'entraînement. Le mode ERG se choisit aussi dans « Avant de partir » avant de démarrer |
 | Profil cycliste | le poids entre dans la masse du modèle physique (cycliste + vélo + équipement) et dans l'épaisseur du corps, la taille dans ses proportions et dans la hauteur de selle, la hauteur de jante et les couleurs dans le modèle 3D ; le casque et le maillot téléchargés remplacent ceux qui sont dessinés |
 | 🔈 | consignes vocales (annonce l'intersection, la direction par défaut, la direction du panneau touché, les blocs d'entraînement et, au départ d'un parcours GPX, sa distance totale) |
 
@@ -203,12 +204,16 @@ séance, le mode « vitesse imposée » est désactivé : c'est la puissance du 
 qui commande la résistance (et, sur un home trainer FTMS, la cible ERG). Un
 bouton **⏭** passe immédiatement au bloc suivant, et termine la séance sur le
 dernier bloc ; le bloc écourté reste marqué comme incomplet dans le résumé.
-Le bouton **ERG** du panneau est allumé par défaut : la puissance cible du bloc
-tient la résistance. Touché, il s'éteint et rend la main à la pente et au
-braquet : la cible reste affichée, mais c'est la puissance réellement produite
-qui compte (sur un home trainer, la pente réelle et le braquet pilotent le
+Le **mode ERG** est allumé par défaut : la puissance cible du bloc tient la
+résistance. Il se choisit avant de partir dans la fenêtre **« Avant de
+partir »** dès qu'une séance est chargée depuis le calendrier (Activé /
+Désactivé), puis se change en roulant avec le bouton **ERG** du panneau. Éteint,
+la cible n'impose plus les watts et rend la main à la pente et au braquet :
+elle reste affichée avec le bloc, le temps restant et le bloc suivant, et
+l'entraînement continue (chrono, annonces, résumé avec la puissance réellement
+produite). Sur un home trainer, la pente réelle et le braquet pilotent le
 frein ; sans home trainer, la puissance libre ou le capteur de cadence pilote
-le vélo). Le choix est retenu sur l'appareil.
+le vélo. Le choix est retenu sur l'appareil.
 
 Sans matériel, la **barre de simulation** suffit : puissance → vitesse → distance,
 pente réelle prise en compte, cadence calculée par le **braquet virtuel** choisi.
@@ -267,18 +272,21 @@ les statistiques (durée, distance, D+, vitesses, puissances et cadences
 moyennes et maximales, pente et altitude moyennes) et, si une séance était
 chargée, le **détail bloc par bloc** : ce qui était demandé, le temps réellement
 roulé et la puissance moyenne de chaque bloc, coché quand il est allé au bout.
-Deux boutons écrivent la **sortie virtuelle « En roue libre »**, avec la trace,
-l'altitude, la cadence et les watts point par point :
+Deux boutons écrivent la **séance virtuelle « Enrouelibre séance virtuelle »**,
+avec la trace, l'altitude, la cadence et les watts point par point :
 
 - **« Télécharger pour Garmin (.fit — vélo virtuel) »** : un fichier **FIT**
   dont le sport est `cycling` et le sous-sport `virtual_activity` (58). Garmin
   Connect le classe tout seul en **Vélo virtuel**, avec l'icône et le type
-  d'activité correspondants.
+  d'activité correspondants. Le titre « Enrouelibre séance virtuelle » est
+  inscrit dans le message `sport` (nom du profil) et dans le nom du fichier
+  (`Enrouelibre séance virtuelle AAAA-MM-JJ HHMM.fit`).
 - **« Télécharger pour Garmin (.tcx) »** : un fichier **TCX** (Training Center
   Database v2). Le TCX ne sait pas décrire un type : `Sport` n'accepte que
   `Running`, `Biking` ou `Other`. Garmin Connect crée donc une activité
-  **Vélo**, et la mention « En roue libre — sortie virtuelle » reste dans les
-  **notes** ; le type se change à la main (⚙ → Modifier → Type d'activité).
+  **Vélo**, et le titre « Enrouelibre séance virtuelle » reste dans les
+  **notes** et dans le nom du fichier ; le type se change à la main
+  (⚙ → Modifier → Type d'activité).
 
 Les deux s'importent dans Garmin Connect par *Activités → Importer une
 activité*.
@@ -366,7 +374,8 @@ la balade ou quand la page passe en arrière-plan.
   Au-delà de 20 000 points, la trace est décimée par deux au lieu de perdre ses premiers
   kilomètres. Tout reste sur l'appareil : aucun envoi vers un serveur.
 - **Cycliste** : vélo + coureur procéduraux, IK 2 os sur les pédales, roues et
-  pédalier synchronisés à la distance, inclinaison en virage, assiette selon la pente.
+  pédalier synchronisés à la distance, inclinaison en virage, assiette selon la pente,
+  position en danseuse dans les rampes et sur les efforts appuyés.
 - **Ponts** : les voies taguées `bridge=yes` reçoivent un tablier en béton (dalle,
 garde-corps, culées et piles) tendu entre les altitudes des deux rives. Le
 tablier se relève au-dessus de ce qu'il franchit — rivière, route ou voie
@@ -484,9 +493,10 @@ recadrer à la main. Les images ne quittent pas l'appareil.
   FTP connu, reste « libre » (aucune résistance imposée) au lieu d'être deviné. La
   cible ERG (opcode FTMS `0x05`) pilote le home trainer, où la puissance mesurée
   reste celle affichée et moyennée ; sans home trainer, la puissance du bloc
-  passe par la simulation. Le bouton **ERG** du panneau peut retirer ce mode :
-  la pente et le braquet repilotent la résistance (ou la puissance libre sans
-  home trainer), la cible restant affichée. En ERG, la pente et le braquet ne
+  passe par la simulation. Le mode ERG se choisit dans « Avant de partir »
+  avant de démarrer, puis avec le bouton **ERG** du panneau : retiré, la pente
+  et le braquet repilotent la résistance (ou la puissance libre sans home
+  trainer), la cible restant affichée. En ERG, la pente et le braquet ne
   changent pas la résistance. Les annonces vocales dépendent de la voix
   française installée sur le téléphone.
 - **Connexions : intervals.icu seulement, et à valider avec une vraie clé** : l'appel

@@ -7,6 +7,7 @@
 // small enough to send from a phone.
 
 import { TrackPoint } from './gpx';
+import { GARMIN_TITLE } from './fit';
 
 export interface TcxRide {
   /** Ride name, shown by Garmin Connect. */
@@ -107,7 +108,7 @@ export function toTcx(ride: TcxRide): string {
   // The schema fixes the order of an Activity: Id, Lap, Notes, Training,
   // Creator, Extensions. Notes before Creator, or a strict reader (Garmin
   // Connect among them) rejects the whole file.
-  lines.push(`      <Notes>${escapeXml(ride.name)} — sortie virtuelle</Notes>`);
+  lines.push(`      <Notes>${escapeXml(ride.name || GARMIN_TITLE)}</Notes>`);
   lines.push('      <Creator xsi:type="Device_t">');
   lines.push(`        <Name>${escapeXml(TCX_CREATOR)}</Name>`);
   lines.push('        <UnitId>0</UnitId>');
@@ -124,8 +125,8 @@ export function toTcx(ride: TcxRide): string {
   return lines.join('\n');
 }
 
-/** e.g. `en-roue-libre-2026-12-04-1030.tcx`, in UTC like the track. */
+/** e.g. `Enrouelibre séance virtuelle 2026-12-04 1030.tcx`, in UTC like the track. */
 export function tcxFileName(time: number): string {
   const stamp = iso(time);
-  return `en-roue-libre-${stamp.slice(0, 10)}-${stamp.slice(11, 16).replace(':', '')}.tcx`;
+  return `${GARMIN_TITLE} ${stamp.slice(0, 10)} ${stamp.slice(11, 16).replace(':', '')}.tcx`;
 }

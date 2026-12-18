@@ -73,7 +73,7 @@ import {
 } from './jersey';
 import { MapView } from './map2d';
 import { tcxFileName, toTcx } from './tcx';
-import { fitFileName, toFit } from './fit';
+import { GARMIN_TITLE, fitFileName, toFit } from './fit';
 import { RiderPreview } from './preview';
 import {
   BIKE_MASS_KG,
@@ -2055,6 +2055,8 @@ function loadIcuWorkout(event: IcuEvent): void {
   const workout = buildWorkout(event);
   if (!workout) return;
   pendingWorkout = workout;
+  // Shown in « Avant de partir », where the ERG mode is chosen before leaving.
+  ui.setPendingWorkout(workout.name);
   // Already riding (the calendar is reachable before the start): the program
   // takes over now; otherwise it starts with the ride.
   if (started) startWorkout(workout);
@@ -2122,6 +2124,7 @@ function stopWorkout(): void {
   workoutRunner?.stop();
   workoutRunner = null;
   pendingWorkout = null;
+  ui.setPendingWorkout(null);
   lastWorkoutPower = -1;
   ui.showWorkout(false);
   ui.toast('Entraînement retiré : puissance libre.', 3000);
@@ -2886,7 +2889,7 @@ function downloadTcx(): void {
   const t = physics.telemetry();
   const start = rideTrack.points[0]?.time ?? Date.now();
   const tcx = toTcx({
-    name: 'En roue libre',
+    name: GARMIN_TITLE,
     points: rideTrack.points,
     start,
     duration: t.time,
@@ -2902,7 +2905,7 @@ function downloadTcx(): void {
   link.download = tcxFileName(start);
   link.click();
   window.setTimeout(() => URL.revokeObjectURL(url), 4000);
-  ui.toast('Sortie « En roue libre » téléchargée (.tcx).', 4000);
+  ui.toast(`Séance « ${GARMIN_TITLE} » téléchargée (.tcx).`, 4000);
 }
 
 /** The same ride as a FIT: the only file Garmin files under « Vélo virtuel ». */
@@ -2928,7 +2931,7 @@ function downloadFit(): void {
   link.download = fitFileName(start);
   link.click();
   window.setTimeout(() => URL.revokeObjectURL(url), 4000);
-  ui.toast('Sortie « En roue libre » téléchargée (.fit, vélo virtuel).', 4000);
+  ui.toast(`Séance « ${GARMIN_TITLE} » téléchargée (.fit, vélo virtuel).`, 4000);
 }
 
 function quitRide(): void {

@@ -2162,6 +2162,33 @@ code {
   letter-spacing: 0.02em;
 }
 
+.erg-choice {
+  margin-top: 9px;
+  padding-top: 9px;
+  border-top: 1px solid rgba(255, 255, 255, 0.06);
+}
+
+.erg-label {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-bottom: 7px;
+}
+
+.erg-label b {
+  font-size: 13px;
+}
+
+.erg-label small {
+  font-size: 10px;
+  line-height: 1.4;
+  color: var(--dim);
+}
+
+#preride-workout .seg button {
+  min-height: 38px;
+}
+
 /* Deux lignes par capteur : son nom en entier, puis l'état et le bouton.
    Sur un téléphone de 344 px, trois colonnes écrasaient le nom. */
 .sensor-row {

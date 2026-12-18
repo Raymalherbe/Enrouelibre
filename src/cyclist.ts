@@ -55,6 +55,19 @@ const SHIN = 0.45;
 const HIP_RISE = 0.9;
 
 /**
+ * Danseuse : 0 assis sur la selle, 1 debout sur les pédales.
+ * Le cycliste se lève dans les rampes (dès 2,5 %, entier à 6,5 %) et sur les
+ * efforts appuyés (dès 240 W, entier à 380 W) ; il se rassoit sur le plat ou
+ * en roue libre.
+ */
+export function standTarget(grade: number, power: number): number {
+  if (grade <= -1) return 0;
+  const slope = clamp((grade - 2.5) / 4, 0, 1);
+  const effort = clamp((power - 240) / 140, 0, 1);
+  return Math.max(slope, effort);
+}
+
+/**
  * Silhouette of the upper body, as (radius, fraction of the hip→shoulder
  * length): narrow at the waist, wide at the chest, closing on the trapezius.
  */
@@ -1589,10 +1602,11 @@ export class Cyclist {
     // pedal stroke and the bike sways the other way.
     this.stand = damp(this.stand, clamp(standTarget, 0, 1), 2.5, dt);
     this.planted = damp(this.planted, footDown ? 1 : 0, 3.2, dt);
-    const rock = Math.sin(crankAngle) * 0.1 * this.stand;
-    const lift = 0.07 * this.stand;
-    const forward = 0.03 * this.stand;
-    const tilt = 0.14 * this.stand;
+    const rock = Math.sin(crankAngle) * 0.13 * this.stand;
+    const lift = 0.09 * this.stand;
+    const forward = 0.055 * this.stand;
+    // Forward is -Z on the bike: a negative tilt leans the torso onto the hoods.
+    const tilt = -0.2 * this.stand;
     this.upper.position.set(this.hip.x, this.hip.y + lift, this.hip.z - forward);
     this.upper.rotation.set(tilt, 0, rock);
     const shape = new THREE.Quaternion().setFromEuler(new THREE.Euler(tilt, 0, rock));
