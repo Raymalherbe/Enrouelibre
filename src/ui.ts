@@ -301,6 +301,8 @@ export interface UiHandlers {
   /** Passer au bloc suivant, ou terminer la séance sur le dernier. */
   onWorkoutSkip(): void;
   onWorkoutStop(): void;
+  /** Activer ou retirer le mode ERG pendant un entraînement. */
+  onWorkoutErg(on: boolean): void;
 }
 
 function must<T extends HTMLElement>(id: string): T {
@@ -428,6 +430,7 @@ export class Ui {
   private workoutPanel = must('workout');
   private wkHeart = must('wk-heart');
   private wkName = must('wk-name');
+  private wkErg = must<HTMLButtonElement>('wk-erg');
   private wkSkip = must<HTMLButtonElement>('wk-skip');
   private wkPos = must('wk-pos');
   private wkTarget = must('wk-target');
@@ -879,6 +882,9 @@ export class Ui {
     // Le panneau de simulation se replie : les panneaux de direction posés sur
     // les routes restent visibles, les réglages reviennent en touchant ⚙.
     this.simMore.addEventListener('click', () => this.toggleSimSettings());
+    this.wkErg.addEventListener('click', () =>
+      this.handlers.onWorkoutErg(!this.wkErg.classList.contains('on')),
+    );
     this.wkSkip.addEventListener('click', () => this.handlers.onWorkoutSkip());
     must('wk-stop').addEventListener('click', () => this.handlers.onWorkoutStop());
 
@@ -1014,6 +1020,15 @@ export class Ui {
    */
   showWorkout(visible: boolean): void {
     this.workoutPanel.classList.toggle('hidden', !visible);
+  }
+
+  /** Le bouton ERG du panneau de séance, allumé quand la cible impose les watts. */
+  setWorkoutErg(on: boolean): void {
+    this.wkErg.classList.toggle('on', on);
+    this.wkErg.setAttribute('aria-pressed', on ? 'true' : 'false');
+    this.wkErg.title = on
+      ? 'Mode ERG activé : la puissance cible du bloc tient la résistance'
+      : 'Mode ERG désactivé : la pente et le braquet pilotent la résistance';
   }
 
   paintWorkout(view: WorkoutView): void {

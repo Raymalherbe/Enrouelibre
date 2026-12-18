@@ -257,6 +257,11 @@ export class WorkoutRunner {
   remaining = 0;
   active = false;
   finished = false;
+  /**
+   * Mode ERG : la cible du bloc impose la puissance. Retiré, la cible reste
+   * affichée mais ne règle plus la résistance (pente et braquet pilotent).
+   */
+  erg = true;
   /** The 10-second warning has been said for this block. */
   private warned = false;
   /** Last countdown number said (4 = none yet). */
@@ -370,8 +375,9 @@ export class WorkoutRunner {
     const power = this.targetPower;
     // On a home trainer the measured watts stay the truth: the block's target
     // goes to the trainer as ERG (0x05) and must not replace what the rider
-    // really produces in the HUD and the averages.
-    if (power !== null && !this.physics.powerFromHardware) {
+    // really produces in the HUD and the averages. When ERG is off, the block
+    // only shows its target: the slope and the gear drive the resistance.
+    if (power !== null && this.erg && !this.physics.powerFromHardware) {
       this.physics.power = clamp(power, 0, 600);
     }
   }

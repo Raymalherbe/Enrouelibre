@@ -336,6 +336,24 @@ let pendingWorkout: Workout | null = null;
 let workoutRunner: WorkoutRunner | null = null;
 /** Watts last pushed to the simulation bar, so it is not repainted every frame. */
 let lastWorkoutPower = -1;
+/** Mode ERG des séances : activé par défaut, retenu sur l'appareil. */
+const ERG_STORAGE = 'enrouelibre.erg';
+function readErgMode(): boolean {
+  try {
+    return localStorage.getItem(ERG_STORAGE) !== 'off';
+  } catch {
+    return true;
+  }
+}
+function saveErgMode(on: boolean): void {
+  try {
+    if (on) localStorage.removeItem(ERG_STORAGE);
+    else localStorage.setItem(ERG_STORAGE, 'off');
+  } catch {
+    /* navigation privée : le choix vit le temps de la session */
+  }
+}
+let ergMode = readErgMode();
 
 /** One block of the session as it was actually ridden, for the summary. */
 interface BlockLog {
@@ -568,12 +586,14 @@ function boot(): void {
     onIcuLoad: (event) => loadIcuWorkout(event),
     onWorkoutSkip: () => skipWorkoutBlock(),
     onWorkoutStop: () => stopWorkout(),
+    onWorkoutErg: (on) => setErgMode(on),
   });
 
   registerOfflineShell();
   ui.showHud(false);
   ui.setGpxAltInfo(savedGpxInfo(), canForgetGpx());
   ui.setGear(physics.gear, physics.gearCount);
+  ui.setWorkoutErg(ergMode);
   ui.setStartBusy('Chargement de la carte…');
   icuKey = readIcuKey();
   ui.setIcuKey(icuKey);
@@ -1341,7 +1361,7 @@ function loop(): void {
   physics.cadenceDrives = cadenceDrivesRide(
     trainerLive,
     sensorRpm,
-    workoutRunner?.targetPower ?? null,
+    ergMode ? (workoutRunner?.targetPower ?? null) : null,
   );
 
   const pose = ride.update(dt);
@@ -1454,11 +1474,12 @@ function loop(): void {
   // Send the real grade to a connected trainer.
   if (trainer.kind === 'ftms' && trainer.connected) {
     const ftms = trainer as FtmsTrainer;
-    // A workout block asks for a power: the trainer holds it (ERG) instead of
-    // following the slope, or it would fight the program. Shifting does not
-    // change an ERG resistance: the trainer keeps the block's watts.
+    // A workout block asks for a power and ERG is on: the trainer holds it
+    // instead of following the slope, or it would fight the program. Shifting
+    // does not change an ERG resistance: the trainer keeps the block's watts.
+    // With ERG off, the slope and the gear drive the trainer as in free ride.
     const erg = workoutRunner?.targetPower ?? null;
-    if (erg !== null) trainer.setTargetPower?.(erg);
+    if (erg !== null && ergMode) trainer.setTargetPower?.(erg);
     else {
       // Free ride: the real slope and the model's own Crr and Cw, so the brake
       // matches the displayed speed. The virtual gear scales that whole brake
@@ -2039,6 +2060,37 @@ function loadIcuWorkout(event: IcuEvent): void {
   if (started) startWorkout(workout);
 }
 
+/**
+ * Active ou retire le mode ERG d'une séance : avec, la cible du bloc tient la
+ * résistance ; sans, la pente et le braquet pilotent et la cible reste affichée.
+ */
+function setErgMode(on: boolean): void {
+  ergMode = on;
+  saveErgMode(on);
+  if (workoutRunner) workoutRunner.erg = on;
+  ui.setWorkoutErg(on);
+  const trainerLive = trainer.kind === 'ftms' && trainer.connected;
+  if (!trainerLive) {
+    // Sans home trainer, la cible a pu laisser sa puissance dans la simulation :
+    // le curseur reprend la valeur utilisée quand ERG est retiré, ou la cible
+    // du bloc quand il revient.
+    const target = on ? (workoutRunner?.targetPower ?? null) : null;
+    if (target !== null) {
+      physics.power = target;
+      lastWorkoutPower = target;
+    }
+    ui.setPower(physics.power);
+  }
+  ui.toast(
+    on
+      ? 'Mode ERG activé : la puissance cible du bloc tient la résistance.'
+      : trainerLive
+        ? 'ERG désactivé : la pente et le braquet pilotent le home trainer.'
+        : 'ERG désactivé : la puissance libre pilote le vélo, la cible reste affichée.',
+    3500,
+  );
+}
+
 function startWorkout(workout: Workout): void {
   workoutRunner?.stop();
   // A new session starts its own block log: the summary reports this one.
@@ -2051,6 +2103,7 @@ function startWorkout(workout: Workout): void {
       if (voiceEnabled) speak(text);
     },
   });
+  workoutRunner.erg = ergMode;
   // The program drives the power: a fixed target speed would ignore it.
   physics.targetMode = false;
   ui.setTargetMode(false);
@@ -2119,7 +2172,7 @@ function paintWorkout(): void {
     progress: runner.progress,
   });
   const target = runner.targetPower;
-  if (target !== null && Math.abs(target - lastWorkoutPower) >= 4) {
+  if (target !== null && ergMode && Math.abs(target - lastWorkoutPower) >= 4) {
     lastWorkoutPower = target;
     ui.setPower(target);
   }

@@ -187,7 +187,7 @@ En arrivant à 60 % du rayon, la zone suivante est automatiquement rechargée
 | Glisser un doigt | fait le tour du cycliste (à gauche / à droite) ; vers le haut monte la caméra, vers le bas la descend, en continu et dans tous les sens : le doigt n'est arrêté par aucun mur. La caméra descend jusqu'à la roue, et remonte jusqu'à la vue plongeante. En **vue guidon**, le même glissement vertical lève le regard vers le ciel ou le baisse vers la route devant la roue. La caméra vise loin devant, si bien que le cycliste occupe le bas de l'image et que la route reste visible. Un seul glissement d'un bord à l'autre suffit pour passer derrière lui à devant lui. Un tap reste un tap : les panneaux de direction se touchent toujours. |
 | Pincement | deux doigts sur la vue 3D : les écarter rapproche la caméra du cycliste (les serrer l'éloigne), les tourner fait aussi le tour du cycliste. Le pincement garde le cycliste en vue, derrière comme devant. Au plus près, la caméra se décale sur la gauche pour laisser voir la route devant lui. Au plus près, un pincement qui continue d'écarter les doigts passe à la **vue guidon** ; un pincement qui les rapproche la quitte. Le bouton 🚲 fait la même chose. Dans cette vue, le nom de la rue est masqué. Les deux doigts qui montent ensemble **lèvent la caméra**, ceux qui descendent la baissent : c'est le réglage « hauteur », sans ouvrir les réglages. |
 | ⚙ | qualité graphique, caméra (recul / hauteur / angle / FOV), ombres, bocage photo IGN, consignes vocales, téléchargement GPX, home trainer |
-| Séance chargée | panneau sous les stats : nom, bloc en cours, puissance cible, temps restant, bloc suivant ; ✕ retire l'entraînement |
+| Séance chargée | panneau sous les stats : nom, bloc en cours, puissance cible, temps restant, bloc suivant ; bouton **ERG** pour garder ou retirer le mode ERG ; ✕ retire l'entraînement |
 | Profil cycliste | le poids entre dans la masse du modèle physique (cycliste + vélo + équipement) et dans l'épaisseur du corps, la taille dans ses proportions et dans la hauteur de selle, la hauteur de jante et les couleurs dans le modèle 3D ; le casque et le maillot téléchargés remplacent ceux qui sont dessinés |
 | 🔈 | consignes vocales (annonce l'intersection, la direction par défaut, la direction du panneau touché, les blocs d'entraînement et, au départ d'un parcours GPX, sa distance totale) |
 
@@ -203,6 +203,12 @@ séance, le mode « vitesse imposée » est désactivé : c'est la puissance du 
 qui commande la résistance (et, sur un home trainer FTMS, la cible ERG). Un
 bouton **⏭** passe immédiatement au bloc suivant, et termine la séance sur le
 dernier bloc ; le bloc écourté reste marqué comme incomplet dans le résumé.
+Le bouton **ERG** du panneau est allumé par défaut : la puissance cible du bloc
+tient la résistance. Touché, il s'éteint et rend la main à la pente et au
+braquet : la cible reste affichée, mais c'est la puissance réellement produite
+qui compte (sur un home trainer, la pente réelle et le braquet pilotent le
+frein ; sans home trainer, la puissance libre ou le capteur de cadence pilote
+le vélo). Le choix est retenu sur l'appareil.
 
 Sans matériel, la **barre de simulation** suffit : puissance → vitesse → distance,
 pente réelle prise en compte, cadence calculée par le **braquet virtuel** choisi.
@@ -228,7 +234,9 @@ la machine (`0x07`) puis envoie une commande à la fois en attendant l'accusé
 pourcentage vrai, avec le Crr (`0,0058`) et le Cw (`0,25 kg/m`) du modèle
 physique : le frein ressenti correspond à la vitesse affichée. Pendant une
 séance en **ERG**, c'est la puissance cible du bloc qui tient la résistance :
-la pente et le braquet ne la changent pas.
+la pente et le braquet ne la changent pas. Le bouton **ERG** du panneau retire
+ce mode quand on veut : le trainer repasse alors en pente (`0x11`) et suit le
+braquet, la cible du bloc restant affichée comme objectif.
 
 Le **braquet virtuel** (12 vitesses, de **1,0 à 4,5**, affichées `8/12` dans son
 panneau en bas à gauche) se change avec **− / ＋** ou les **touches + et −**.
@@ -390,7 +398,10 @@ garde son propre niveau au lieu de monter sur le tablier.
   Indoor Bike Data `0x2AD2`, Control Point `0x2AD9`) : indications du Control Point,
   Request Control `0x00`, Start `0x07`, pente `0x11` (pente vraie, Crr et Cw du
   modèle, braquet virtuel en facteur) et ERG `0x05`, une commande à la fois avec
-  sa réponse et la dernière valeur qui gagne.
+  sa réponse et la dernière valeur qui gagne. `tests/ftms-check.ts` rejoue le
+  protocole contre un faux home trainer Bluetooth sans matériel : ordre Request
+  Control `0x00` puis Start `0x07`, une commande à la fois, pente `0x11`,
+  Crr/Cw, ERG `0x05`, retour à la pente et refus signalé.
 
 ## Limites assumées (non implémenté / à vérifier)
 
@@ -473,9 +484,11 @@ recadrer à la main. Les images ne quittent pas l'appareil.
   FTP connu, reste « libre » (aucune résistance imposée) au lieu d'être deviné. La
   cible ERG (opcode FTMS `0x05`) pilote le home trainer, où la puissance mesurée
   reste celle affichée et moyennée ; sans home trainer, la puissance du bloc
-  passe par la simulation. En ERG, la pente et le braquet ne changent pas la
-  résistance. Les annonces vocales dépendent de la voix française installée sur
-  le téléphone.
+  passe par la simulation. Le bouton **ERG** du panneau peut retirer ce mode :
+  la pente et le braquet repilotent la résistance (ou la puissance libre sans
+  home trainer), la cible restant affichée. En ERG, la pente et le braquet ne
+  changent pas la résistance. Les annonces vocales dépendent de la voix
+  française installée sur le téléphone.
 - **Connexions : intervals.icu seulement, et à valider avec une vraie clé** : l'appel
   (`GET /api/v1/athlete/0/events` en Basic `API_KEY:clé`) est vérifié côté CORS et
   côté code, mais pas encore avec une clé réelle ni sur un compte de production. Une
@@ -589,7 +602,9 @@ le jeton utilisé pour pousser le fichier de workflow ait la permission
 
 ## Suite prévue
 
-1. Valider le FTMS sur un vrai home trainer (puissance, cadence, résistance à la pente).
+1. Valider le FTMS sur un vrai home trainer (le protocole est couvert par le faux
+trainer de `tests/ftms-check.ts` ; restent la puissance, la cadence et la résistance
+réelles à la pente).
 2. Tunnels (portails + obscurité).
 3. Streamer le réseau routier en tuiles plutôt que par rayon, pour des sorties de 100 km.
 4. Modes one-way : respecter les sens uniques aussi dans le choix libre et les GPX.

@@ -355,9 +355,27 @@ body.bar-view #road-badge {
 .wk-head .icon {
   width: 28px;
   height: 28px;
+  min-width: 28px;
   min-height: 28px;
   font-size: 13px;
   border-radius: 9px;
+}
+
+/* Bouton ERG du programme : allumé, la cible du bloc tient la résistance ;
+   éteint, la pente et le braquet pilotent et la cible reste affichée. */
+.wk-head #wk-erg {
+  width: auto;
+  padding: 0 7px;
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  color: var(--dim);
+}
+
+.wk-head #wk-erg.on {
+  background: linear-gradient(150deg, #c9ff5e, #8ee026);
+  color: #10220a;
+  border-color: transparent;
 }
 
 .wk-now {

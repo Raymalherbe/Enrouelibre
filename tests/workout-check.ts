@@ -216,6 +216,30 @@ export function runWorkoutChecks(): void {
     throw new Error(`entraînement : la cible ERG reste ${measuredRunner.targetPower} W au lieu de 138 W`);
   }
 
+  // ERG can be turned off: the block target stays displayed (targetPower)
+  // but does not impose the power any more (free power drives the bike).
+  const freePhysics = new RidePhysics();
+  freePhysics.running = true;
+  freePhysics.power = 123;
+  const freeWatts = (): number => freePhysics.power;
+  const freeRunner = new WorkoutRunner(workout, freePhysics, { announce: () => {} });
+  freeRunner.erg = false;
+  freeRunner.start();
+  freeRunner.update(1);
+  if (freeWatts() !== 123) {
+    throw new Error(
+      `entraînement : ERG retiré mais la cible impose encore ${freeWatts()} W au lieu de 123 W`,
+    );
+  }
+  if (freeRunner.targetPower !== 138) {
+    throw new Error(`entraînement : la cible affichée tombe à ${freeRunner.targetPower} W sans ERG`);
+  }
+  freeRunner.erg = true;
+  freeRunner.update(1);
+  if (freeWatts() !== 138) {
+    throw new Error(`entraînement : ERG remis n’impose pas 138 W (${freeWatts()} W)`);
+  }
+
   // Skipping: the next block starts at once, its resistance is applied, and
   // skipping the last block ends the session.
   const skipPhysics = new RidePhysics();

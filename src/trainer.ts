@@ -161,14 +161,14 @@ export class SimulatedTrainer implements TrainerLink {
   }
 }
 
-interface CharacteristicLike {
+export interface CharacteristicLike {
   startNotifications(): Promise<unknown>;
   addEventListener(type: string, listener: (event: Event) => void): void;
   writeValueWithResponse?(value: BufferSource): Promise<void>;
   writeValue(value: BufferSource): Promise<void>;
 }
 
-interface BluetoothLike {
+export interface BluetoothLike {
   requestDevice(options: unknown): Promise<{
     name?: string;
     gatt?: {
@@ -219,7 +219,11 @@ export class FtmsTrainer implements TrainerLink {
   private sending = false;
   private pumpTimer: ReturnType<typeof setTimeout> | null = null;
 
+  /** `bluetoothSource` replaces `navigator.bluetooth`, for the protocol tests. */
+  constructor(private readonly bluetoothSource?: BluetoothLike | null) {}
+
   private get bluetooth(): BluetoothLike | null {
+    if (this.bluetoothSource !== undefined) return this.bluetoothSource;
     const nav = navigator as Navigator & { bluetooth?: BluetoothLike };
     return nav.bluetooth ?? null;
   }
