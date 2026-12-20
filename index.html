@@ -13,8 +13,8 @@
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <link rel="manifest" href="/Enrouelibre/manifest.webmanifest" />
     <link rel="icon" href="/Enrouelibre/icon.svg" type="image/svg+xml" />
-    <script type="module" crossorigin src="/Enrouelibre/assets/index-DCLt4BY4.js"></script>
-    <link rel="stylesheet" crossorigin href="/Enrouelibre/assets/index-usiGgI9X.css">
+    <script type="module" crossorigin src="/Enrouelibre/assets/index-Co_GsmyM.js"></script>
+    <link rel="stylesheet" crossorigin href="/Enrouelibre/assets/index-BV1KBsQe.css">
   </head>
   <body>
     <div id="app">
@@ -209,6 +209,7 @@
           </div>
           <div id="picker-tabs" class="picker-tabs">
             <button data-tab="ride" class="on">Balade</button>
+            <button data-tab="routes">Parcours</button>
             <button data-tab="link">Connexions</button>
             <button data-tab="settings">Paramètres</button>
             <button data-tab="rider">Personnalisation</button>
@@ -249,14 +250,6 @@
             </p>
             <button id="btn-dest-clear" class="wide hidden">Retirer la destination</button>
           </div>
-          <div class="route-pick">
-            <label for="gpx-cols">Cols connus <small>(parcours GPX intégrés)</small></label>
-            <select id="gpx-cols">
-              <option value="">Choisir un col…</option>
-            </select>
-            <label for="gpx-file">Ou ton propre parcours GPX <small>(facultatif)</small></label>
-            <input id="gpx-file" type="file" accept=".gpx,application/gpx+xml,text/xml" />
-          </div>
           <p class="hint" id="gpx-route">
             Aucun parcours chargé : chaque carrefour te propose ses directions.
           </p>
@@ -270,6 +263,32 @@
             <b id="boot-percent"></b>
           </div>
           <div id="boot-bar" class="loadbar hidden"><i id="boot-fill"></i></div>
+          </div>
+
+          <!-- ================= Parcours ================= -->
+          <div id="tab-routes" class="hidden">
+            <p class="hint">
+              Choisis un col intégré ou un parcours GPX téléchargé. Le parcours chargé se suit
+              automatiquement aux carrefours. Les altitudes des GPX téléchargés donnent aussi les
+              pentes des routes qu'ils suivent, sur cette balade et les suivantes.
+            </p>
+            <div id="route-subtabs" class="route-subtabs" role="tablist">
+              <button type="button" data-route-tab="cols" class="on">Cols</button>
+              <button type="button" data-route-tab="saved">GPX téléchargés</button>
+            </div>
+            <div id="route-cols" class="route-list"></div>
+            <div id="route-saved" class="hidden">
+              <label class="route-upload" for="gpx-file">
+                Télécharger un parcours GPX <small>(.gpx — montre, Strava, Komoot…)</small>
+              </label>
+              <input
+                id="gpx-file"
+                type="file"
+                accept=".gpx,application/gpx+xml,text/xml"
+              />
+              <p class="hint" id="route-saved-note">—</p>
+              <div id="route-saved-list" class="route-list"></div>
+            </div>
           </div>
 
           <!-- ================= Connexions ================= -->
