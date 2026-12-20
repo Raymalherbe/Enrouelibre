@@ -982,31 +982,42 @@ export class Scene3D {
   }
 
   /**
-   * The handlebar view: the camera rides on the stem, so the bar, the hoods and
-   * the road ahead are in the same frame. It is rigid with the bike instead of
-   * smoothed, or the bar would swim under the eyes at every bump. The vertical
-   * slide tilts the gaze, as in the chase view.
+   * The handlebar view: the camera is bolted to the frame, so the bar, the
+   * hoods and the road ahead stay in the same frame. It takes the bike's
+   * heading, its pitch on the slope and its lean in a bend: in a turn the
+   * view banks with the handlebar and the horizon tilts, and on a climb it
+   * looks up with the bar. Nothing is smoothed, or the bar would swim under
+   * the eyes at every bump. The vertical slide tilts the gaze, as in the
+   * chase view.
    */
   private barCamera(pose: RidePose): void {
     const rad = (pose.bearing * Math.PI) / 180;
-    const fx = Math.sin(rad);
-    const fz = -Math.cos(rad);
+    // Same order as the cyclist's groups: yaw, then pitch on the slope, then
+    // the frame's roll (lean plus the rocking of a rider out of the saddle).
+    const frame = new THREE.Quaternion()
+      .setFromEuler(new THREE.Euler(this.cyclist.barPitch, 0, 0))
+      .multiply(
+        new THREE.Quaternion().setFromEuler(new THREE.Euler(0, 0, this.cyclist.barRoll)),
+      )
+      .premultiply(new THREE.Quaternion().setFromEuler(new THREE.Euler(0, -rad, 0)));
     // The bike stands on the road ribbon, which lies ROAD_LIFT above the DEM:
     // the eye takes the same lift, or it would sit at the height of the bar.
-    const eyeY = pose.altitude + ROAD_LIFT + BAR_EYE_HEIGHT;
-    const eyeX = pose.x + fx * BAR_EYE_AHEAD;
-    const eyeZ = pose.z + fz * BAR_EYE_AHEAD;
-    this.camera.position.set(eyeX, eyeY, eyeZ);
+    const eye = new THREE.Vector3(0, BAR_EYE_HEIGHT, -BAR_EYE_AHEAD).applyQuaternion(frame);
+    this.camera.position.set(
+      pose.x + eye.x,
+      pose.altitude + ROAD_LIFT + eye.y,
+      pose.z + eye.z,
+    );
     // The finger raises or lowers the eyes in this view too: sliding up lifts
     // the look to the sky, sliding down brings it onto the road just in front
     // of the wheel. The bar and the hands stay in the frame either way.
     const pitch = Math.max(-0.35, Math.min(0.9, BAR_PITCH - this.tilt * 0.7));
-    this.camLook.set(
-      eyeX + fx * BAR_LOOK_AHEAD,
-      eyeY - Math.tan(pitch) * BAR_LOOK_AHEAD,
-      eyeZ + fz * BAR_LOOK_AHEAD,
-    );
-    this.camera.lookAt(this.camLook);
+    this.camera.quaternion
+      .copy(frame)
+      .multiply(new THREE.Quaternion().setFromEuler(new THREE.Euler(-pitch, 0, 0)));
+    // Keep the chase aim on the same spot, so leaving this view never snaps.
+    const look = new THREE.Vector3(0, 0, -1).applyQuaternion(this.camera.quaternion);
+    this.camLook.copy(this.camera.position).addScaledVector(look, BAR_LOOK_AHEAD);
     this.camInitialised = true;
     // The bar view keeps the field of view the rider chose, and its near plane
     // must not cut the forearms: they pass within a few centimetres of the eye.

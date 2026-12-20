@@ -143,14 +143,20 @@ export function runRiderChecks(): void {
   if (standTarget(-5, 300) !== 0) {
     throw new Error(`cycliste : debout en descente (${standTarget(-5, 300)})`);
   }
-  if (standTarget(5, 160) < 0.5) {
-    throw new Error(`cycliste : reste assis dans une rampe à 5 % (${standTarget(5, 160)})`);
+  if (standTarget(3, 160) < 0.2) {
+    throw new Error(`cycliste : reste assis dans une rampe à 3 % (${standTarget(3, 160)})`);
+  }
+  if (standTarget(5, 160) < 0.75) {
+    throw new Error(`cycliste : pas assez debout dans une rampe à 5 % (${standTarget(5, 160)})`);
   }
   if (standTarget(7, 160) < 1) {
     throw new Error(`cycliste : pas debout à fond dans une rampe à 7 % (${standTarget(7, 160)})`);
   }
   if (standTarget(0, 360) < 0.8) {
     throw new Error(`cycliste : reste assis à 360 W à plat (${standTarget(0, 360)})`);
+  }
+  if (standTarget(0, 260) < 0.3) {
+    throw new Error(`cycliste : reste assis à 260 W à plat (${standTarget(0, 260)})`);
   }
   const seated = new Cyclist(DEFAULT_RIDER);
   for (let i = 0; i < 180; i++) {
@@ -166,16 +172,29 @@ export function runRiderChecks(): void {
   if (standPose < 0.98) {
     throw new Error(`cycliste : la danseuse ne monte pas (${standPose.toFixed(2)})`);
   }
-  if (standUpper.position.y - seatUpper.position.y < 0.08) {
+  if (standUpper.position.y - seatUpper.position.y < 0.11) {
     throw new Error(
-      `cycliste : les hanches ne se lèvent pas en danseuse (${(standUpper.position.y - seatUpper.position.y).toFixed(2)} m)`,
+      `cycliste : les hanches ne se lèvent pas assez en danseuse (${(standUpper.position.y - seatUpper.position.y).toFixed(2)} m)`,
     );
   }
-  if (standUpper.rotation.x > -0.18) {
+  if (standUpper.rotation.x > -0.26) {
     throw new Error(
-      `cycliste : le buste ne se penche pas en avant en danseuse (${standUpper.rotation.x.toFixed(2)} rad)`,
+      `cycliste : le buste ne se penche pas assez en avant en danseuse (${standUpper.rotation.x.toFixed(2)} rad)`,
     );
   }
+  // The handlebar camera reads the frame's roll and pitch from the cyclist:
+  // in a bend the handlebar leans, on a slope it pitches.
+  const leaned = new Cyclist(DEFAULT_RIDER);
+  for (let i = 0; i < 120; i++) {
+    leaned.update(1 / 60, 8, i * 0.1, 0.3, 0.12, 0, true, false, 90);
+  }
+  if (Math.abs(leaned.barRoll) < 0.2) {
+    throw new Error(`cycliste : la vue guidon ne lit pas l'inclinaison (${leaned.barRoll.toFixed(2)} rad)`);
+  }
+  if (Math.abs(leaned.barPitch) < 0.08) {
+    throw new Error(`cycliste : la vue guidon ne lit pas la pente (${leaned.barPitch.toFixed(2)} rad)`);
+  }
+  leaned.dispose();
 
   // A taller rider is actually taller on screen.
   const short = new Cyclist({ ...profile, heightCm: 150 });

@@ -56,14 +56,14 @@ const HIP_RISE = 0.9;
 
 /**
  * Danseuse : 0 assis sur la selle, 1 debout sur les pédales.
- * Le cycliste se lève dans les rampes (dès 2,5 %, entier à 6,5 %) et sur les
- * efforts appuyés (dès 240 W, entier à 380 W) ; il se rassoit sur le plat ou
+ * Le cycliste se lève tôt dans les rampes (dès 2 %, entier à 5,5 %) et sur les
+ * efforts appuyés (dès 210 W, entier à 330 W) ; il se rassoit sur le plat ou
  * en roue libre.
  */
 export function standTarget(grade: number, power: number): number {
   if (grade <= -1) return 0;
-  const slope = clamp((grade - 2.5) / 4, 0, 1);
-  const effort = clamp((power - 240) / 140, 0, 1);
+  const slope = clamp((grade - 2) / 3.5, 0, 1);
+  const effort = clamp((power - 210) / 120, 0, 1);
   return Math.max(slope, effort);
 }
 
@@ -1598,15 +1598,16 @@ export class Cyclist {
     this.crank.rotation.x = this.crankAngle;
     const crankAngle = this.crankAngle;
 
-    // Out of the saddle: the hips lift over the pedals, the body rocks with each
-    // pedal stroke and the bike sways the other way.
-    this.stand = damp(this.stand, clamp(standTarget, 0, 1), 2.5, dt);
+    // Out of the saddle: the hips lift well clear of the saddle, the torso
+    // folds onto the hoods, the body rocks with each pedal stroke and the bike
+    // sways the other way.
+    this.stand = damp(this.stand, clamp(standTarget, 0, 1), 3.5, dt);
     this.planted = damp(this.planted, footDown ? 1 : 0, 3.2, dt);
-    const rock = Math.sin(crankAngle) * 0.13 * this.stand;
-    const lift = 0.09 * this.stand;
-    const forward = 0.055 * this.stand;
+    const rock = Math.sin(crankAngle) * 0.19 * this.stand;
+    const lift = 0.13 * this.stand;
+    const forward = 0.075 * this.stand;
     // Forward is -Z on the bike: a negative tilt leans the torso onto the hoods.
-    const tilt = -0.2 * this.stand;
+    const tilt = -0.3 * this.stand;
     this.upper.position.set(this.hip.x, this.hip.y + lift, this.hip.z - forward);
     this.upper.rotation.set(tilt, 0, rock);
     const shape = new THREE.Quaternion().setFromEuler(new THREE.Euler(tilt, 0, rock));
@@ -1695,6 +1696,16 @@ export class Cyclist {
   /** Total wheel turns for a distance, exposed for the HUD. */
   get wheelRotations(): number {
     return this.distance / (2 * Math.PI * this.wheelRadius);
+  }
+
+  /** Roll of the frame around its forward axis (rad), followed by the bar camera. */
+  get barRoll(): number {
+    return this.leanGroup.rotation.z;
+  }
+
+  /** Pitch of the frame on the slope (rad), followed by the bar camera. */
+  get barPitch(): number {
+    return this.pitchGroup.rotation.x;
   }
 
   /** Free the GPU resources: a new profile builds a new cyclist. */

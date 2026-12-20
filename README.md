@@ -157,10 +157,11 @@ les mains sur les cocottes ; le vélo reprend les cotes d'un vrai vélo de route
 (empattement 0,99 m, bases 0,405 m, boîtier 27 cm, cadre compact à tige de selle
 visible, cintre course à ruban noir, freins à disque, compteur déporté, plateau
 et chaîne), les pédales restant à plat sous les chaussures. Le coureur se met
-**en danseuse** dans les rampes (dès 2,5 %, entier à 6,5 %) et sur les efforts
-appuyés (dès 240 W, entier à 380 W) : les hanches se lèvent au-dessus de la
-selle, le buste se penche sur les cocottes et le corps balance au rythme des
-pédales. Il se rassoit sur le plat sans effort, en descente, en roue libre ou à l'arrêt.
+**en danseuse** dans les rampes (dès 2 %, entier à 5,5 %) et sur les efforts
+appuyés (dès 210 W, entier à 330 W) : les hanches se lèvent franchement
+au-dessus de la selle (13 cm), le buste se penche sur les cocottes, le corps
+balance au rythme des pédales et le vélo tangue avec lui. Il se rassoit sur le
+plat sans effort, en descente, en roue libre ou à l'arrêt.
 
 L'onglet **Connexions** relie **intervals.icu** avec une clé API personnelle et
 ouvre son calendrier : la séance du jour, les autres jours de la semaine (◀ ▶,
@@ -194,7 +195,7 @@ En arrivant à 60 % du rayon, la zone suivante est automatiquement rechargée
 | ↰ ↑ ↱ | verrouille une direction pour tous les carrefours |
 | Carte | panneau MapLibre synchronisé, repliable |
 | Glisser un doigt | fait le tour du cycliste (à gauche / à droite) ; vers le haut monte la caméra, vers le bas la descend, en continu et dans tous les sens : le doigt n'est arrêté par aucun mur. La caméra descend jusqu'à la roue, et remonte jusqu'à la vue plongeante. En **vue guidon**, le même glissement vertical lève le regard vers le ciel ou le baisse vers la route devant la roue. La caméra vise loin devant, si bien que le cycliste occupe le bas de l'image et que la route reste visible. Un seul glissement d'un bord à l'autre suffit pour passer derrière lui à devant lui. Un tap reste un tap : les panneaux de direction se touchent toujours. |
-| Pincement | deux doigts sur la vue 3D : les écarter rapproche la caméra du cycliste (les serrer l'éloigne), les tourner fait aussi le tour du cycliste. Le pincement garde le cycliste en vue, derrière comme devant. Au plus près, la caméra se décale sur la gauche pour laisser voir la route devant lui. Au plus près, un pincement qui continue d'écarter les doigts passe à la **vue guidon** ; un pincement qui les rapproche la quitte. Le bouton 🚲 fait la même chose. Dans cette vue, le nom de la rue est masqué. Les deux doigts qui montent ensemble **lèvent la caméra**, ceux qui descendent la baissent : c'est le réglage « hauteur », sans ouvrir les réglages. |
+| Pincement | deux doigts sur la vue 3D : les écarter rapproche la caméra du cycliste (les serrer l'éloigne), les tourner fait aussi le tour du cycliste. Le pincement garde le cycliste en vue, derrière comme devant. Au plus près, la caméra se décale sur la gauche pour laisser voir la route devant lui. Au plus près, un pincement qui continue d'écarter les doigts passe à la **vue guidon** ; un pincement qui les rapproche la quitte. Le bouton 🚲 fait la même chose. Dans cette vue, le nom de la rue est masqué. La caméra est **fixée au guidon** : quand le vélo vire, elle s'incline avec lui et l'horizon bascule ; dans une montée, elle se lève avec le cintre. Les deux doigts qui montent ensemble **lèvent la caméra**, ceux qui descendent la baissent : c'est le réglage « hauteur », sans ouvrir les réglages. |
 | ⚙ | qualité graphique, caméra (recul / hauteur / angle / FOV), ombres, bocage photo IGN, consignes vocales, téléchargement GPX, home trainer |
 | Séance chargée | panneau sous les stats : nom, bloc en cours, puissance cible, temps restant, bloc suivant ; bouton **ERG** pour garder ou retirer le mode ERG ; ✕ retire l'entraînement. Le mode ERG se choisit aussi dans « Avant de partir » avant de démarrer |
 | Profil cycliste | le poids entre dans la masse du modèle physique (cycliste + vélo + équipement) et dans l'épaisseur du corps, la taille dans ses proportions et dans la hauteur de selle, la hauteur de jante et les couleurs dans le modèle 3D ; le casque et le maillot téléchargés remplacent ceux qui sont dessinés |
