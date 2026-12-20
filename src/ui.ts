@@ -3,6 +3,7 @@
 
 import { COL_ROUTES } from './colroutes';
 import { QualityPreset } from './config';
+import { MAX_SAVED_TRACKS } from './gpxelev';
 import { DirectionOption } from './graph';
 import { Telemetry } from './physics';
 import { PlaceHit } from './osm';
@@ -262,6 +263,8 @@ export interface UiHandlers {
   onColRoute(file: string): void;
   /** A GPX route kept on the device, by its rank in the saved list. */
   onSavedRoute(index: number): void;
+  /** Give a saved GPX route a new name. */
+  onRenameRoute(index: number, name: string): void;
   onClearRoute(): void;
   /** Forget the GPX altitudes kept on the phone. */
   onClearGpxAlt(): void;
@@ -668,9 +671,16 @@ export class Ui {
       this.routeSaved.classList.toggle('hidden', tab !== 'saved');
     });
     this.routeSavedList.addEventListener('click', (event) => {
-      const button = (event.target as HTMLElement).closest<HTMLButtonElement>(
-        'button[data-saved]',
-      );
+      const target = event.target as HTMLElement;
+      const rename = target.closest<HTMLButtonElement>('button[data-rename]');
+      if (rename) {
+        const index = Number(rename.dataset.rename);
+        const current = rename.dataset.name ?? '';
+        const name = window.prompt('Nouveau nom du parcours', current);
+        if (name !== null) this.handlers.onRenameRoute(index, name);
+        return;
+      }
+      const button = target.closest<HTMLButtonElement>('button[data-saved]');
       const index = button?.dataset.saved;
       if (index !== undefined) this.handlers.onSavedRoute(Number(index));
     });
@@ -2074,18 +2084,29 @@ export class Ui {
     this.routeSavedList.replaceChildren();
     if (routes.length === 0) {
       this.routeSavedNote.textContent =
-        'Aucun GPX téléchargé : ajoute un fichier .gpx ci-dessus. Chaque GPX chargé garde ses pentes pour les balades suivantes.';
+        `Aucun GPX téléchargé : ajoute un fichier .gpx ci-dessus. Les ${MAX_SAVED_TRACKS} derniers restent dans cette liste ; un GPX avec altitudes garde ses pentes pour les balades suivantes.`;
       return;
     }
     this.routeSavedNote.textContent =
-      'Touche un parcours pour le charger. Chaque GPX téléchargé garde ses pentes pour les balades suivantes.';
+      `Touche un parcours pour le charger. ${routes.length} enregistré${routes.length > 1 ? 's' : ''} sur ${MAX_SAVED_TRACKS} au maximum ; un GPX sans altitude reste dans la liste mais n'impose pas de pentes.`;
     routes.forEach((route, index) => {
+      const row = document.createElement('div');
+      row.className = 'route-row';
       const button = document.createElement('button');
       button.type = 'button';
       button.className = 'route-item';
       button.dataset.saved = String(index);
       button.textContent = `${route.name} — ${route.detail}`;
-      this.routeSavedList.append(button);
+      const rename = document.createElement('button');
+      rename.type = 'button';
+      rename.className = 'route-rename';
+      rename.dataset.rename = String(index);
+      rename.dataset.name = route.name;
+      rename.title = 'Renommer ce parcours';
+      rename.setAttribute('aria-label', `Renommer ${route.name}`);
+      rename.textContent = '✎';
+      row.append(button, rename);
+      this.routeSavedList.append(row);
     });
   }
 

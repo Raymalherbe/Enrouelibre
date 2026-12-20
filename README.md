@@ -57,7 +57,8 @@ Les onglets **Parcours**, **Paramètres** et **Personnalisation** complètent l'
   l'appareil : un toucher les charge de nouveau pour une nouvelle balade. Chaque GPX
   téléchargé garde ses altitudes : elles donnent les pentes des routes qu'il suit, sur
   cette balade comme sur les **balades suivantes** sur ces mêmes routes, même sans
-  parcours chargé. Les huit derniers GPX sont gardés.
+  parcours chargé. Un GPX **sans altitude** reste aussi dans la liste et se suit, mais
+  n'impose aucune pente. Les **vingt derniers** GPX sont gardés.
 
 - **Paramètres** : les mêmes réglages que le panneau ⚙ de la balade (qualité
 graphique, caméra recul / hauteur / angle / champ de vision, ombres, bocage photo
@@ -375,10 +376,14 @@ la balade ou quand la page passe en arrière-plan.
   comme un GPX importé (mêmes pentes, même guidage, mêmes rechargements de zone).
   La liste indique pour chacun la longueur et la pente moyenne.
 - **GPX téléchargés** : le second sous-onglet de **Parcours** garde les parcours
-  importés (les huit derniers) et les montre avec leur nom et leur longueur. Un
-  toucher sur l'un d'eux le charge comme un GPX fraîchement importé ; ses altitudes
+  importés (les vingt derniers) et les montre avec leur nom et leur longueur. Le
+  bouton ✎ à droite d'un parcours le renomme (le nouveau nom reste sur l'appareil).
+  Un toucher sur un parcours le charge comme un GPX fraîchement importé ; ses altitudes
   sont déjà enregistrées et s'appliquent aux routes qu'il suit, sur cette balade
-  et sur les suivantes. Le bouton « Oublier les pentes GPX enregistrées » de
+  et sur les suivantes. Chaque GPX téléchargé entre dans la liste, avec ou sans
+  altitude ; la liste vit dans IndexedDB (le stockage du navigateur, là où sont
+  déjà les maillots), et l'ancienne liste gardée dans le stockage local y est
+  reprise une fois. Le bouton « Oublier les pentes GPX enregistrées » de
   l'onglet Paramètres efface cette liste.
 - **Écran allumé pendant la balade** : le verrou d'écran (`Screen Wake Lock`) est
   repris au départ et à chaque retour dans l'application, avec ou sans parcours GPX,

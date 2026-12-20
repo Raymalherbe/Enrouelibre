@@ -128,6 +128,9 @@ export function runColRouteChecks(): void {
     const z = (wa.z + wb.z) / 2;
     const heading = bearingXZ(wb.x - wa.x, wb.z - wa.z);
     const got = elev.at(x, z, heading);
+    if (a[2] === null || b[2] === null) {
+      throw new Error(`cols connus : ${col.file} n'a pas d'altitude sur sa trace`);
+    }
     const want = (a[2] + b[2]) / 2;
     if (got === null || Math.abs(got - want) > 0.5) {
       throw new Error(

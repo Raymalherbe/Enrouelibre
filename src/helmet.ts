@@ -22,10 +22,11 @@ const DB_NAME = 'enrouelibre';
 const STORE = 'helmet';
 const GLASSES_STORE = 'glasses';
 const KEY = 'model';
-/** Version 2 added the jersey store, in `src/jersey.ts`; 3 the glasses. */
-const DB_VERSION = 3;
+/** Version 2 added the jersey store, in `src/jersey.ts`; 3 the glasses;
+ * 4 the saved GPX routes, in `src/gpxstore.ts`. */
+const DB_VERSION = 4;
 
-/** The models kept on the phone (helmet, jersey), in one database. */
+/** The models and routes kept on the phone (helmet, jersey, glasses, GPX), in one database. */
 export function openModelDb(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
     if (typeof indexedDB === 'undefined') {
@@ -38,6 +39,7 @@ export function openModelDb(): Promise<IDBDatabase> {
       if (!db.objectStoreNames.contains(STORE)) db.createObjectStore(STORE);
       if (!db.objectStoreNames.contains('jersey')) db.createObjectStore('jersey');
       if (!db.objectStoreNames.contains(GLASSES_STORE)) db.createObjectStore(GLASSES_STORE);
+      if (!db.objectStoreNames.contains('gpxroutes')) db.createObjectStore('gpxroutes');
     };
     request.onsuccess = () => resolve(request.result);
     request.onerror = () => reject(request.error ?? new Error('IndexedDB indisponible'));

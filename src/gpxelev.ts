@@ -6,18 +6,19 @@
 import { LocalProjection, angleDiffDeg, bearingXZ, haversine } from './geo';
 import type { GpxRoute } from './gpx';
 
-/** One stored fix: longitude, latitude (degrees) and altitude (metres). */
+/** One stored fix: longitude, latitude (degrees) and altitude (metres), or
+ * null when the GPX file gave none. */
+export type GpxSavedPoint = [lon: number, lat: number, ele: number | null];
+/** A fix with a real altitude: what the slope engine reads. */
 export type GpxElevPoint = [lon: number, lat: number, ele: number];
 
 export interface SavedGpxTrack {
   name: string;
-  points: GpxElevPoint[];
+  points: GpxSavedPoint[];
 }
 
-/** Saved on the phone, so the next ride without GPX keeps these altitudes. */
-export const GPX_ELEV_STORAGE = 'enrouelibre.gpxalt.v1';
-/** Older tracks make room for new imports. */
-export const MAX_SAVED_TRACKS = 8;
+/** The oldest saved route makes room for a new import beyond this. */
+export const MAX_SAVED_TRACKS = 20;
 /** Two stored fixes closer than this add nothing to an altitude profile. */
 const STORE_STEP = 4; // m
 /** Hard cap per track: a 100 km ride still fits on the phone. */
@@ -47,32 +48,24 @@ function round6(value: number): number {
   return Math.round(value * 1e6) / 1e6;
 }
 
-/**
- * The elevation track of an imported GPX, thinned to what a road profile
- * needs. Null when the file has no usable altitudes (missing, absurd or
- * constant): the ride then stays on the game's relief.
- */
-export function trackWithElevation(route: GpxRoute): SavedGpxTrack | null {
-  const fixes = route.points.filter(
-    (point): point is { lon: number; lat: number; ele: number } => validEle(point.ele),
-  );
-  if (fixes.length < 2) return null;
-  let low = Infinity;
-  let high = -Infinity;
-  let total = 0;
-  for (let i = 0; i < fixes.length; i++) {
-    low = Math.min(low, fixes[i].ele);
-    high = Math.max(high, fixes[i].ele);
-    if (i > 0) total += haversine(fixes[i - 1], fixes[i]);
-  }
-  if (total < 10) return null;
-  // A file with the same value everywhere carries no real altitude.
-  if (high - low < 0.1) return null;
+interface LooseFix {
+  lon: number;
+  lat: number;
+  ele: number | null;
+}
 
+/** Thin fixes to the stored step, the first and last kept; altitudes may be null. */
+function thinFixes(fixes: readonly LooseFix[]): GpxSavedPoint[] {
+  let total = 0;
+  for (let i = 1; i < fixes.length; i++) total += haversine(fixes[i - 1], fixes[i]);
   const step = Math.max(STORE_STEP, total / (MAX_STORED_POINTS - 1));
-  const points: GpxElevPoint[] = [];
-  const push = (fix: { lon: number; lat: number; ele: number }): void => {
-    points.push([round6(fix.lon), round6(fix.lat), Math.round(fix.ele * 10) / 10]);
+  const points: GpxSavedPoint[] = [];
+  const push = (fix: LooseFix): void => {
+    points.push([
+      round6(fix.lon),
+      round6(fix.lat),
+      validEle(fix.ele) ? Math.round(fix.ele * 10) / 10 : null,
+    ]);
   };
   push(fixes[0]);
   let since = 0;
@@ -83,59 +76,67 @@ export function trackWithElevation(route: GpxRoute): SavedGpxTrack | null {
     if (haversine({ lon: last[0], lat: last[1] }, fixes[i]) > 0.5) push(fixes[i]);
     since = 0;
   }
-  return points.length >= 2 ? { name: route.name, points } : null;
+  return points;
 }
 
-function validTrack(value: unknown): value is SavedGpxTrack {
-  if (!value || typeof value !== 'object') return false;
-  const track = value as { name?: unknown; points?: unknown };
-  if (typeof track.name !== 'string' || !Array.isArray(track.points)) return false;
-  if (track.points.length < 2) return false;
-  return track.points.every(
-    (point: unknown) =>
-      Array.isArray(point) &&
-      point.length >= 3 &&
-      typeof point[0] === 'number' &&
-      Number.isFinite(point[0]) &&
-      Math.abs(point[0]) <= 180 &&
-      typeof point[1] === 'number' &&
-      Number.isFinite(point[1]) &&
-      Math.abs(point[1]) <= 90 &&
-      validEle(point[2]),
+/**
+ * The fixes that carry a real altitude, checked for a usable profile: at least
+ * two points, ten metres of trace and a real height difference (a file with
+ * the same value everywhere carries no altitude). Null otherwise.
+ */
+function usableElevation(
+  points: ReadonlyArray<readonly [number, number, number | null]>,
+): GpxElevPoint[] | null {
+  const out: GpxElevPoint[] = [];
+  for (const point of points) {
+    if (typeof point[2] === 'number' && validEle(point[2])) {
+      out.push([point[0], point[1], point[2]]);
+    }
+  }
+  if (out.length < 2) return null;
+  let low = Infinity;
+  let high = -Infinity;
+  let total = 0;
+  for (let i = 0; i < out.length; i++) {
+    low = Math.min(low, out[i][2]);
+    high = Math.max(high, out[i][2]);
+    if (i > 0) {
+      total += haversine({ lon: out[i - 1][0], lat: out[i - 1][1] }, { lon: out[i][0], lat: out[i][1] });
+    }
+  }
+  if (total < 10) return null;
+  if (high - low < 0.1) return null;
+  return out;
+}
+
+/** The altitude fixes of a saved route, or null when it has no usable profile. */
+export function elevationPoints(track: SavedGpxTrack): GpxElevPoint[] | null {
+  return usableElevation(track.points);
+}
+
+/**
+ * The elevation track of an imported GPX, thinned to what a road profile
+ * needs. Null when the file has no usable altitudes (missing, absurd or
+ * constant): the ride then stays on the game's relief.
+ */
+export function trackWithElevation(route: GpxRoute): SavedGpxTrack | null {
+  const fixes = route.points.filter(
+    (point): point is { lon: number; lat: number; ele: number } => validEle(point.ele),
   );
+  if (fixes.length < 2) return null;
+  const elev = usableElevation(thinFixes(fixes));
+  return elev ? { name: route.name, points: elev } : null;
 }
 
-/** Tracks kept on the phone, oldest first; an unreadable store reads as empty. */
-export function loadSavedGpxTracks(): SavedGpxTrack[] {
-  try {
-    if (typeof localStorage === 'undefined') return [];
-    const raw = localStorage.getItem(GPX_ELEV_STORAGE);
-    if (!raw) return [];
-    const parsed: unknown = JSON.parse(raw);
-    if (!Array.isArray(parsed)) return [];
-    return parsed
-      .filter(validTrack)
-      .map((track) => ({
-        name: track.name,
-        points: track.points
-          .slice(0, MAX_STORED_POINTS)
-          .map((point) => [point[0], point[1], point[2]] as GpxElevPoint),
-      }))
-      .slice(-MAX_SAVED_TRACKS);
-  } catch {
-    return [];
-  }
-}
-
-export function saveGpxTracks(tracks: readonly SavedGpxTrack[]): boolean {
-  try {
-    if (typeof localStorage === 'undefined') return false;
-    if (tracks.length === 0) localStorage.removeItem(GPX_ELEV_STORAGE);
-    else localStorage.setItem(GPX_ELEV_STORAGE, JSON.stringify(tracks));
-    return true;
-  } catch {
-    return false;
-  }
+/**
+ * The route kept on the phone: every point of the file, thinned, with its
+ * altitude when the GPX gives one. A route without altitude is still saved
+ * and followed; it simply imposes no slope.
+ */
+export function trackFromRoute(route: GpxRoute): SavedGpxTrack | null {
+  if (route.points.length < 2) return null;
+  const points = thinFixes(route.points);
+  return points.length >= 2 ? { name: route.name, points } : null;
 }
 
 /** Add a track, replacing the same ride imported again; the newest is kept. */
@@ -149,12 +150,32 @@ export function rememberGpxTrack(
   return kept;
 }
 
-/** Same GPX ride: same name and the same start, within 150 m. */
+/** Rename one saved route in place; an empty name or the same name changes nothing. */
+export function renameGpxTrack(
+  tracks: readonly SavedGpxTrack[],
+  index: number,
+  name: string,
+): SavedGpxTrack[] {
+  const clean = name.trim().slice(0, 80);
+  const target = tracks[index];
+  if (!target || clean.length === 0 || clean === target.name) return [...tracks];
+  return tracks.map((saved, i) => (i === index ? { ...saved, name: clean } : saved));
+}
+
+/**
+ * Same GPX ride: same name, same start and same end within 150 m, and nearly
+ * the same length. Two different tours from home that share a title are kept
+ * side by side; importing the same file twice replaces it.
+ */
 export function sameRide(a: SavedGpxTrack, b: SavedGpxTrack): boolean {
   if (a.name !== b.name) return false;
-  const start = a.points[0];
-  const other = b.points[0];
-  return haversine({ lon: start[0], lat: start[1] }, { lon: other[0], lat: other[1] }) < 150;
+  const near = (p: GpxSavedPoint, q: GpxSavedPoint): boolean =>
+    haversine({ lon: p[0], lat: p[1] }, { lon: q[0], lat: q[1] }) < 150;
+  if (!near(a.points[0], b.points[0])) return false;
+  if (!near(a.points[a.points.length - 1], b.points[b.points.length - 1])) return false;
+  const la = savedTracksLength([a]);
+  const lb = savedTracksLength([b]);
+  return Math.abs(la - lb) <= Math.max(50, Math.max(la, lb) * 0.02);
 }
 
 /** Total length of the saved traces, in metres. */
@@ -266,8 +287,11 @@ export class GpxElevation {
     const latPad = TRACE_REACH / 110000;
     const lonPad = TRACE_REACH / (110000 * Math.max(0.1, Math.cos((proj.lat0 * Math.PI) / 180)));
     for (const track of tracks) {
+      // A route saved without altitude never changes a slope.
+      const fixes = elevationPoints(track);
+      if (!fixes) continue;
       let inBox = false;
-      for (const point of track.points) {
+      for (const point of fixes) {
         if (
           Math.abs(point[0] - proj.lon0) <= lonPad &&
           Math.abs(point[1] - proj.lat0) <= latPad
@@ -277,7 +301,7 @@ export class GpxElevation {
         }
       }
       if (!inBox) continue;
-      const world = track.points.map((point) => proj.toWorld(point[0], point[1]));
+      const world = fixes.map((point) => proj.toWorld(point[0], point[1]));
       let minX = Infinity;
       let maxX = -Infinity;
       let minZ = Infinity;
@@ -301,16 +325,16 @@ export class GpxElevation {
       // follows the GPX datum without inheriting the DEM's 30 m noise.
       let bias: number[] | null = null;
       if (demAt) {
-        const raw: Array<number | null> = track.points.map((point) => {
+        const raw: Array<number | null> = fixes.map((point) => {
           const dem = demAt(point[0], point[1]);
           return dem !== null && Number.isFinite(dem) ? point[2] - dem : null;
         });
         const filled = fillBias(raw);
         if (filled) {
           const arc = [0];
-          for (let i = 1; i < track.points.length; i++) {
-            const a = track.points[i - 1];
-            const b = track.points[i];
+          for (let i = 1; i < fixes.length; i++) {
+            const a = fixes[i - 1];
+            const b = fixes[i];
             arc.push(arc[i - 1] + haversine({ lon: a[0], lat: a[1] }, { lon: b[0], lat: b[1] }));
           }
           bias = smoothBias(filled, arc, DATUM_SMOOTHING);
@@ -318,8 +342,8 @@ export class GpxElevation {
       }
 
       let previousWorld = world[0];
-      for (let i = 1; i < track.points.length; i++) {
-        const next = track.points[i];
+      for (let i = 1; i < fixes.length; i++) {
+        const next = fixes[i];
         const nextWorld = world[i];
         const dx = nextWorld.x - previousWorld.x;
         const dz = nextWorld.z - previousWorld.z;
@@ -337,7 +361,7 @@ export class GpxElevation {
             dx,
             dz,
             len2,
-            aEle: track.points[i - 1][2],
+            aEle: fixes[i - 1][2],
             bEle: next[2],
             bearing: bearingXZ(dx, dz),
           });

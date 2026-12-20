@@ -2,7 +2,16 @@
 // choice that makes the cyclist follow it.
 
 import { parseGpx, routeLength } from '../src/gpx';
-import { GpxElevation, trackWithElevation } from '../src/gpxelev';
+import {
+  elevationPoints,
+  GpxElevation,
+  MAX_SAVED_TRACKS,
+  rememberGpxTrack,
+  renameGpxTrack,
+  SavedGpxTrack,
+  trackFromRoute,
+  trackWithElevation,
+} from '../src/gpxelev';
 import { LocalProjection } from '../src/geo';
 import { RoadGraph } from '../src/graph';
 import { RouteGuide } from '../src/guide';
@@ -118,6 +127,85 @@ export function runRouteChecks(): void {
     refused = true;
   }
   if (!refused) throw new Error('GPX importé : un fichier sans trace doit être refusé');
+
+  // --- Saved GPX list -------------------------------------------------------
+  // Every route is kept in the list, even without altitude: it can be followed
+  // again, it only sets no slope.
+  const plain = trackFromRoute(route);
+  if (!plain || plain.points.length !== 2 || plain.points[0][2] !== null) {
+    throw new Error('liste GPX : un parcours sans altitude doit être gardé');
+  }
+  if (elevationPoints(plain) !== null) {
+    throw new Error('liste GPX : un parcours sans altitude ne doit imposer aucune pente');
+  }
+  if (new GpxElevation([plain], PROJ).size !== 0) {
+    throw new Error('liste GPX : une trace sans altitude a été lue par le moteur de pentes');
+  }
+  if (!elevationPoints(track) || elevationPoints(plain) !== null) {
+    throw new Error('liste GPX : altitudes perdues ou inventées');
+  }
+
+  // Two different tours from home that share a name stay side by side; the
+  // same file imported again replaces its copy.
+  const home = PROJ.toGeo(0, 0);
+  const farNorth = PROJ.toGeo(0, -150);
+  const farSouth = PROJ.toGeo(0, 200);
+  const tourA: SavedGpxTrack = {
+    name: 'Tour du bocage',
+    points: [
+      [home.lon, home.lat, null],
+      [farNorth.lon, farNorth.lat, null],
+    ],
+  };
+  const tourB: SavedGpxTrack = {
+    name: 'Tour du bocage',
+    points: [
+      [home.lon, home.lat, null],
+      [farSouth.lon, farSouth.lat, null],
+    ],
+  };
+  let list = rememberGpxTrack([], tourA);
+  list = rememberGpxTrack(list, tourB);
+  if (list.length !== 2) {
+    throw new Error('liste GPX : deux parcours différents de même nom ont été confondus');
+  }
+  list = rememberGpxTrack(list, { ...tourA, points: tourA.points.map((p) => [p[0], p[1], p[2]]) });
+  if (list.length !== 2) {
+    throw new Error('liste GPX : le même parcours réimporté a été doublé');
+  }
+  for (let i = 0; i < MAX_SAVED_TRACKS + 2; i++) {
+    const end = PROJ.toGeo(i * 400, i * 300);
+    const start = PROJ.toGeo(i * 400, i * 300 + 100);
+    list = rememberGpxTrack(list, {
+      name: `Boucle ${i}`,
+      points: [
+        [start.lon, start.lat, null],
+        [end.lon, end.lat, null],
+      ],
+    });
+  }
+  if (list.length !== MAX_SAVED_TRACKS) {
+    throw new Error(
+      `liste GPX : ${list.length} parcours gardés au lieu de ${MAX_SAVED_TRACKS} au maximum`,
+    );
+  }
+  if (list[0].name !== 'Boucle 2' || list[list.length - 1].name !== `Boucle ${MAX_SAVED_TRACKS + 1}`) {
+    throw new Error('liste GPX : les plus anciens ne laissent pas la place aux nouveaux');
+  }
+  // Renommer un parcours garde ses points et son rang ; un nom vide ne change rien.
+  const renamed = renameGpxTrack(list, 0, '  Ma boucle préférée  ');
+  if (renamed[0].name !== 'Ma boucle préférée' || renamed[1].name !== list[1].name) {
+    throw new Error('liste GPX : le renommage n’a pas touché le bon parcours');
+  }
+  if (renamed[0].points.length !== list[0].points.length) {
+    throw new Error('liste GPX : le renommage a perdu des points');
+  }
+  if (renameGpxTrack(list, 0, '   ')[0].name !== list[0].name) {
+    throw new Error('liste GPX : un nom vide a effacé le nom du parcours');
+  }
+  console.log(
+    `liste GPX : OK (${MAX_SAVED_TRACKS} parcours gardés, réimport remplacé, renommage gardé, parcours sans altitude suivis sans pente)`,
+  );
 
   // --- Junction choices -----------------------------------------------------
   const graph = tJunction();

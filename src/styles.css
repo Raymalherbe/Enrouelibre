@@ -1030,6 +1030,32 @@ button.mini {
   margin: 8px 0;
 }
 
+.route-row {
+  display: flex;
+  gap: 6px;
+}
+
+.route-row .route-item {
+  flex: 1;
+  min-width: 0;
+}
+
+.route-rename {
+  flex: none;
+  width: 44px;
+  min-height: 44px;
+  font-size: 16px;
+  color: var(--fg);
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid var(--panel-b);
+  border-radius: 12px;
+}
+
+.route-rename:active {
+  background: rgba(182, 242, 74, 0.18);
+  border-color: rgba(182, 242, 74, 0.6);
+}
+
 .route-item {
   width: 100%;
   min-height: 44px;

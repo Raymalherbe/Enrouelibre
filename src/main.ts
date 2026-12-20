@@ -19,14 +19,17 @@ import { ElevationService } from './elevation';
 import { haversine, LocalProjection } from './geo';
 import { GpxRoute, RideTrack, gpxFileName, parseGpx, routeLength, toGpx } from './gpx';
 import {
+  elevationPoints,
   GpxElevation,
-  SavedGpxTrack,
-  loadSavedGpxTracks,
+  MAX_SAVED_TRACKS,
   rememberGpxTrack,
-  saveGpxTracks,
+  renameGpxTrack,
+  sameRide,
+  SavedGpxTrack,
   savedTracksLength,
-  trackWithElevation,
+  trackFromRoute,
 } from './gpxelev';
+import { loadSavedGpxTracks, saveGpxTracks } from './gpxstore';
 import { DirectionOption, GraphEdge, GraphNode, RoadGraph } from './graph';
 import { RouteGuide, routeToWorld } from './guide';
 import { DESTINATION_ARRIVAL, planRoute, RoutePlan } from './itinerary';
@@ -267,15 +270,17 @@ function saveGpxOff(): void {
  * built-in col trace: the built-in traces now live with the app, so those
  * copies are dropped once and the store keeps only the rider's own imports.
  */
-function initialSavedGpxTracks(): SavedGpxTrack[] {
-  const stored = loadSavedGpxTracks();
+async function initialSavedGpxTracks(): Promise<SavedGpxTrack[]> {
+  const stored = await loadSavedGpxTracks();
   const kept = stored.filter((track) => !isBuiltinTrack(track));
-  if (kept.length !== stored.length) saveGpxTracks(kept);
+  if (kept.length !== stored.length) await saveGpxTracks(kept);
   return kept;
 }
 
 let gpxOff = readGpxOff();
-let savedGpxTracks: SavedGpxTrack[] = initialSavedGpxTracks();
+let savedGpxTracks: SavedGpxTrack[] = [];
+/** Resolves once the saved routes are read from the phone (IndexedDB). */
+let savedGpxReady: Promise<void> = Promise.resolve();
 let guide: RouteGuide | null = null;
 let guideEnded = false;
 let lastGuideWarning = 0;
@@ -412,7 +417,7 @@ function registerOfflineShell(): void {
   });
 }
 
-function boot(): void {
+async function boot(): Promise<void> {
   ui = new Ui({
     onStart: (center, radius, inverted) => {
       void startRide(center, radius, inverted);
@@ -533,6 +538,7 @@ function boot(): void {
     onRouteFile: (file) => void loadRouteFile(file),
     onColRoute: (file) => void loadBuiltinRoute(file),
     onSavedRoute: (index) => loadSavedRoute(index),
+    onRenameRoute: (index, name) => void renameSavedRoute(index, name),
     onClearRoute: () => clearRoute(),
     onClearGpxAlt: () => forgetSavedGpx(),
     onFullscreen: () => toggleFullscreen(),
@@ -590,6 +596,13 @@ function boot(): void {
     onWorkoutStop: () => stopWorkout(),
     onWorkoutErg: (on) => setErgMode(on),
   });
+
+  // Saved GPX routes live in IndexedDB: read them before the Parcours tab
+  // shows the list and before a ride can use their slopes.
+  savedGpxReady = initialSavedGpxTracks().then((tracks) => {
+    savedGpxTracks = tracks;
+  });
+  await savedGpxReady;
 
   registerOfflineShell();
   ui.showHud(false);
@@ -764,10 +777,12 @@ function savedGpxInfo(): string | null {
   if (BUILTIN_COL_TRACKS.length > 0) {
     parts.push(`Pentes GPX des ${BUILTIN_COL_TRACKS.length} cols intégrés actives`);
   }
-  if (savedGpxTracks.length > 0) {
-    const count = savedGpxTracks.length;
+  // Routes saved without altitude stay in the list but do not set any slope.
+  const withAlt = savedGpxTracks.filter((track) => elevationPoints(track) !== null);
+  if (withAlt.length > 0) {
+    const count = withAlt.length;
     parts.push(
-      `${count} parcours enregistré${count > 1 ? 's' : ''} (${formatKm(savedTracksLength(savedGpxTracks))} km)`,
+      `${count} parcours enregistré${count > 1 ? 's' : ''} (${formatKm(savedTracksLength(withAlt))} km)`,
     );
   }
   if (parts.length === 0) return null;
@@ -781,7 +796,7 @@ function canForgetGpx(): boolean {
 function forgetSavedGpx(): void {
   savedGpxTracks = [];
   gpxOff = true;
-  saveGpxTracks(savedGpxTracks);
+  void saveGpxTracks(savedGpxTracks);
   saveGpxOff();
   ui.setGpxAltInfo(savedGpxInfo(), canForgetGpx());
   ui.setSavedRoutes(savedRouteItems());
@@ -934,6 +949,7 @@ async function startRide(
   autoQuality.reset();
   applyEffectiveQuality();
   try {
+    await savedGpxReady;
     ui.setStartBusy('Routes OpenStreetMap…');
     ui.setStartProgress(0);
     tileLoader.resetClaims();
@@ -1923,7 +1939,7 @@ async function loadRouteText(xml: string): Promise<void> {
     routeFailed(error);
     return;
   }
-  applyRoute(parsed);
+  await applyRoute(parsed);
 }
 
 /** Load a GPX route kept on the device from the Parcours tab. */
@@ -1931,14 +1947,35 @@ function loadSavedRoute(index: number): void {
   const track = savedGpxTracks[index];
   if (!track) return;
   setRouteCols(null);
-  applyRoute(routeFromTrack(track), true);
+  void applyRoute(routeFromTrack(track), true);
+}
+
+/** Rename a saved GPX route and keep the new name on the phone. */
+async function renameSavedRoute(index: number, name: string): Promise<void> {
+  const track = savedGpxTracks[index];
+  if (!track) return;
+  const next = renameGpxTrack(savedGpxTracks, index, name);
+  const renamed = next[index];
+  if (!renamed || renamed.name === track.name) return;
+  savedGpxTracks = next;
+  // The loaded route takes the new name too, so the panel stays in step.
+  if (route && route.name === track.name) route = { ...route, name: renamed.name };
+  const stored = await saveGpxTracks(savedGpxTracks);
+  ui.setSavedRoutes(savedRouteItems());
+  ui.toast(
+    stored
+      ? `Parcours renommé : « ${renamed.name} »`
+      : 'Parcours renommé, mais non gardé : stockage indisponible.',
+    3000,
+  );
 }
 
 /**
  * Follow a loaded route: its first point is the departure and its altitudes
  * give the slopes of the roads it runs along, now and on the next rides.
+ * Every imported route stays in the GPX list, with or without altitude.
  */
-function applyRoute(parsed: GpxRoute, alreadySaved = false): void {
+async function applyRoute(parsed: GpxRoute, alreadySaved = false): Promise<void> {
   // One guidance at a time: a loaded GPX replaces the chosen destination.
   if (destination) clearDestination(true);
   route = parsed;
@@ -1950,23 +1987,36 @@ function applyRoute(parsed: GpxRoute, alreadySaved = false): void {
   const km = formatKm(routeLength(parsed.points));
   // Altitudes of the file replace the game's relief on the roads the GPX
   // follows, and stay saved for later rides without a GPX.
-  const track = trackWithElevation(parsed);
+  const track = trackFromRoute(parsed);
+  const hasAlt = track !== null && elevationPoints(track) !== null;
   let relief = ' Ce GPX n’a pas d’altitude : les pentes suivent le relief du jeu.';
   if (track) {
-    // Loading a GPX brings the GPX percentages back after they were forgotten.
-    gpxOff = false;
-    saveGpxOff();
+    if (hasAlt) {
+      // Loading a GPX with altitudes brings the GPX percentages back after
+      // they were forgotten.
+      gpxOff = false;
+      saveGpxOff();
+    }
     if (alreadySaved) {
-      relief = ' Altitudes du GPX enregistré utilisées pour les pentes.';
+      relief = hasAlt
+        ? ' Altitudes du GPX enregistré utilisées pour les pentes.'
+        : ' Parcours enregistré sans altitude : les pentes suivent le relief du jeu.';
     } else if (isBuiltinTrack(track)) {
       // Built-in col traces live with the app: no need to store a copy.
       relief = ' Altitudes du GPX utilisées pour les pentes.';
     } else {
+      const replaced = savedGpxTracks.some((saved) => sameRide(saved, track));
+      const overflow = !replaced && savedGpxTracks.length >= MAX_SAVED_TRACKS;
       savedGpxTracks = rememberGpxTrack(savedGpxTracks, track);
-      const stored = saveGpxTracks(savedGpxTracks);
-      relief = stored
-        ? ' Altitudes du GPX utilisées pour les pentes et gardées pour ces routes.'
-        : ' Altitudes du GPX utilisées pour les pentes (non gardées : stockage indisponible).';
+      const stored = await saveGpxTracks(savedGpxTracks);
+      const kept = stored
+        ? overflow
+          ? ` Seuls les ${MAX_SAVED_TRACKS} derniers GPX sont gardés : le plus ancien a été retiré.`
+          : ' Gardé dans la liste des GPX téléchargés.'
+        : ' Non gardé dans la liste : stockage indisponible.';
+      relief = (hasAlt
+        ? ' Altitudes du GPX utilisées pour les pentes.'
+        : ' Ce GPX n’a pas d’altitude : les pentes suivent le relief du jeu.') + kept;
     }
     ui.setGpxAltInfo(savedGpxInfo(), canForgetGpx());
     ui.setSavedRoutes(savedRouteItems());
@@ -1982,7 +2032,7 @@ function applyRoute(parsed: GpxRoute, alreadySaved = false): void {
     true,
   );
   ui.toast(
-    track
+    hasAlt
       ? `Parcours « ${parsed.name} » chargé · pentes du GPX utilisées`
       : `Parcours « ${parsed.name} » chargé`,
     3200,
@@ -3427,4 +3477,4 @@ function announceIntersection(options: DirectionOption[]): void {
   speak(`Intersection. ${label}, sur ${first.name}.`);
 }
 
-boot();
+void boot();
