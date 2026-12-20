@@ -71,9 +71,48 @@ export function runHedgeChecks(): void {
   if (JSON.stringify(again) !== JSON.stringify(near)) {
     throw new Error('haies : le feuillage change d’un calcul à l’autre');
   }
+  if (capped.capped !== true || near.capped !== false) {
+    throw new Error('haies : le plafond atteint n’est pas signalé');
+  }
+
+  // Coverage: with the normal budget (medium preset), the clumps must reach
+  // the edge of the radius ahead, both along a single road and in a bocage
+  // with a cross hedge every 50 m. Otherwise a hedge ahead stays a green
+  // block until the rider is past it.
+  const line = (len: number, z: number) => {
+    const pieces = [];
+    for (let x = -len; x < len; x += 72) {
+      const part = [];
+      for (let s = x; s <= x + 72.001; s += 3) part.push({ x: s, z });
+      pieces.push({ pts: part, style });
+    }
+    return pieces;
+  };
+  const radius = 450;
+  const road = [...line(radius + 100, -4.5), ...line(radius + 100, 4.5)];
+  const cross = [];
+  for (let x = -radius; x <= radius; x += 50) {
+    const part = [];
+    for (let z = -50; z <= 50; z += 3) part.push({ x, z });
+    cross.push({ pts: part, style });
+  }
+  for (const [name, pieces] of [
+    ['route', road],
+    ['bocage', [...road, ...cross]],
+  ] as const) {
+    const d = buildHedgeDetail(pieces, { x: 0, z: 0 }, radius, 1.05, ground, 20000, 99999);
+    let ahead = 0;
+    for (const c of d.clumps) if (c.x > 0) ahead = Math.max(ahead, c.x);
+    if (ahead < radius * 0.95) {
+      throw new Error(
+        `haies : ${name}, feuillage devant seulement jusqu’à ${ahead.toFixed(0)} m sur ${radius} m`,
+      );
+    }
+  }
 
   console.log(
     `haies : OK (${near.clumps.length} grappes et ${near.stems.length} tiges sur 99 m, ` +
-      'LOD au-delà du rayon, plafond respecté, placement déterministe)',
+      `LOD au-delà du rayon, rayon couvert devant en ${road.length} tronçons et en bocage, ` +
+      'plafond respecté, placement déterministe)',
   );
 }

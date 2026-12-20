@@ -414,6 +414,13 @@ export class DetailLayer {
   private hedgeDetailX = Number.POSITIVE_INFINITY;
   private hedgeDetailZ = Number.POSITIVE_INFINITY;
   private hedgeDetailDirty = true;
+  /**
+   * Distance to ride before the foliage is rebuilt around a new centre. Zero
+   * means the normal step (a share of the radius). In a very dense bocage the
+   * clump budget stops short of the radius, so the step shrinks and the edge
+   * is refreshed before it falls far behind the rider.
+   */
+  private hedgeDetailStep = 0;
   /** Animated ripples on every water surface: lakes, rivers and sea inlets. */
   private waterUniforms = { time: { value: 0 } };
   private waterTime = 0;
@@ -1129,7 +1136,8 @@ export class DetailLayer {
 
   private updateHedgeDetail(px: number, pz: number): void {
     const lod = this.hedgeLod();
-    const move = lod.radius * 0.4;
+    const step = lod.radius * 0.4;
+    const move = this.hedgeDetailStep > 0 ? this.hedgeDetailStep : step;
     if (
       !this.hedgeDetailDirty &&
       Math.hypot(px - this.hedgeDetailX, pz - this.hedgeDetailZ) < move
@@ -1137,6 +1145,7 @@ export class DetailLayer {
       return;
     }
     this.hedgeDetailDirty = false;
+    this.hedgeDetailStep = 0;
     this.hedgeDetailX = px;
     this.hedgeDetailZ = pz;
     this.clearHedgeDetail();
@@ -1162,6 +1171,9 @@ export class DetailLayer {
       Math.round(lod.maxClumps / 3),
     );
     if (detail.clumps.length === 0 && detail.stems.length === 0) return;
+    // Budget spent before the edge of the radius: rebuild sooner next time so
+    // the far hedges get their leaves before the rider reaches them.
+    if (detail.capped) this.hedgeDetailStep = Math.max(60, step * 0.4);
 
     const group = new THREE.Group();
     group.name = 'hedge-detail';

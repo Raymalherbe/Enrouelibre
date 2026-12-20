@@ -47,6 +47,8 @@ export interface HedgeStem {
 export interface HedgeDetail {
   clumps: LeafClump[];
   stems: HedgeStem[];
+  /** True when the clump budget ran out before the edge of the radius. */
+  capped: boolean;
 }
 
 /** The renderer holds three crumpled clump shapes (see details.ts). */
@@ -72,19 +74,20 @@ interface Band {
 }
 
 /**
- * Foliage density by distance. Right beside the rider the clumps overlap so no
- * flat wall shows between them; far away a broken silhouette is enough and the
- * prism carries the detail.
+ * Foliage density by distance, in metres (not as a share of the radius): the
+ * near hedges get the fine leaf cover, and the rest of the radius stays cheap
+ * enough that the clump budget reaches its edge. The bands used to spend the
+ * whole budget on the first hundred metres, so a hedge further ahead stayed a
+ * bare green volume until the rider was past it and the detail was rebuilt.
  */
-function bandAt(dist: number, radius: number, spacing: number): Band {
-  const t = dist / radius;
+function bandAt(dist: number, spacing: number): Band {
   // Beside the rider the clumps must be leaf-sized, not stone-sized; smaller
-  // clumps need more rows to cover the same section, so the near band gets
-  // seven rows where the far one is content with four.
-  if (t < 0.22) return { step: spacing * 0.3, grow: 0.52, rows: 7 };
-  if (t < 0.5) return { step: spacing * 0.55, grow: 0.72, rows: 5 };
-  if (t < 0.78) return { step: spacing * 1.1, grow: 1.5, rows: 6 };
-  return { step: spacing * 1.7, grow: 2.2, rows: 5 };
+  // clumps need more rows to cover the same section.
+  if (dist < 20) return { step: spacing * 0.34, grow: 0.58, rows: 7 };
+  if (dist < 60) return { step: spacing * 0.62, grow: 0.9, rows: 5 };
+  if (dist < 140) return { step: spacing * 1.0, grow: 1.3, rows: 4 };
+  if (dist < 280) return { step: spacing * 2.5, grow: 2.5, rows: 3 };
+  return { step: spacing * 4.0, grow: 3.1, rows: 2 };
 }
 
 /** Darker at the foot, lighter on the crown: a hedge lit from above. */
@@ -116,7 +119,7 @@ export function buildHedgeDetail(
 ): HedgeDetail {
   const clumps: LeafClump[] = [];
   const stems: HedgeStem[] = [];
-  if (radius <= 0 || spacing <= 0) return { clumps, stems };
+  if (radius <= 0 || spacing <= 0) return { clumps, stems, capped: false };
 
   // Closest pieces first: when a budget runs out it is the far hedges that go
   // back to the bare prism, not the one beside the rider.
@@ -151,7 +154,8 @@ export function buildHedgeDetail(
       const nz = tx;
       const midX = (a.x + b.x) / 2;
       const midZ = (a.z + b.z) / 2;
-      const band = bandAt(Math.hypot(midX - center.x, midZ - center.z), radius, spacing);
+      const midDist = Math.hypot(midX - center.x, midZ - center.z);
+      const band = bandAt(midDist, spacing);
       const steps = Math.max(1, Math.floor(len / band.step));
       const step = len / steps;
 
@@ -262,7 +266,9 @@ export function buildHedgeDetail(
         // air above the flank. Each tuft has a short woody twig under it, so a
         // cluster of leaves always grows out of a branch.
         const crownGrow = Math.max(0.6, grow * 0.9);
-        const crownTufts = 2 + (hash(x + 8.2, z - 1.9) > 0.5 ? 1 : 0);
+        // Far away one crown tuft per station is enough and saves the budget.
+        const crownTufts =
+          midDist < 140 ? 2 + (hash(x + 8.2, z - 1.9) > 0.5 ? 1 : 0) : 1;
         for (let c = 0; c < crownTufts; c++) {
           if (clumps.length >= maxClumps) break;
           const ht = hash(x - 4.2 + c * 6.1, z + 6.7 + c * 3.3);
@@ -336,6 +342,6 @@ export function buildHedgeDetail(
 
   }
 
-  return { clumps, stems };
+  return { clumps, stems, capped: clumps.length >= maxClumps };
 }
 
