@@ -31,6 +31,13 @@ import {
   trackFromRoute,
 } from './gpxelev';
 import { loadSavedGpxTracks, saveGpxTracks } from './gpxstore';
+import {
+  clearSavedRide,
+  readSavedRide,
+  SavedRide,
+  SavedRideWorkout,
+  writeSavedRide,
+} from './ridestore';
 import { DirectionOption, GraphEdge, GraphNode, RoadGraph } from './graph';
 import { RouteGuide, routeToWorld } from './guide';
 import { DESTINATION_ARRIVAL, planRoute, RoutePlan } from './itinerary';
@@ -419,6 +426,9 @@ let workoutLogDuration = 0;
 let workoutLogBlocks = 0;
 /** The map drawn on the summary of the last ride. */
 let summaryMap: MapView | null = null;
+/** The ride left aside, kept on the phone so the home screen can resume it. */
+let savedRide: SavedRide | null = null;
+let lastRideSave = 0;
 
 // Bocage read from aerial photos: opt-in, off by default, kept once chosen.
 let bocageEnabled = savedSettings.bocage === true;
@@ -462,6 +472,7 @@ async function boot(): Promise<void> {
     onStart: (center, radius, inverted) => {
       void startRide(center, radius, inverted);
     },
+    onResumeRide: () => void resumeSavedRide(),
     onSearch: (query) => {
       ui.setStartBusy('Recherche du lieu…');
       searchPlace(query)
@@ -644,6 +655,9 @@ async function boot(): Promise<void> {
     savedGpxTracks = tracks;
   });
   await savedGpxReady;
+  // A ride left in the middle comes back as a « Reprendre la balade » button.
+  savedRide = await readSavedRide();
+  ui.setResumeRide(savedRide ? resumeLabel(savedRide) : null);
 
   registerOfflineShell();
   ui.showHud(false);
@@ -759,10 +773,15 @@ async function boot(): Promise<void> {
 
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible') void keepAwake();
-    // A hidden page stops the ride loop: cut the freewheel instead of leaving
-    // its whirr playing behind another app.
-    else freewheel.silence();
+    else {
+      // A hidden page stops the ride loop: cut the freewheel instead of leaving
+      // its whirr playing behind another app. Android Chrome may close the tab
+      // here: keep the ride on the phone now.
+      freewheel.silence();
+      persistRideNow();
+    }
   });
+  window.addEventListener('pagehide', () => persistRideNow());
   // Browsers only allow sound after a gesture: the first tap starts the audio.
   window.addEventListener('pointerdown', () => freewheel.unlock(), { once: true });
   void keepAwake();
@@ -992,6 +1011,7 @@ async function startRide(
   center: { lon: number; lat: number },
   radius: number,
   inverted: boolean,
+  restore: SavedRide | null = null,
 ): Promise<void> {
   if (loading) return;
   loading = true;
@@ -1040,29 +1060,64 @@ async function startRide(
     region = { lon: center.lon, lat: center.lat, radius: data.radius };
     tilePrefetchAnchor = null;
     lastTilePrefetch = 0;
-    physics.reset();
+    rideTrack.clear();
+    if (restore) {
+      // Resume the saved ride: its counters, its trace and its position.
+      physics.restore(restore.physics);
+      for (const point of restore.track) rideTrack.points.push({ ...point });
+    } else {
+      physics.reset();
+    }
     physics.running = true;
     ui.setPower(physics.power);
     ui.setTargetMode(physics.targetMode);
     ui.setGear(physics.gear, physics.gearCount);
     ui.setRunning(true);
-    rideTrack.clear();
 
-    const edge = graph!.edge(nearest.edgeId);
-    let startDir: 1 | -1 = inverted ? -1 : 1;
-    let startS = inverted ? edge.length - nearest.s : nearest.s;
-    if (destination) {
-      // The guided ride leaves in the direction of the itinerary, whatever the
-      // sense checkbox says: the route decides which way is shorter.
-      const best = destinationStart(nearest.edgeId, nearest.s);
-      if (best) {
-        startDir = best.dir;
-        startS = best.dir === 1 ? best.sFromA : edge.length - best.sFromA;
+    if (restore) {
+      // Clean guidance first, then the one of the saved ride.
+      if (destination) clearDestination(true);
+      dropGpxRoute();
+      if (restore.route) {
+        route = {
+          name: restore.route.name,
+          points: restore.route.points.map((point) => ({ ...point })),
+        };
+        guideEnded = false;
+        const km = formatKm(routeLength(route.points));
+        ui.setRouteInfo(
+          `« ${route.name} » · ${km} km · ${route.points.length} points. Reprise du parcours ; ` +
+            'les carrefours sont pris automatiquement.',
+        );
+        pickerMap?.showRoute(route.points.map((point) => [point.lon, point.lat]), true);
       }
+      if (restore.destination) {
+        destination = { ...restore.destination };
+        destinationArrived = false;
+        ui.setDestination(destination.lon, destination.lat, destination.label);
+        pickerMap?.setDestination(destination.lon, destination.lat);
+      }
+      const target = proj!.toWorld(restore.lon, restore.lat);
+      const where = graph!.resumeOnNearest(target, restore.bearing);
+      if (!where) throw new Error('Impossible de retrouver la route de la balade.');
+      attachRide(where.edgeId, where.s, where.dir);
+    } else {
+      const edge = graph!.edge(nearest.edgeId);
+      let startDir: 1 | -1 = inverted ? -1 : 1;
+      let startS = inverted ? edge.length - nearest.s : nearest.s;
+      if (destination) {
+        // The guided ride leaves in the direction of the itinerary, whatever the
+        // sense checkbox says: the route decides which way is shorter.
+        const best = destinationStart(nearest.edgeId, nearest.s);
+        if (best) {
+          startDir = best.dir;
+          startS = best.dir === 1 ? best.sFromA : edge.length - best.sFromA;
+        }
+      }
+      destinationArrived = false;
+      ui.setGuideRemaining(null);
+      attachRide(nearest.edgeId, startS, startDir);
     }
-    destinationArrived = false;
-    ui.setGuideRemaining(null);
-    attachRide(nearest.edgeId, startS, startDir);
     // The rider chosen on the start screen takes his bike now, not while the
     // sliders were moving behind the start panel.
     if (riderGeometryStale) {
@@ -1080,9 +1135,23 @@ async function startRide(
     // The screen lock is asked again here: it may have been refused at boot or
     // dropped while the start screen was in the background.
     void keepAwake();
-    ui.toast(`${data.roads.length} routes réelles chargées · ${data.source}`);
-    // The session picked in the calendar starts with the ride.
-    if (pendingWorkout) startWorkout(pendingWorkout);
+    if (restore) {
+      ui.toast(
+        `Balade reprise · ${formatKm(physics.distance)} km et ${clock(physics.time)} au compteur`,
+        3600,
+      );
+      restoreWorkout(restore.workout);
+      savedRide = restore;
+    } else {
+      ui.toast(`${data.roads.length} routes réelles chargées · ${data.source}`);
+      // A new ride replaces the one left aside; it is saved again while riding.
+      savedRide = null;
+      ui.setResumeRide(null);
+      void clearSavedRide();
+      // The session picked in the calendar starts with the ride.
+      if (pendingWorkout) startWorkout(pendingWorkout);
+    }
+    lastRideSave = performance.now();
     // Voice: the imported track and its length are announced right at the start.
     if (route && guideSpeechAllowed()) {
       speak(
@@ -1468,6 +1537,13 @@ function loop(): void {
 
   const now = performance.now();
 
+  // Keep the ride on the phone while it rolls: a quit or a closed tab can
+  // continue it from the home screen.
+  if (started && !loading && now - lastRideSave > 5000) {
+    lastRideSave = now;
+    persistRideNow();
+  }
+
   if (now - lastUiPaint > 90) {
     lastUiPaint = now;
     ui.updateTelemetry(telemetry);
@@ -1486,6 +1562,8 @@ function loop(): void {
   workoutRunner?.update(dt);
   logWorkout(dt);
   if (workoutRunner?.finished) {
+    // The session is over; the ride goes on freely. The summary, with the map
+    // of the route, opens when the rider leaves the ride.
     workoutRunner = null;
     lastWorkoutPower = -1;
     ui.showWorkout(false);
@@ -2979,6 +3057,89 @@ function workoutSummary(): SummaryWorkout | null {
   };
 }
 
+/** Distance and time of a saved ride, shown on the « Reprendre » button. */
+function resumeLabel(ride: SavedRide): string {
+  return `${formatKm(ride.physics.distance)} km · ${clock(ride.physics.time)}`;
+}
+
+/** Snapshot of the ride in progress, or null when no ride is running. */
+function captureRide(): SavedRide | null {
+  if (!started || !proj || !ride) return null;
+  const pose = ride.pose;
+  const geo = proj.toGeo(pose.x, pose.z);
+  const runner = workoutRunner && !workoutRunner.finished ? workoutRunner : null;
+  const state = runner?.snapshot();
+  return {
+    version: 1,
+    savedAt: Date.now(),
+    lon: geo.lon,
+    lat: geo.lat,
+    bearing: pose.bearing,
+    radius: region.radius,
+    physics: physics.snapshot(),
+    track: rideTrack.points.map((point) => ({ ...point })),
+    workout: {
+      workout: runner ? runner.workout : null,
+      index: state?.index ?? -1,
+      remaining: state?.remaining ?? 0,
+      log: workoutLog.map((entry) => ({ ...entry })),
+      name: workoutLogName,
+      duration: workoutLogDuration,
+      blocks: workoutLogBlocks,
+      pending: pendingWorkout,
+    },
+    destination: destination ? { ...destination } : null,
+    route: route ? { name: route.name, points: route.points.map((point) => ({ ...point })) } : null,
+  };
+}
+
+/** Save the current ride on the phone; does nothing outside a ride. */
+function persistRideNow(): void {
+  if (!started) return;
+  const snapshot = captureRide();
+  if (!snapshot) return;
+  savedRide = snapshot;
+  void writeSavedRide(snapshot);
+}
+
+/** The home button « Reprendre la balade »: load the saved ride again. */
+async function resumeSavedRide(): Promise<void> {
+  if (loading || started) return;
+  const data = savedRide ?? (await readSavedRide());
+  if (!data) {
+    savedRide = null;
+    ui.setResumeRide(null);
+    ui.toast('Aucune balade à reprendre.');
+    return;
+  }
+  savedRide = data;
+  await startRide({ lon: data.lon, lat: data.lat }, data.radius, false, data);
+}
+
+/** Put the session of a resumed ride back where it stopped, without a new toast. */
+function restoreWorkout(saved: SavedRideWorkout): void {
+  workoutLog = saved.log.map((entry) => ({ ...entry }));
+  workoutLogName = saved.name;
+  workoutLogDuration = saved.duration;
+  workoutLogBlocks = saved.blocks;
+  pendingWorkout = saved.pending;
+  lastWorkoutPower = -1;
+  workoutRunner?.stop();
+  workoutRunner = null;
+  ui.showWorkout(false);
+  if (!saved.workout) return;
+  const workout = saved.workout;
+  workoutRunner = new WorkoutRunner(workout, physics, {
+    announce: (text) => {
+      if (voiceEnabled) speak(text);
+    },
+  });
+  workoutRunner.erg = ergMode;
+  workoutRunner.restore(saved.index, saved.remaining);
+  ui.showWorkout(true);
+  paintWorkout();
+}
+
 /** The stop button of the HUD: the ride pauses, and the sheet asks what next. */
 function pauseRide(): void {
   if (!started) return;
@@ -3097,6 +3258,14 @@ function downloadFit(): void {
 }
 
 function quitRide(): void {
+  // Leaving the ride keeps it aside: the home screen offers « Reprendre ».
+  if (started) {
+    const snapshot = captureRide();
+    if (snapshot) {
+      savedRide = snapshot;
+      void writeSavedRide(snapshot);
+    }
+  }
   freewheel.silence();
   ui.showPause(false);
   ui.showSummary(null);
@@ -3124,6 +3293,7 @@ function quitRide(): void {
   ui.showHud(false);
   ui.showStart(true);
   ui.setStartBusy(null);
+  ui.setResumeRide(savedRide ? resumeLabel(savedRide) : null);
 }
 
 async function connectTrainer(): Promise<void> {

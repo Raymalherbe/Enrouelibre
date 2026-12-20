@@ -64,6 +64,33 @@ export function cadenceDrivesRide(
   return !trainerLive && sensorRpm !== null && workoutPower === null;
 }
 
+/** Plain numbers of a ride in progress, kept on the phone to resume it. */
+export interface RidePhysicsSnapshot {
+  power: number;
+  targetSpeedKmh: number;
+  targetMode: boolean;
+  gradeOverride: number;
+  speed: number;
+  distance: number;
+  time: number;
+  elevationGain: number;
+  cadence: number;
+  altitude: number;
+  grade: number;
+  avgSpeed: number;
+  avgPower: number;
+  avgCadence: number;
+  avgGrade: number;
+  avgAltitude: number;
+  maxSpeed: number;
+  maxPower: number;
+  maxCadence: number;
+  sampled: number;
+  gearIndex: number;
+  cadenceSmooth: number;
+  powerSmooth: number;
+}
+
 export class RidePhysics {
   power = 160;
   targetSpeedKmh = 25;
@@ -121,6 +148,65 @@ export class RidePhysics {
     if (this.powerFromHardware) return this.power <= 0;
     if (this.cadenceSource !== null) return this.cadenceSource < 1;
     return this.power <= 0;
+  }
+
+  /** Everything needed to continue the ride after a reload or a quit. */
+  snapshot(): RidePhysicsSnapshot {
+    return {
+      power: this.power,
+      targetSpeedKmh: this.targetSpeedKmh,
+      targetMode: this.targetMode,
+      gradeOverride: this.gradeOverride,
+      speed: this.speed,
+      distance: this.distance,
+      time: this.time,
+      elevationGain: this.elevationGain,
+      cadence: this.cadence,
+      altitude: this.altitude,
+      grade: this.grade,
+      avgSpeed: this.avgSpeed,
+      avgPower: this.avgPower,
+      avgCadence: this.avgCadence,
+      avgGrade: this.avgGrade,
+      avgAltitude: this.avgAltitude,
+      maxSpeed: this.maxSpeed,
+      maxPower: this.maxPower,
+      maxCadence: this.maxCadence,
+      sampled: this.sampled,
+      gearIndex: this.gearIndex,
+      cadenceSmooth: this.cadenceSmooth,
+      powerSmooth: this.powerSmooth,
+    };
+  }
+
+  /** Put the ride back where the snapshot left it; bad numbers keep defaults. */
+  restore(snapshot: RidePhysicsSnapshot): void {
+    this.reset();
+    const num = (value: unknown, fallback: number): number =>
+      typeof value === 'number' && Number.isFinite(value) ? value : fallback;
+    this.power = clamp(num(snapshot.power, 160), 0, 2000);
+    this.targetSpeedKmh = clamp(num(snapshot.targetSpeedKmh, 25), 0, 120);
+    this.targetMode = snapshot.targetMode === true;
+    this.gradeOverride = clamp(num(snapshot.gradeOverride, 0), -25, 25);
+    this.speed = clamp(num(snapshot.speed, 0), 0, 22);
+    this.distance = Math.max(0, num(snapshot.distance, 0));
+    this.time = Math.max(0, num(snapshot.time, 0));
+    this.elevationGain = Math.max(0, num(snapshot.elevationGain, 0));
+    this.cadence = Math.max(0, num(snapshot.cadence, 0));
+    this.altitude = num(snapshot.altitude, 0);
+    this.grade = num(snapshot.grade, 0);
+    this.avgSpeed = Math.max(0, num(snapshot.avgSpeed, 0));
+    this.avgPower = Math.max(0, num(snapshot.avgPower, 0));
+    this.avgCadence = Math.max(0, num(snapshot.avgCadence, 0));
+    this.avgGrade = num(snapshot.avgGrade, 0);
+    this.avgAltitude = num(snapshot.avgAltitude, 0);
+    this.maxSpeed = Math.max(0, num(snapshot.maxSpeed, 0));
+    this.maxPower = Math.max(0, num(snapshot.maxPower, 0));
+    this.maxCadence = Math.max(0, num(snapshot.maxCadence, 0));
+    this.sampled = Math.max(0, num(snapshot.sampled, 0));
+    this.gearIndex = Math.round(clamp(num(snapshot.gearIndex, DEFAULT_GEAR), 0, GEAR_RATIOS.length - 1));
+    this.cadenceSmooth = Math.max(0, num(snapshot.cadenceSmooth, 0));
+    this.powerSmooth = num(snapshot.powerSmooth, this.power);
   }
 
   reset(): void {

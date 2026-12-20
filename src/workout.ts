@@ -305,6 +305,29 @@ export class WorkoutRunner {
     this.begin(0);
   }
 
+  /** Block and time left, kept on the phone to resume the session as it was. */
+  snapshot(): { index: number; remaining: number } {
+    return { index: this.index, remaining: this.remaining };
+  }
+
+  /** Resume at the saved block without announcing it again. */
+  restore(index: number, remaining: number): void {
+    const step = this.workout.steps[index];
+    if (!step) {
+      this.start();
+      return;
+    }
+    this.active = true;
+    this.finished = false;
+    this.index = index;
+    this.remaining = Number.isFinite(remaining)
+      ? clamp(remaining, 0.1, step.duration)
+      : step.duration;
+    this.warned = true;
+    this.counted = 4;
+    this.applyTarget();
+  }
+
   stop(): void {
     this.active = false;
   }

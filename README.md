@@ -216,6 +216,9 @@ séance, le mode « vitesse imposée » est désactivé : c'est la puissance du 
 qui commande la résistance (et, sur un home trainer FTMS, la cible ERG). Un
 bouton **⏭** passe immédiatement au bloc suivant, et termine la séance sur le
 dernier bloc ; le bloc écourté reste marqué comme incomplet dans le résumé.
+Quand la séance est finie, la balade continue librement ; c'est en quittant la
+balade (bouton ■ puis **Quitter la balade**) que le **résumé de la sortie**
+s'affiche, avec la **carte du parcours effectué** et le détail des blocs.
 Le **mode ERG** est allumé par défaut : la puissance cible du bloc tient la
 résistance. Il se choisit avant de partir dans la fenêtre **« Avant de
 partir »** dès qu'une séance est chargée depuis le calendrier (Activé /
@@ -284,6 +287,15 @@ les statistiques (durée, distance, D+, vitesses, puissances et cadences
 moyennes et maximales, pente et altitude moyennes) et, si une séance était
 chargée, le **détail bloc par bloc** : ce qui était demandé, le temps réellement
 roulé et la puissance moyenne de chaque bloc, coché quand il est allé au bout.
+Fermer ce résumé quitte la balade, mais **elle n'est pas perdue** : l'écran
+d'accueil affiche un bouton **« Reprendre la balade »** (distance et durée
+restantes au compteur). Un toucher recharge la route au même endroit et remet
+le chrono, la trace, le parcours ou la destination et la séance en cours au bloc
+près. La balade en cours est **gardée sur le téléphone** toutes les 5 secondes
+et dès que la page passe en arrière-plan : si Android Chrome ferme l'onglet,
+le bouton **Reprendre la balade** revient à l'ouverture suivante. Démarrer une
+nouvelle balade remplace celle qui était mise de côté.
+
 Deux boutons écrivent la **séance virtuelle « Enrouelibre séance virtuelle »**,
 avec la trace, l'altitude, la cadence et les watts point par point :
 

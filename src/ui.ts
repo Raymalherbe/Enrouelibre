@@ -213,6 +213,8 @@ export interface WorkoutView {
 
 export interface UiHandlers {
   onStart(center: { lon: number; lat: number }, radius: number, inverted: boolean): void;
+  /** Continue the ride left aside on the phone. */
+  onResumeRide(): void;
   onSearch(query: string): void;
   onPickPlace(hit: PlaceHit): void;
   /** Search and choose the destination the ride is guided to. */
@@ -336,6 +338,7 @@ export class Ui {
   private bootPercent = must('boot-percent');
   private pickInfo = must('pick-info');
   private btnStart = must<HTMLButtonElement>('btn-start');
+  private btnResumeRide = must<HTMLButtonElement>('btn-resume-ride');
   private searchInput = must<HTMLInputElement>('search-input');
   private searchResults = must('search-results');
   private destInput = must<HTMLInputElement>('dest-input');
@@ -599,6 +602,7 @@ export class Ui {
     this.btnStart.addEventListener('click', () => {
       if (this.pick) this.openPreride();
     });
+    this.btnResumeRide.addEventListener('click', () => this.handlers.onResumeRide());
 
     const submitSearch = () => {
       const q = this.searchInput.value.trim();
@@ -830,6 +834,14 @@ export class Ui {
 
   showStart(visible: boolean): void {
     this.start.classList.toggle('hidden', !visible);
+  }
+
+  /** Show « Reprendre la balade » with the distance and time of the ride left aside. */
+  setResumeRide(label: string | null): void {
+    this.btnResumeRide.classList.toggle('hidden', label === null);
+    this.btnResumeRide.textContent = label
+      ? `Reprendre la balade (${label})`
+      : 'Reprendre la balade';
   }
 
   showHud(visible: boolean): void {
