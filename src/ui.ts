@@ -177,12 +177,13 @@ const SETTINGS_TEMPLATE = `
     distance d'affichage. Choisir une qualité ou décocher cette case remet le réglage choisi.
   </p>
   <label class="chk">
-    <input data-set="bocage" type="checkbox" /> Bocage photo (IGN) — haies lues sur
-    l'orthophoto
+    <input data-set="bocage" type="checkbox" /> Bocage photo — haies lues sur les photos
+    aériennes
   </label>
   <p class="hint" data-val="bocage">
     Désactivé. OSM reste prioritaire : rien n'est ajouté là où une haie, un mur ou une
-    clôture est déjà cartographié. © IGN BD ORTHO®.
+    clôture est déjà cartographié. France, Suisse, Pays-Bas, Espagne, Autriche : © IGN,
+    swisstopo, PDOK, IGN España, basemap.at.
   </p>
   <label class="chk"><input data-set="voice" type="checkbox" /> Consignes vocales</label>
   <p class="hint">

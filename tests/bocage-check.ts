@@ -9,6 +9,7 @@
 
 import {
   BOCAGE_TILE_SIZE,
+  hedgeSourceAt,
   isHedgePixel,
   mercatorPixel,
   metresPerPixel,
@@ -205,8 +206,38 @@ export async function runBocageChecks(): Promise<void> {
   });
   check(aborted.aborted, 'une lecture annulée continue quand même');
 
+  // --- Imagery sources by country ------------------------------------------
+  // France, then four neighbours with their own open aerial photos, and
+  // nothing outside: the scan must pick the right service or stay on OSM.
+  const cases: Array<[string, number, number, string | null, string]> = [
+    ['France', 49.47, -1.52, 'fr', 'data.geopf.fr'],
+    ['Suisse', 46.52, 6.63, 'ch', 'wmts.geo.admin.ch'],
+    ['Pays-Bas', 52.09, 5.12, 'nl', 'service.pdok.nl'],
+    ['Espagne', 40.42, -3.7, 'es', 'www.ign.es'],
+    ['Autriche', 48.21, 16.37, 'at', 'mapsneu.wien.gv.at'],
+    ['Hors zone', 40.71, -74.01, null, ''],
+  ];
+  for (const [place, lat, lon, id, host] of cases) {
+    const source = hedgeSourceAt(lat, lon);
+    check((source?.id ?? null) === id, `${place} : source « ${source?.id ?? 'aucune'} » au lieu de « ${id ?? 'aucune'} »`);
+    if (source && host) {
+      const url = source.tileUrl(1000, 1000);
+      check(url.startsWith('https://' + host), `${place} : adresse de tuile inattendue (${url.slice(0, 40)})`);
+      check(source.attribution.length > 0, `${place} : attribution manquante`);
+      const mpp = metresPerPixel(lat, source.zoom);
+      check(mpp > 0.3 && mpp < 1, `${place} : résolution ${mpp.toFixed(2)} m/pixel hors cible`);
+    }
+  }
+  // A scan on another source grid still runs in Web-Mercator pixels.
+  const sourceZoom = hedgeSourceAt(46.52, 6.63)!.zoom;
+  check(
+    Math.abs(metresPerPixel(46.52, sourceZoom) - (156543.03392804097 * Math.cos((46.52 * Math.PI) / 180)) / 2 ** sourceZoom) < 1e-9,
+    'bocage : résolution au zoom de la source mal calculée',
+  );
+
   console.log(
     `bocage : OK (${clean.ways.length} tronçons, ${clean.metres.toFixed(0)} m de haie, ` +
-      `accotement ombragé ignoré, ${missing.missingTiles} tuiles absentes tolérées, OSM prioritaire)`,
+      `accotement ombragé ignoré, ${missing.missingTiles} tuiles absentes tolérées, OSM prioritaire, ` +
+      'sources France/Suisse/Pays-Bas/Espagne/Autriche)',
   );
 }

@@ -61,9 +61,11 @@ Les onglets **Parcours**, **Paramètres** et **Personnalisation** complètent l'
   n'impose aucune pente. Les **vingt derniers** GPX sont gardés.
 
 - **Paramètres** : les mêmes réglages que le panneau ⚙ de la balade (qualité
-graphique, caméra recul / hauteur / angle / champ de vision, ombres, bocage photo
-IGN, connexion home trainer), sans le téléchargement GPX. Les deux panneaux
+graphique, caméra recul / hauteur / angle / champ de vision, ombres, bocage photo,
+connexion home trainer), sans le téléchargement GPX. Les deux panneaux
 partagent les mêmes valeurs : bouger un curseur ici le bouge aussi en balade.
+La qualité graphique, les ombres et la case bocage photo sont **gardées sur
+l'appareil** : elles reviennent à l'ouverture suivante.
 L'onglet de l'accueil porte aussi la case **Consignes vocales** : c'est là qu'on
 active le son avant de partir, sans chercher le 🔈 en roulant, et le choix est
 **gardé sur l'appareil** comme le profil — inutile de le réactiver à chaque
@@ -197,7 +199,7 @@ En arrivant à 60 % du rayon, la zone suivante est automatiquement rechargée
 | Carte | panneau MapLibre synchronisé, repliable |
 | Glisser un doigt | fait le tour du cycliste (à gauche / à droite) ; vers le haut monte la caméra, vers le bas la descend, en continu et dans tous les sens : le doigt n'est arrêté par aucun mur. La caméra descend jusqu'à la roue, et remonte jusqu'à la vue plongeante. En **vue guidon**, le même glissement vertical lève le regard vers le ciel ou le baisse vers la route devant la roue. La caméra vise loin devant, si bien que le cycliste occupe le bas de l'image et que la route reste visible. Un seul glissement d'un bord à l'autre suffit pour passer derrière lui à devant lui. Un tap reste un tap : les panneaux de direction se touchent toujours. |
 | Pincement | deux doigts sur la vue 3D : les écarter rapproche la caméra du cycliste (les serrer l'éloigne), les tourner fait aussi le tour du cycliste. Le pincement garde le cycliste en vue, derrière comme devant. Au plus près, la caméra se décale sur la gauche pour laisser voir la route devant lui. Au plus près, un pincement qui continue d'écarter les doigts passe à la **vue guidon** ; un pincement qui les rapproche la quitte. Le bouton 🚲 fait la même chose. Dans cette vue, le nom de la rue est masqué. La caméra est **fixée au guidon** : quand le vélo vire, elle s'incline avec lui et l'horizon bascule ; dans une montée, elle se lève avec le cintre. Les deux doigts qui montent ensemble **lèvent la caméra**, ceux qui descendent la baissent : c'est le réglage « hauteur », sans ouvrir les réglages. |
-| ⚙ | qualité graphique, caméra (recul / hauteur / angle / FOV), ombres, bocage photo IGN, consignes vocales, téléchargement GPX, home trainer |
+| ⚙ | qualité graphique, caméra (recul / hauteur / angle / FOV), ombres, bocage photo, consignes vocales, téléchargement GPX, home trainer |
 | Séance chargée | panneau sous les stats : nom, bloc en cours, puissance cible, temps restant, bloc suivant ; bouton **ERG** pour garder ou retirer le mode ERG ; ✕ retire l'entraînement. Le mode ERG se choisit aussi dans « Avant de partir » avant de démarrer |
 | Profil cycliste | le poids entre dans la masse du modèle physique (cycliste + vélo + équipement) et dans l'épaisseur du corps, la taille dans ses proportions et dans la hauteur de selle, la hauteur de jante et les couleurs dans le modèle 3D ; le casque et le maillot téléchargés remplacent ceux qui sont dessinés |
 | 🔈 | consignes vocales (annonce l'intersection, la direction par défaut, la direction du panneau touché, les blocs d'entraînement et, au départ d'un parcours GPX, sa distance totale) |
@@ -333,9 +335,13 @@ la balade ou quand la page passe en arrière-plan.
   tronçon est repoussé hors de la chaussée à partir de la largeur réelle de la route :
   un mur tracé sur l'axe ne traverse jamais la voie du cycliste. Les portails et
   barrières ponctuelles (`gate`, `bollard`…) sont ignorés.
-- **Bocage photo IGN** (case « Bocage photo (IGN) » dans ⚙, **désactivée par défaut**) :
-  l'orthophoto IGN BD ORTHO (z18, ~0,4 m/pixel, sans clé, CORS ouvert, France entière)
-  est lue le long des routes chargées, à 500 m autour du cycliste et à nouveau tous les
+- **Bocage photo** (case « Bocage photo » dans ⚙, **désactivée par défaut**, choix
+  gardé sur l'appareil pour la session suivante) : les photos aériennes ouvertes du
+  pays sont lues en z18 (~0,5 à 0,8 m/pixel, sans clé, CORS ouvert) : IGN BD ORTHO en
+  France, swisstopo en Suisse, PDOK aux Pays-Bas, PNOA en Espagne, basemap.at en
+  Autriche. Le service est choisi selon la position ; ailleurs, un message dit
+  qu'aucune photo n'est disponible et OSM reste seul. Les tuiles sont lues le long des
+  routes chargées, à 500 m autour du cycliste et à nouveau tous les
   350 m parcourus (premier cercle de 250 m, affiché en premier). Une bande verte à texture, plus sombre qu'une prairie ensoleillée et
   à moins de 9,5 m de l'axe, devient une haie (≥ 10 m, hauteur 1,8 m) rendue par le même
   code que les haies OSM. **OSM reste prioritaire** : aucun point n'est analysé à moins de
@@ -455,14 +461,15 @@ garde son propre niveau au lieu de monter sur le tablier.
   les portails et barrières ponctuelles restent des trous dans un mur. Un `barrier=*`
   posé sur l'axe d'une route est décalé au bas-côté (il peut donc s'écarter de la
   position OSM). Tout dépend de ce qui est cartographié : une rue sans `barrier=*` ni
-  `natural=tree_row` reste nue, sauf si le calque « Bocage photo (IGN) » est activé.
+  `natural=tree_row` reste nue, sauf si le calque « Bocage photo » est activé.
 - **Bocage photo : approximatif et à valider sur le terrain** : la détection lit une
-  seule prise de vue (l'IGN la renouvelle tous les 2 à 5 ans), pose des haies de 1,8 m
+  seule prise de vue (renouvelée tous les 2 à 5 ans), pose des haies de 1,8 m
   sans distinguer un roncier d'une haie taillée, peut manquer une haie basse et
   confondre un fossé très vert ou la lisière d'un bois avec une haie. Une ombre tombant
   sur l'accotement n'est pas prise pour la haie (le gris neutre est rejeté), mais une
-  ombre de talus reste possible. Licence ouverte IGN : l'imagerie est limitée à la
-  France, ailleurs les tuiles manquent et le calque reste vide.
+  ombre de talus reste possible. Les seuils de couleur sont réglés sur les photos
+  françaises : ailleurs la détection peut être moins juste, et les pays non couverts
+  (France, Suisse, Pays-Bas, Espagne, Autriche seulement) restent sans calque photo.
 - **Parcours GPX : il faut que le réseau routier d'OSM couvre la trace** : un sentier
   absent des données chargées, une voie privée ou un raccourci hors route ne peuvent
   pas être suivis — le carrefour est alors laissé au choix et un message le signale.
@@ -570,7 +577,7 @@ recadrer à la main. Les images ne quittent pas l'appareil.
 | --- | --- | --- |
 | Routes, bâtiments, occupation du sol | **API OSM `/api/0.6/map`** en primaire (rayon ≤ 1,5 km), **miroirs Overpass** en repli (`kumi.systems`, `overpass-api.de`, `private.coffee`, `openstreetmap.fr`) | pas de clé ; usage raisonnable |
 | Relief | AWS Terrain Tiles (`elevation-tiles-prod`, Terrarium, SRTM) | Open Data, CORS ouvert |
-| Haies vues du ciel (calque optionnel) | IGN BD ORTHO via `data.geopf.fr` (WMTS, z18) | licence ouverte IGN, attribution « © IGN BD ORTHO® », CORS ouvert, France seulement |
+| Haies vues du ciel (calque optionnel) | IGN BD ORTHO (`data.geopf.fr`, France) ; swisstopo swissimage (Suisse) ; PDOK Actueel_ortho25 (Pays-Bas) ; PNOA (Espagne) ; basemap.at (Autriche), z18 | services ouverts sans clé, CORS ouvert ; attributions « © IGN BD ORTHO® », « © swisstopo », « © Beeldmateriaal Nederland / PDOK », « © IGN España PNOA », « © basemap.at » ; France, Suisse, Pays-Bas, Espagne, Autriche seulement |
 | Fond de carte 2D | tuiles raster OpenStreetMap | sans clé, attribution obligatoire ; politique d'usage OSM = trafic léger, prévoir ses propres tuiles pour un usage intensif (les fonds CARTO exigent désormais une clé) |
 | Recherche de lieux | Nominatim | 1 requête/s max, User-Agent identifiable |
 
@@ -593,7 +600,7 @@ bonne réponse ; seul `src/osm.ts` est à adapter.
 index.html            écran de départ + HUD (markup statique, cible tactile ≥ 44 px)
 src/main.ts           orchestration : chargement, boucle de jeu, reload de zone
 src/config.ts         presets de qualité, constantes, sources de tuiles
-src/bocage.ts         haies lues sur l'orthophoto IGN (calque optionnel, OSM prioritaire)
+src/bocage.ts         haies lues sur les photos aériennes par pays (calque optionnel, OSM prioritaire)
 src/geo.ts            projection locale (x=est, z=sud), caps, lissages
 src/gpx.ts            trace de la sortie : échantillonnage par distance, export GPX (pur)
 src/guide.ts          suivi d'un parcours GPX importé : choix de branche, sortie/retour (pur)

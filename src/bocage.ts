@@ -17,8 +17,12 @@
 import { GeoPoint, LocalProjection, WorldPoint } from './geo';
 import { RawWay } from './osm';
 
-/** IGN BD ORTHO, the national orthophoto. Open licence, covers France. */
+/** IGN BD ORTHO, the French national orthophoto. Open licence, covers France. */
 export const BOCAGE_ATTRIBUTION = '© IGN BD ORTHO®';
+/** Credits of every aerial imagery service the hedge layer can read. */
+export const BOCAGE_CREDITS =
+  '© IGN BD ORTHO® (France) · © swisstopo (Suisse) · © Beeldmateriaal Nederland / PDOK (Pays-Bas) · ' +
+  '© Instituto Geográfico Nacional de España PNOA (Espagne) · © basemap.at (Autriche)';
 export const BOCAGE_ZOOM = 18;
 export const BOCAGE_TILE_SIZE = 256;
 /**
@@ -32,12 +36,165 @@ export const BOCAGE_RESCAN_DISTANCE = 350;
 
 const BOCAGE_LAYER = 'ORTHOIMAGERY.ORTHOPHOTOS';
 
-export function bocageTileUrl(tx: number, ty: number): string {
+export function bocageTileUrl(tx: number, ty: number, zoom = BOCAGE_ZOOM): string {
   return (
     'https://data.geopf.fr/wmts?SERVICE=WMTS&REQUEST=GetTile&VERSION=1.0.0' +
     `&LAYER=${BOCAGE_LAYER}&STYLE=normal&TILEMATRIXSET=PM` +
-    `&TILEMATRIX=${BOCAGE_ZOOM}&TILEROW=${ty}&TILECOL=${tx}&FORMAT=image/jpeg`
+    `&TILEMATRIX=${zoom}&TILEROW=${ty}&TILECOL=${tx}&FORMAT=image/jpeg`
   );
+}
+
+// ---------------------------------------------------------------------------
+// Imagery sources by country
+// ---------------------------------------------------------------------------
+
+/** One national aerial imagery service: Web-Mercator 256 px tiles, open access. */
+export interface HedgeSource {
+  id: string;
+  /** Short name shown in the status messages. */
+  label: string;
+  /** Credit line the licence asks for. */
+  attribution: string;
+  /** Web-Mercator zoom of the tiles (about 0.5 to 0.8 m per pixel). */
+  zoom: number;
+  /** True when the imagery covers this geographic point. */
+  covers(lat: number, lon: number): boolean;
+  /** Address of the tile `tx`, `ty` at the source zoom. */
+  tileUrl(tx: number, ty: number): string;
+}
+
+type LonLatRing = ReadonlyArray<readonly [lon: number, lat: number]>;
+
+/** Ray casting on a [lon, lat] ring: rough country shapes are enough to pick a source. */
+function inRing(lon: number, lat: number, ring: LonLatRing): boolean {
+  let inside = false;
+  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+    const xi = ring[i][0];
+    const yi = ring[i][1];
+    const xj = ring[j][0];
+    const yj = ring[j][1];
+    if (yi > lat !== yj > lat && lon < ((xj - xi) * (lat - yi)) / (yj - yi) + xi) {
+      inside = !inside;
+    }
+  }
+  return inside;
+}
+
+function inRings(lon: number, lat: number, rings: readonly LonLatRing[]): boolean {
+  return rings.some((ring) => inRing(lon, lat, ring));
+}
+
+// Rough outlines: a point just outside a border may pick the neighbour, whose
+// tiles then simply have no image there. Good enough to choose a service.
+const CH_RING: LonLatRing = [
+  [5.96, 46.15], [6.05, 46.35], [6.2, 46.45], [6.45, 46.75], [6.9, 47.05], [7.05, 47.4],
+  [7.6, 47.58], [8.6, 47.7], [9.55, 47.6], [9.6, 47.1], [10.45, 47.05], [10.5, 46.85],
+  [10.0, 46.5], [10.15, 46.25], [9.45, 46.05], [9.0, 45.82], [8.3, 45.92], [7.0, 45.85],
+  [6.5, 46.05], [6.1, 46.1],
+];
+const NL_RING: LonLatRing = [
+  [3.35, 51.4], [4.0, 51.5], [4.2, 52.1], [4.8, 52.5], [5.0, 53.0], [5.3, 53.5], [6.8, 53.5],
+  [7.2, 53.4], [7.1, 52.9], [7.0, 52.5], [7.05, 51.9], [6.5, 51.85], [6.1, 51.5], [5.6, 51.05],
+  [5.35, 50.8], [5.0, 50.8], [4.5, 51.35], [3.6, 51.35],
+];
+const ES_RINGS: readonly LonLatRing[] = [
+  [
+    [-9.3, 43.6], [-7.5, 43.8], [-4, 43.5], [-1.8, 43.4], [0.5, 42.8], [3.2, 42.4], [3.0, 41.7],
+    [0.0, 40.0], [-0.5, 38.2], [-2.0, 36.7], [-5.4, 36.0], [-7.4, 36.9], [-9.5, 37.0], [-9.3, 39.5],
+    [-9.2, 41.9], [-9.0, 43.2],
+  ],
+  [[1.1, 38.6], [4.5, 38.6], [4.5, 40.2], [1.1, 40.2]],
+  [[-18.3, 27.5], [-13.3, 27.5], [-13.3, 29.5], [-18.3, 29.5]],
+];
+const AT_RING: LonLatRing = [
+  [9.5, 47.0], [9.6, 47.55], [11.0, 47.7], [12.2, 48.1], [12.75, 48.58], [13.8, 48.77], [14.9, 48.9],
+  [15.9, 48.85], [16.9, 48.7], [17.15, 48.0], [16.5, 47.6], [16.1, 46.9], [15.0, 46.65], [13.7, 46.5],
+  [12.1, 46.6], [11.0, 46.8], [10.45, 46.85], [9.6, 47.0],
+];
+const FR_RINGS: readonly LonLatRing[] = [
+  [
+    [-5.1, 48.5], [-4.7, 48.6], [-1.5, 49.7], [1.6, 50.95], [2.5, 51.1], [4.0, 49.95], [4.8, 50.1],
+    [6.0, 49.5], [7.6, 49.0], [8.2, 49.0], [7.6, 47.6], [7.0, 47.4], [6.0, 46.2], [6.8, 45.8],
+    [7.2, 45.4], [6.6, 44.8], [7.5, 43.85], [6.0, 43.1], [4.0, 43.5], [3.0, 42.4], [1.6, 42.5],
+    [-1.8, 43.3], [-1.4, 44.6], [-1.6, 46.0], [-2.5, 47.3], [-4.7, 48.0],
+  ],
+  [[8.5, 41.3], [9.6, 41.3], [9.6, 43.05], [8.5, 43.05]],
+];
+
+const WORLD3857 = 20037508.342789244;
+
+/** A PDOK WMS layer read as one Web-Mercator tile of 256 px. */
+function pdokTileUrl(layer: string, zoom: number, tx: number, ty: number): string {
+  const span = (2 * WORLD3857) / 2 ** zoom;
+  const minX = -WORLD3857 + tx * span;
+  const maxY = WORLD3857 - ty * span;
+  return (
+    'https://service.pdok.nl/hwh/luchtfotorgb/wms/v1_0?SERVICE=WMS&REQUEST=GetMap&VERSION=1.3.0' +
+    `&LAYERS=${layer}&STYLES=&FORMAT=image/jpeg&CRS=EPSG:3857` +
+    `&BBOX=${minX.toFixed(2)},${(maxY - span).toFixed(2)},${(minX + span).toFixed(2)},${maxY.toFixed(2)}` +
+    '&WIDTH=256&HEIGHT=256'
+  );
+}
+
+/**
+ * Imagery services tried in this order. Neighbours come before France so a
+ * border point picks the national service more precisely; outside all the
+ * outlines there is no aerial photo and the scan stays on OSM.
+ */
+export const HEDGE_SOURCES: readonly HedgeSource[] = [
+  {
+    id: 'ch',
+    label: 'swisstopo',
+    attribution: '© swisstopo',
+    zoom: BOCAGE_ZOOM,
+    covers: (lat, lon) => inRing(lon, lat, CH_RING),
+    tileUrl: (tx, ty) =>
+      `https://wmts.geo.admin.ch/1.0.0/ch.swisstopo.swissimage-product/default/current/3857/${BOCAGE_ZOOM}/${tx}/${ty}.jpeg`,
+  },
+  {
+    id: 'nl',
+    label: 'PDOK',
+    attribution: '© Beeldmateriaal Nederland / PDOK',
+    zoom: BOCAGE_ZOOM,
+    covers: (lat, lon) => inRing(lon, lat, NL_RING),
+    tileUrl: (tx, ty) => pdokTileUrl('Actueel_ortho25', BOCAGE_ZOOM, tx, ty),
+  },
+  {
+    id: 'es',
+    label: 'PNOA',
+    attribution: '© Instituto Geográfico Nacional de España PNOA',
+    zoom: BOCAGE_ZOOM,
+    covers: (lat, lon) => inRings(lon, lat, ES_RINGS),
+    tileUrl: (tx, ty) =>
+      'https://www.ign.es/wmts/pnoa-ma?SERVICE=WMTS&REQUEST=GetTile&VERSION=1.0.0' +
+      '&LAYER=OI.OrthoimageCoverage&STYLE=default&TILEMATRIXSET=GoogleMapsCompatible' +
+      `&TILEMATRIX=${BOCAGE_ZOOM}&TILEROW=${ty}&TILECOL=${tx}&FORMAT=image/jpeg`,
+  },
+  {
+    id: 'at',
+    label: 'basemap.at',
+    attribution: '© basemap.at',
+    zoom: BOCAGE_ZOOM,
+    covers: (lat, lon) => inRing(lon, lat, AT_RING),
+    tileUrl: (tx, ty) =>
+      `https://mapsneu.wien.gv.at/basemap/bmaporthofoto30cm/normal/google3857/${BOCAGE_ZOOM}/${ty}/${tx}.jpeg`,
+  },
+  {
+    id: 'fr',
+    label: 'IGN BD ORTHO',
+    attribution: BOCAGE_ATTRIBUTION,
+    zoom: BOCAGE_ZOOM,
+    covers: (lat, lon) => inRings(lon, lat, FR_RINGS),
+    tileUrl: (tx, ty) => bocageTileUrl(tx, ty, BOCAGE_ZOOM),
+  },
+];
+
+/** The imagery service that covers a geographic point, or null outside all of them. */
+export function hedgeSourceAt(lat: number, lon: number): HedgeSource | null {
+  for (const source of HEDGE_SOURCES) {
+    if (source.covers(lat, lon)) return source;
+  }
+  return null;
 }
 
 /** Ground resolution of the orthophoto at a latitude, in metres per pixel. */
@@ -186,6 +343,8 @@ export interface HedgeScanOptions {
   osmBarriers: RawWay[];
   proj: LocalProjection;
   loadTile: TileLoader;
+  /** Web-Mercator zoom of the tiles; the source zoom, 18 by default. */
+  zoom?: number;
   signal?: AbortSignal;
   onProgress?: (done: number, total: number) => void;
 }
@@ -283,7 +442,8 @@ interface SampleTrack {
 
 export async function scanHedges(options: HedgeScanOptions): Promise<HedgeScanResult> {
   const { center, radius, roads, osmBarriers, proj, loadTile, signal, onProgress } = options;
-  const mpp = metresPerPixel(center.lat);
+  const zoom = options.zoom ?? BOCAGE_ZOOM;
+  const mpp = metresPerPixel(center.lat, zoom);
   if (!Number.isFinite(mpp) || mpp <= 0 || radius <= 0) return EMPTY;
 
   const osm = new BarrierGrid(osmBarriers ?? [], proj);
@@ -365,7 +525,7 @@ export async function scanHedges(options: HedgeScanOptions): Promise<HedgeScanRe
   const py = new Float64Array(sampleX.length);
   for (let i = 0; i < sampleX.length; i++) {
     const geo = proj.toGeo(sampleX[i], sampleZ[i]);
-    const pixel = mercatorPixel(geo.lon, geo.lat);
+    const pixel = mercatorPixel(geo.lon, geo.lat, zoom);
     px[i] = pixel.x;
     py[i] = pixel.y;
   }
@@ -591,22 +751,24 @@ function decodeTile(blob: Blob): Promise<TilePixels | null> {
 }
 
 /**
- * Download and decode one IGN tile. A 404 means the IGN has no image there
- * (sea, outside France): the scan treats it as unknown instead of as ground.
+ * Download and decode one aerial tile of a source. A 404 or 204 means the
+ * service has no image there (sea, border): the scan treats it as unknown
+ * instead of as ground.
  */
-export async function loadIgnTile(
+export async function loadHedgeTile(
+  source: HedgeSource,
   tx: number,
   ty: number,
   signal?: AbortSignal,
 ): Promise<TilePixels | null> {
-  const key = `${tx}/${ty}`;
+  const key = `${source.id}/${tx}/${ty}`;
   const cached = tileCache.get(key);
   if (cached) return cached;
 
   const task = (async () => {
-    const res = await fetch(bocageTileUrl(tx, ty), { signal });
-    if (res.status === 404) return null;
-    if (!res.ok) throw new Error(`IGN ${res.status}`);
+    const res = await fetch(source.tileUrl(tx, ty), { signal });
+    if (res.status === 404 || res.status === 204) return null;
+    if (!res.ok) throw new Error(`${source.label} ${res.status}`);
     const blob = await res.blob();
     return decodeTile(blob);
   })();
@@ -625,6 +787,6 @@ export async function loadIgnTile(
   }
 }
 
-export function clearIgnTileCache(): void {
+export function clearHedgeTileCache(): void {
   tileCache.clear();
 }

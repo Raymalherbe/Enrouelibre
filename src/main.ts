@@ -7,11 +7,12 @@ import 'maplibre-gl/dist/maplibre-gl.css';
 import type { Object3D, Texture } from 'three';
 
 import {
-  BOCAGE_ATTRIBUTION,
+  BOCAGE_CREDITS,
   BOCAGE_RADIUS,
   BOCAGE_RESCAN_DISTANCE,
   HedgeScanResult,
-  loadIgnTile,
+  hedgeSourceAt,
+  loadHedgeTile,
   scanHedges,
 } from './bocage';
 import { DEFAULT_START, DEM_ZOOM, QUALITY_PRESETS, QualityPreset } from './config';
@@ -135,9 +136,48 @@ const tileLoader = new TileWorldLoader();
 const colService = new ColService(elevation);
 let colsToken = 0;
 
-let quality: QualityPreset = quality0;
+const SETTINGS_STORAGE = 'enrouelibre.settings';
+
+/** Quality, shadows and bocage chosen by the rider, kept for the next session. */
+interface SavedSettings {
+  quality?: QualityPreset['id'];
+  shadows?: boolean;
+  bocage?: boolean;
+}
+
+function readSavedSettings(): SavedSettings {
+  try {
+    const raw = localStorage.getItem(SETTINGS_STORAGE);
+    if (!raw) return {};
+    const saved = JSON.parse(raw) as SavedSettings;
+    return {
+      quality:
+        saved.quality && Object.prototype.hasOwnProperty.call(QUALITY_PRESETS, saved.quality)
+          ? saved.quality
+          : undefined,
+      shadows: typeof saved.shadows === 'boolean' ? saved.shadows : undefined,
+      bocage: typeof saved.bocage === 'boolean' ? saved.bocage : undefined,
+    };
+  } catch {
+    return {};
+  }
+}
+
+function saveSettings(): void {
+  try {
+    localStorage.setItem(
+      SETTINGS_STORAGE,
+      JSON.stringify({ quality: quality.id, shadows: shadowsWanted, bocage: bocageEnabled }),
+    );
+  } catch {
+    // Private mode: the choice lives for this session only.
+  }
+}
+
+const savedSettings = readSavedSettings();
+let quality: QualityPreset = QUALITY_PRESETS[savedSettings.quality ?? quality0.id] ?? quality0;
 /** The rider's shadows switch, before any automatic reduction. */
-let shadowsWanted = quality0.shadows;
+let shadowsWanted = savedSettings.shadows ?? quality.shadows;
 const autoQuality = new AutoQuality();
 let autoQualityOn = true;
 let fpsCounterOn = false;
@@ -380,14 +420,14 @@ let workoutLogBlocks = 0;
 /** The map drawn on the summary of the last ride. */
 let summaryMap: MapView | null = null;
 
-// Bocage read from the IGN orthophoto: opt-in, off by default.
-let bocageEnabled = false;
+// Bocage read from aerial photos: opt-in, off by default, kept once chosen.
+let bocageEnabled = savedSettings.bocage === true;
 let bocageBusy = false;
 /** Bumped by every `buildWorld`: a scan started before it must not land after. */
 let worldGeneration = 0;
 let lastBocageCheck = 0;
 const bocageAnchor = { x: 0, z: 0, set: false };
-const BOCAGE_OFF = `Désactivé. OSM reste prioritaire : rien n'est ajouté là où une haie, un mur ou une clôture est déjà cartographié. ${BOCAGE_ATTRIBUTION}.`;
+const BOCAGE_OFF = `Désactivé. OSM reste prioritaire : rien n'est ajouté là où une haie, un mur ou une clôture est déjà cartographié. ${BOCAGE_CREDITS}.`;
 
 // ---------------------------------------------------------------------------
 // Boot
@@ -516,6 +556,7 @@ async function boot(): Promise<void> {
     onQuality: (id) => applyQuality(id),
     onShadows: (on) => {
       shadowsWanted = on;
+      saveSettings();
       applyEffectiveQuality();
       ui.setShadows(on);
       ui.toast(on ? 'Ombres activées' : 'Ombres désactivées');
@@ -621,6 +662,16 @@ async function boot(): Promise<void> {
   autoQualityOn = perf.autoQuality;
   ui.setFps(fpsCounterOn);
   ui.setAutoQuality(autoQualityOn);
+  // Quality, shadows and bocage chosen last time come back too.
+  ui.setQuality(quality.id);
+  ui.setShadows(shadowsWanted);
+  applyEffectiveQuality();
+  ui.setBocage(bocageEnabled);
+  ui.setBocageStatus(
+    bocageEnabled
+      ? `Activé : les photos aériennes seront lues au départ d’une balade. ${BOCAGE_CREDITS}.`
+      : BOCAGE_OFF,
+  );
   // The camera chosen last time comes back: numbers, and the handlebar view.
   cameraPrefs = readCameraPrefs() ?? cameraPrefs;
   scene.setCameraSettings(cameraPrefs);
@@ -1705,6 +1756,7 @@ function setAutoTurn(side: 'left' | 'straight' | 'right'): void {
 async function setBocage(on: boolean): Promise<void> {
   bocageEnabled = on;
   ui.setBocage(on);
+  saveSettings();
   if (!on) {
     scene.clearPhotoHedges();
     bocageAnchor.set = false;
@@ -1712,10 +1764,10 @@ async function setBocage(on: boolean): Promise<void> {
     ui.toast('Bocage photo désactivé');
     return;
   }
-  ui.toast('Bocage photo IGN activé', 4000);
+  ui.toast('Bocage photo activé', 4000);
   if (!started || !world || !proj) {
     ui.setBocageStatus(
-      `Activé : l’orthophoto sera lue à l’arrivée dans une zone. ${BOCAGE_ATTRIBUTION}.`,
+      `Activé : les photos aériennes seront lues à l’arrivée dans une zone. ${BOCAGE_CREDITS}.`,
     );
     return;
   }
@@ -1724,22 +1776,39 @@ async function setBocage(on: boolean): Promise<void> {
 }
 
 /**
- * Read the IGN orthophoto around a point and add the hedges OSM does not map.
- * Runs in the background; nothing is replaced, the scan only covers ground the
- * previous one did not see.
+ * Read the aerial photos of the country around a point and add the hedges OSM
+ * does not map. Runs in the background; nothing is replaced, the scan only
+ * covers ground the previous one did not see.
  */
 async function loadBocage(cx: number, cz: number): Promise<void> {
   if (!bocageEnabled || bocageBusy || loading || !started || !world || !proj) return;
   bocageBusy = true;
   const generation = worldGeneration;
   const center = proj.toGeo(cx, cz);
+  const source = hedgeSourceAt(center.lat, center.lon);
+  if (!source) {
+    // Outside the countries whose aerial photos are available: OSM stays alone.
+    ui.setBocageStatus(
+      'Aucune photo aérienne pour ce pays : le bocage photo couvre la France, la Suisse, ' +
+        'les Pays-Bas, l’Espagne et l’Autriche. OSM reste utilisé pour les haies.',
+    );
+    bocageAnchor.x = cx;
+    bocageAnchor.z = cz;
+    bocageAnchor.set = true;
+    bocageBusy = false;
+    if (!loading) {
+      ui.setRegionProgress(null);
+      ui.setRegionLoading(null);
+    }
+    return;
+  }
   const radius = Math.min(BOCAGE_RADIUS, Math.max(400, region.radius));
   // A small disc first, so the hedges right next to the rider appear within a
   // few seconds instead of after the whole zone. The second pass covers the
   // rest: its tiles near the centre are already downloaded, and a hedge it
   // finds again is not added twice.
   const passes = radius > 400 ? [Math.min(250, radius), radius] : [radius];
-  ui.setRegionLoading('Bocage photo IGN · lecture de l’orthophoto');
+  ui.setRegionLoading('Bocage photo · lecture des photos aériennes');
   ui.setRegionProgress(0);
   let last: HedgeScanResult | null = null;
   /** Hedges already on screen from an earlier circle, in metres. */
@@ -1752,8 +1821,8 @@ async function loadBocage(cx: number, cz: number): Promise<void> {
       if (injected === 0) {
         ui.setBocageStatus(
           inner
-            ? `Lecture de l’orthophoto IGN autour de toi… ${BOCAGE_ATTRIBUTION}`
-            : `Lecture de l’orthophoto IGN (${pass} m)… ${BOCAGE_ATTRIBUTION}`,
+            ? `Lecture des photos aériennes (${source.label}) autour de toi… ${source.attribution}`
+            : `Lecture des photos aériennes (${source.label}, ${pass} m)… ${source.attribution}`,
         );
       }
       const result = await scanHedges({
@@ -1762,14 +1831,15 @@ async function loadBocage(cx: number, cz: number): Promise<void> {
         roads: world.roads,
         osmBarriers: world.barriers,
         proj,
-        loadTile: loadIgnTile,
+        zoom: source.zoom,
+        loadTile: (tx, ty, signal) => loadHedgeTile(source, tx, ty, signal),
         onProgress: (done, total) => {
           const fraction = total > 0 ? done / total : 0;
           ui.setRegionProgress(inner ? fraction * 0.35 : 0.35 + fraction * 0.65);
         },
       });
       console.info(
-        `[bocage] cercle ${pass} m : ${result.ways.length} tronçons, ` +
+        `[bocage] ${source.id} cercle ${pass} m : ${result.ways.length} tronçons, ` +
           `${Math.round(result.metres)} m, ${result.tiles} tuiles, ` +
           `${result.missingTiles} sans image, ${result.failedTiles} en échec`,
       );
@@ -1790,21 +1860,21 @@ async function loadBocage(cx: number, cz: number): Promise<void> {
           ? `${Math.round(result.metres)} m de haies autour de toi · lecture de la zone complète…`
           : `${Math.round(result.metres)} m de haies ajoutés (${result.ways.length} tronçons, ` +
               `${cells} zones de décor) · ${Math.round(result.roadMetres)} m de routes lus · ` +
-              `${result.tiles} tuiles IGN` +
+              `${result.tiles} tuiles ${source.label}` +
               (result.missingTiles > 0 ? ` dont ${result.missingTiles} sans image` : '') +
-              `. ${BOCAGE_ATTRIBUTION}.`,
+              `. ${source.attribution}.`,
       );
     }
     // The wide circle can be empty while the small one around the rider is not.
     if (last && last.ways.length === 0 && injected > 0) {
       ui.setBocageStatus(
         `${Math.round(injected)} m de haies autour de toi · zone complète lue ` +
-          `(${Math.round(last.roadMetres)} m de routes, ${last.tiles} tuiles IGN). ${BOCAGE_ATTRIBUTION}.`,
+          `(${Math.round(last.roadMetres)} m de routes, ${last.tiles} tuiles ${source.label}). ${source.attribution}.`,
       );
     } else if (last && last.ways.length === 0) {
       ui.setBocageStatus(
         last.failedTiles > 3
-          ? `Aucune haie lue : ${last.failedTiles} tuiles IGN injoignables (${BOCAGE_ATTRIBUTION}).`
+          ? `Aucune haie lue : ${last.failedTiles} tuiles ${source.label} injoignables (${source.attribution}).`
           : `Rien à ajouter ici : ${Math.round(last.roadMetres)} m de routes lus, OSM couvre déjà le reste` +
               (last.missingTiles > 0 ? `, ${last.missingTiles} tuiles sans image` : '') +
               '.',
@@ -1863,6 +1933,7 @@ function applyQuality(id: QualityPreset['id']): void {
   quality = QUALITY_PRESETS[id];
   shadowsWanted = quality.shadows;
   autoQuality.reset();
+  saveSettings();
   ui.setQuality(id);
   ui.setShadows(shadowsWanted);
   applyEffectiveQuality();
