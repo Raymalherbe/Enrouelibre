@@ -28,6 +28,8 @@ export interface GraphEdge {
   length: number;
   /** OSM `bridge` tag: the edge gets a deck instead of a DEM-draped ribbon. */
   bridge: boolean;
+  /** OSM `tunnel` tag: the edge goes under the hill through a bored tube. */
+  tunnel: boolean;
   /**
    * OSM `incline` tag in percent, positive when the edge climbs from a to b
    * (the way's own coordinate order). Null when untagged or unreadable.
@@ -153,6 +155,12 @@ function isBridge(tags: Record<string, string>): boolean {
   return value !== undefined && value !== 'no' && value !== 'false' && value !== '0';
 }
 
+/** OSM `tunnel`: any value except `no` marks a tunnel (`yes`, `culvert`, `building_passage`...). */
+export function isTunnel(tags: Record<string, string>): boolean {
+  const value = tags.tunnel;
+  return value !== undefined && value !== 'no' && value !== 'false' && value !== '0';
+}
+
 /**
  * OSM `incline`: "12%", "-10 %", "8" or the unhelpful "up"/"down". Only an
  * explicit percentage can stand in for a road profile: "up" says which way the
@@ -251,6 +259,7 @@ export class RoadGraph {
           cum,
           length,
           bridge: isBridge(way.tags),
+          tunnel: isTunnel(way.tags),
           incline: parseIncline(way.tags),
           oneway: parseOneway(way.tags),
         });

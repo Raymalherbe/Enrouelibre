@@ -532,6 +532,7 @@ function boot(): void {
     onExportGpx: () => exportGpx(),
     onRouteFile: (file) => void loadRouteFile(file),
     onColRoute: (file) => void loadBuiltinRoute(file),
+    onSavedRoute: (index) => loadSavedRoute(index),
     onClearRoute: () => clearRoute(),
     onClearGpxAlt: () => forgetSavedGpx(),
     onFullscreen: () => toggleFullscreen(),
@@ -544,6 +545,7 @@ function boot(): void {
     onTab: (tab) => {
       if (tab === 'link') void refreshIcu();
       if (tab === 'rider') showRiderPreview();
+      if (tab === 'routes') ui.setSavedRoutes(savedRouteItems());
     },
     onRider: (profile) => applyRider(profile),
     onHelmetFile: (file) => void importHelmet(file),
@@ -592,6 +594,7 @@ function boot(): void {
   registerOfflineShell();
   ui.showHud(false);
   ui.setGpxAltInfo(savedGpxInfo(), canForgetGpx());
+  ui.setSavedRoutes(savedRouteItems());
   ui.setGear(physics.gear, physics.gearCount);
   ui.setWorkoutErg(ergMode);
   ui.setStartBusy('Chargement de la carte…');
@@ -781,7 +784,24 @@ function forgetSavedGpx(): void {
   saveGpxTracks(savedGpxTracks);
   saveGpxOff();
   ui.setGpxAltInfo(savedGpxInfo(), canForgetGpx());
+  ui.setSavedRoutes(savedRouteItems());
   ui.toast('Pentes GPX oubliées : le relief du jeu revient sur ces routes.', 4000);
+}
+
+/** The saved GPX routes of the Parcours tab: name and length, in saved order. */
+function savedRouteItems(): Array<{ name: string; detail: string }> {
+  return savedGpxTracks.map((track) => ({
+    name: track.name,
+    detail: `${formatKm(savedTracksLength([track]))} km`,
+  }));
+}
+
+/** The trace of a saved GPX as a route the cyclist can follow. */
+function routeFromTrack(track: SavedGpxTrack): GpxRoute {
+  return {
+    name: track.name,
+    points: track.points.map(([lon, lat, ele]) => ({ lon, lat, ele })),
+  };
 }
 
 let pickerMarkerLon: number | null = null;
@@ -1896,56 +1916,77 @@ function routeFailed(error: unknown): void {
 
 /** Read GPX text from an imported file or a built-in col route. */
 async function loadRouteText(xml: string): Promise<void> {
+  let parsed: GpxRoute;
   try {
-    const parsed = parseGpx(xml);
-    // One guidance at a time: a loaded GPX replaces the chosen destination.
-    if (destination) clearDestination(true);
-    route = parsed;
-    guide = null;
-    guideEnded = false;
-    const start = parsed.points[0];
-    pickPlace(start.lon, start.lat, parsed.name);
-    pickerMap?.centerOn(start.lon, start.lat, 14);
-    const km = formatKm(routeLength(parsed.points));
-    // Altitudes of the file replace the game's relief on the roads the GPX
-    // follows, and stay saved for later rides without a GPX.
-    const track = trackWithElevation(parsed);
-    let relief = ' Ce GPX n’a pas d’altitude : les pentes suivent le relief du jeu.';
-    if (track) {
-      // Loading a GPX brings the GPX percentages back after they were forgotten.
-      gpxOff = false;
-      saveGpxOff();
-      if (isBuiltinTrack(track)) {
-        // Built-in col traces live with the app: no need to store a copy.
-        relief = ' Altitudes du GPX utilisées pour les pentes.';
-      } else {
-        savedGpxTracks = rememberGpxTrack(savedGpxTracks, track);
-        const stored = saveGpxTracks(savedGpxTracks);
-        relief = stored
-          ? ' Altitudes du GPX utilisées pour les pentes et gardées pour ces routes.'
-          : ' Altitudes du GPX utilisées pour les pentes (non gardées : stockage indisponible).';
-      }
-      ui.setGpxAltInfo(savedGpxInfo(), canForgetGpx());
-    }
-    ui.setRouteInfo(
-      `« ${parsed.name} » · ${km} km · ` +
-        `${parsed.points.length} points. Départ placé sur le début du parcours ; ` +
-        `les carrefours sont pris automatiquement.${relief}`,
-    );
-    // The whole trace is drawn on the start-screen map, framed to its bounds.
-    pickerMap?.showRoute(
-      parsed.points.map((point) => [point.lon, point.lat]),
-      true,
-    );
-    ui.toast(
-      track
-        ? `Parcours « ${parsed.name} » chargé · pentes du GPX utilisées`
-        : `Parcours « ${parsed.name} » chargé`,
-      3200,
-    );
+    parsed = parseGpx(xml);
   } catch (error) {
     routeFailed(error);
+    return;
   }
+  applyRoute(parsed);
+}
+
+/** Load a GPX route kept on the device from the Parcours tab. */
+function loadSavedRoute(index: number): void {
+  const track = savedGpxTracks[index];
+  if (!track) return;
+  setRouteCols(null);
+  applyRoute(routeFromTrack(track), true);
+}
+
+/**
+ * Follow a loaded route: its first point is the departure and its altitudes
+ * give the slopes of the roads it runs along, now and on the next rides.
+ */
+function applyRoute(parsed: GpxRoute, alreadySaved = false): void {
+  // One guidance at a time: a loaded GPX replaces the chosen destination.
+  if (destination) clearDestination(true);
+  route = parsed;
+  guide = null;
+  guideEnded = false;
+  const start = parsed.points[0];
+  pickPlace(start.lon, start.lat, parsed.name);
+  pickerMap?.centerOn(start.lon, start.lat, 14);
+  const km = formatKm(routeLength(parsed.points));
+  // Altitudes of the file replace the game's relief on the roads the GPX
+  // follows, and stay saved for later rides without a GPX.
+  const track = trackWithElevation(parsed);
+  let relief = ' Ce GPX n’a pas d’altitude : les pentes suivent le relief du jeu.';
+  if (track) {
+    // Loading a GPX brings the GPX percentages back after they were forgotten.
+    gpxOff = false;
+    saveGpxOff();
+    if (alreadySaved) {
+      relief = ' Altitudes du GPX enregistré utilisées pour les pentes.';
+    } else if (isBuiltinTrack(track)) {
+      // Built-in col traces live with the app: no need to store a copy.
+      relief = ' Altitudes du GPX utilisées pour les pentes.';
+    } else {
+      savedGpxTracks = rememberGpxTrack(savedGpxTracks, track);
+      const stored = saveGpxTracks(savedGpxTracks);
+      relief = stored
+        ? ' Altitudes du GPX utilisées pour les pentes et gardées pour ces routes.'
+        : ' Altitudes du GPX utilisées pour les pentes (non gardées : stockage indisponible).';
+    }
+    ui.setGpxAltInfo(savedGpxInfo(), canForgetGpx());
+    ui.setSavedRoutes(savedRouteItems());
+  }
+  ui.setRouteInfo(
+    `« ${parsed.name} » · ${km} km · ` +
+      `${parsed.points.length} points. Départ placé sur le début du parcours ; ` +
+      `les carrefours sont pris automatiquement.${relief}`,
+  );
+  // The whole trace is drawn on the start-screen map, framed to its bounds.
+  pickerMap?.showRoute(
+    parsed.points.map((point) => [point.lon, point.lat]),
+    true,
+  );
+  ui.toast(
+    track
+      ? `Parcours « ${parsed.name} » chargé · pentes du GPX utilisées`
+      : `Parcours « ${parsed.name} » chargé`,
+    3200,
+  );
 }
 
 // ---------------------------------------------------------------------------

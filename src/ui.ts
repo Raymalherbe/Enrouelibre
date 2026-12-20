@@ -260,6 +260,8 @@ export interface UiHandlers {
   onRouteFile(file: File): void;
   /** Built-in GPX route of a well-known col, by file name. */
   onColRoute(file: string): void;
+  /** A GPX route kept on the device, by its rank in the saved list. */
+  onSavedRoute(index: number): void;
   onClearRoute(): void;
   /** Forget the GPX altitudes kept on the phone. */
   onClearGpxAlt(): void;
@@ -268,7 +270,7 @@ export interface UiHandlers {
   onVoice(on: boolean): void;
   onQuit(): void;
   onMapToggle(collapsed: boolean): void;
-  onTab(tab: 'ride' | 'link' | 'settings' | 'rider'): void;
+  onTab(tab: 'ride' | 'routes' | 'link' | 'settings' | 'rider'): void;
   onRider(profile: RiderProfile): void;
   /** Fill FTP, max HR and weight from intervals.icu. */
   onIcuAthlete(): void;
@@ -446,6 +448,7 @@ export class Ui {
 
   private tabs = must('picker-tabs');
   private tabRide = must('tab-ride');
+  private tabRoutes = must('tab-routes');
   private tabLink = must('tab-link');
   private tabSettings = must('tab-settings');
   private tabRider = must('tab-rider');
@@ -546,6 +549,11 @@ export class Ui {
   private riderSubtabs = must('rider-subtabs');
   private riderCyclist = must('rider-cyclist');
   private riderUser = must('rider-user');
+  private routeSubtabs = must('route-subtabs');
+  private routeCols = must('route-cols');
+  private routeSaved = must('route-saved');
+  private routeSavedList = must('route-saved-list');
+  private routeSavedNote = must('route-saved-note');
 
   private toastEl = must('toast');
   private toastTimer: number | null = null;
@@ -632,20 +640,41 @@ export class Ui {
       // Allow choosing the same file again after a failed import.
       gpxFile.value = '';
     });
-    const colSelect = must<HTMLSelectElement>('gpx-cols');
+    // Les cols connus : un bouton par col, dans l'onglet Parcours.
     for (const col of COL_ROUTES) {
-      const option = document.createElement('option');
-      option.value = col.file;
-      option.textContent = col.label;
-      colSelect.append(option);
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'route-item';
+      button.dataset.col = col.file;
+      button.textContent = col.label;
+      this.routeCols.append(button);
     }
-    colSelect.addEventListener('change', () => {
-      const file = colSelect.value;
-      if (!file) return;
-      this.handlers.onColRoute(file);
-      // The same col can be chosen again after it was loaded.
-      colSelect.value = '';
+    this.routeCols.addEventListener('click', (event) => {
+      const button = (event.target as HTMLElement).closest<HTMLButtonElement>(
+        'button[data-col]',
+      );
+      const file = button?.dataset.col;
+      if (file) this.handlers.onColRoute(file);
     });
+    // Deux sous-onglets : les cols intégrés, puis les GPX téléchargés.
+    this.routeSubtabs.addEventListener('click', (event) => {
+      const target = (event.target as HTMLElement).closest('button');
+      const tab = target?.dataset.routeTab;
+      if (!tab) return;
+      for (const button of Array.from(this.routeSubtabs.children)) {
+        button.classList.toggle('on', button === target);
+      }
+      this.routeCols.classList.toggle('hidden', tab !== 'cols');
+      this.routeSaved.classList.toggle('hidden', tab !== 'saved');
+    });
+    this.routeSavedList.addEventListener('click', (event) => {
+      const button = (event.target as HTMLElement).closest<HTMLButtonElement>(
+        'button[data-saved]',
+      );
+      const index = button?.dataset.saved;
+      if (index !== undefined) this.handlers.onSavedRoute(Number(index));
+    });
+    this.setSavedRoutes([]);
     must('btn-route-clear').addEventListener('click', () => this.handlers.onClearRoute());
     must('btn-gpx-alt-clear').addEventListener('click', () => this.handlers.onClearGpxAlt());
 
@@ -1097,13 +1126,20 @@ export class Ui {
   private bindConnections(): void {
     this.tabs.addEventListener('click', (event) => {
       const target = (event.target as HTMLElement).closest('button');
-      const tab = target?.dataset.tab as 'ride' | 'link' | 'settings' | 'rider' | undefined;
+      const tab = target?.dataset.tab as
+        | 'ride'
+        | 'routes'
+        | 'link'
+        | 'settings'
+        | 'rider'
+        | undefined;
       if (!tab) return;
       for (const button of Array.from(this.tabs.children)) {
         button.classList.toggle('on', button === target);
       }
       const panels: Record<typeof tab, HTMLElement> = {
         ride: this.tabRide,
+        routes: this.tabRoutes,
         link: this.tabLink,
         settings: this.tabSettings,
         rider: this.tabRider,
@@ -2031,6 +2067,26 @@ export class Ui {
       text ?? 'Aucun parcours chargé : chaque carrefour te propose ses directions.';
     this.gpxRoute.classList.toggle('loaded', text !== null);
     must('btn-route-clear').classList.toggle('hidden', text === null);
+  }
+
+  /** Les parcours GPX téléchargés, gardés sur l'appareil : un toucher les charge. */
+  setSavedRoutes(routes: Array<{ name: string; detail: string }>): void {
+    this.routeSavedList.replaceChildren();
+    if (routes.length === 0) {
+      this.routeSavedNote.textContent =
+        'Aucun GPX téléchargé : ajoute un fichier .gpx ci-dessus. Chaque GPX chargé garde ses pentes pour les balades suivantes.';
+      return;
+    }
+    this.routeSavedNote.textContent =
+      'Touche un parcours pour le charger. Chaque GPX téléchargé garde ses pentes pour les balades suivantes.';
+    routes.forEach((route, index) => {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'route-item';
+      button.dataset.saved = String(index);
+      button.textContent = `${route.name} — ${route.detail}`;
+      this.routeSavedList.append(button);
+    });
   }
 
   /** GPX altitudes state and the forget button, both in the home settings. */

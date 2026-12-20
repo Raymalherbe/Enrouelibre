@@ -333,7 +333,9 @@ function profileOf(
   hf: HeightField,
   elev?: GpxElevation | null,
 ): EdgeProfile | null {
-  if (edge.bridge) return null;
+  // A bridge keeps its deck and a tunnel its bore: a shelf would lift the
+  // valley under the bridge and cut the hill away over the tunnel.
+  if (edge.bridge || edge.tunnel) return null;
   const pts = resamplePolyline(edge.pts, 3);
   if (pts.length < 2) return null;
   const raw: number[] = [];

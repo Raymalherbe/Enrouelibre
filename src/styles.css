@@ -962,7 +962,8 @@ button.mini {
 }
 
 .route-pick input[type='file'],
-.route-pick select {
+.route-pick select,
+#gpx-file {
   width: 100%;
   min-height: 44px;
   padding: 8px;
@@ -978,7 +979,8 @@ button.mini {
   font-family: inherit;
 }
 
-.route-pick input[type='file']::file-selector-button {
+.route-pick input[type='file']::file-selector-button,
+#gpx-file::file-selector-button {
   font: inherit;
   font-size: 12px;
   font-weight: 600;
@@ -988,6 +990,63 @@ button.mini {
   border-radius: 8px;
   padding: 7px 10px;
   margin-right: 8px;
+}
+
+/* Onglet Parcours : sous-onglets Cols / GPX téléchargés et listes de parcours. */
+.route-subtabs {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+  margin: 8px 0 10px;
+}
+
+.route-subtabs button {
+  font-size: 12px;
+  padding: 8px 6px;
+  min-height: 40px;
+}
+
+.route-subtabs button.on {
+  background: rgba(182, 242, 74, 0.18);
+  border-color: rgba(182, 242, 74, 0.6);
+  color: var(--accent);
+}
+
+.route-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 8px 0;
+}
+
+.route-item {
+  width: 100%;
+  min-height: 44px;
+  padding: 10px 12px;
+  font-size: 12px;
+  text-align: left;
+  line-height: 1.35;
+  color: var(--fg);
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid var(--panel-b);
+  border-radius: 12px;
+}
+
+.route-item:active {
+  background: rgba(182, 242, 74, 0.18);
+  border-color: rgba(182, 242, 74, 0.6);
+}
+
+.route-upload {
+  display: block;
+  margin: 10px 0 6px;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.route-upload small {
+  font-weight: 400;
+  color: var(--dim);
 }
 
 #gpx-route.loaded {
@@ -1314,6 +1373,11 @@ code {
   background: rgba(182, 242, 74, 0.18);
   border-color: rgba(182, 242, 74, 0.6);
   color: var(--accent);
+}
+
+/* Cinq onglets : le dernier (Personnalisation) prend les deux colonnes. */
+.picker-tabs button[data-tab='rider'] {
+  grid-column: 1 / -1;
 }
 
 /* Cycliste / Utilisateur / Dressing, sous l'aperçu 3D. */

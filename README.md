@@ -43,13 +43,21 @@ alors que le MNT descend de 10 m sous lui).
 
 1. Chercher une ville / un col (Nominatim), cliquer sur la carte, ou « Ma position ».
 2. Régler le **rayon de chargement** (600 m à 2,5 km).
-3. Facultatif : choisir un **col connu** dans la liste des parcours GPX intégrés
-   (Alpe d'Huez, Mont Ventoux, Tourmalet, Galibier…) ou charger ton propre **parcours
-   GPX** (montre, Strava, Komoot…) — la trace est dessinée sur la carte, le départ se
-   place sur son premier point et le cycliste suit la trace aux carrefours.
+3. Facultatif : ouvrir l'onglet **Parcours** et choisir un **col connu** (Alpe d'Huez,
+   Mont Ventoux, Tourmalet, Galibier…) ou un **parcours GPX téléchargé** (montre,
+   Strava, Komoot…) — la trace est dessinée sur la carte, le départ se place sur son
+   premier point et le cycliste suit la trace aux carrefours.
 4. Cocher « Inverser le sens de départ » si besoin, puis **Démarrer la balade**.
 
-Les onglets **Paramètres** et **Personnalisation** complètent l'accueil.
+Les onglets **Parcours**, **Paramètres** et **Personnalisation** complètent l'accueil.
+
+- **Parcours** : deux sous-onglets. **Cols** liste les parcours GPX intégrés (nom,
+  longueur et pente moyenne) ; un toucher charge le col. **GPX téléchargés** permet de
+  télécharger un fichier `.gpx` et liste les parcours déjà téléchargés, gardés sur
+  l'appareil : un toucher les charge de nouveau pour une nouvelle balade. Chaque GPX
+  téléchargé garde ses altitudes : elles donnent les pentes des routes qu'il suit, sur
+  cette balade comme sur les **balades suivantes** sur ces mêmes routes, même sans
+  parcours chargé. Les huit derniers GPX sont gardés.
 
 - **Paramètres** : les mêmes réglages que le panneau ⚙ de la balade (qualité
 graphique, caméra recul / hauteur / angle / champ de vision, ombres, bocage photo
@@ -359,12 +367,18 @@ la balade ou quand la page passe en arrière-plan.
   recalcul de zone. Charger un GPX remplace la destination, et l'inverse. Le point
   choisi est ramené sur la route la plus proche ; dans la zone chargée, même un point
   éloigné des routes y est ramené, hors zone il faut une route à moins de 120 m.
-- **Cols connus en GPX intégrés** : la liste « Cols connus » de l'écran de départ
+- **Cols connus en GPX intégrés** : le sous-onglet **Cols** de l'onglet **Parcours**
   propose les montées des cols les plus réputés, du pied au sommet, avec l'altitude
   à chaque point (trace sur route réelle, altimétrie IGN RGE ALTI). Les fichiers
   `.gpx` sont servis avec l'app depuis `public/parcours/` ; choisir un col le charge
   comme un GPX importé (mêmes pentes, même guidage, mêmes rechargements de zone).
-  Le menu indique pour chacun la longueur et la pente moyenne.
+  La liste indique pour chacun la longueur et la pente moyenne.
+- **GPX téléchargés** : le second sous-onglet de **Parcours** garde les parcours
+  importés (les huit derniers) et les montre avec leur nom et leur longueur. Un
+  toucher sur l'un d'eux le charge comme un GPX fraîchement importé ; ses altitudes
+  sont déjà enregistrées et s'appliquent aux routes qu'il suit, sur cette balade
+  et sur les suivantes. Le bouton « Oublier les pentes GPX enregistrées » de
+  l'onglet Paramètres efface cette liste.
 - **Écran allumé pendant la balade** : le verrou d'écran (`Screen Wake Lock`) est
   repris au départ et à chaque retour dans l'application, avec ou sans parcours GPX,
   pour que le téléphone ne se mette pas en veille en roulant.
@@ -383,6 +397,16 @@ ferrée — pour garder un vrai passage en dessous. La route et le cycliste suiv
 ce tablier, tandis que le terrain garde la rivière ou le fond de vallée en
 dessous : plus de route qui plonge dans l'eau. Une route qui passe sous un pont
 garde son propre niveau au lieu de monter sur le tablier.
+- **Tunnels** : les ways taguées `tunnel=*` (`yes`, `building_passage`…) passent
+  **sous la colline** au lieu de la gravir : le plancher du boyau est une ligne droite
+  entre les altitudes des deux portails, le terrain garde le relief au-dessus, et un
+  **boyau** (murs, plafond, trottoir) entoure la route pour que le cycliste roule
+  dedans. Chaque extrémité ouverte porte un **portail** en pierre (deux piédroits, un
+  linteau et un chapeau) qui laisse voir le trou noir du tunnel. Dès qu'on entre,
+  l'éclairage baisse, le brouillard s'assombrit et l'exposition se réduit, puis tout
+  revient à la sortie : l'obscurité monte progressivement sur 9 m après le portail, si
+  bien qu'un petit passage garde toujours un portail en vue. Un tunnel coupé en
+  plusieurs tronçons par OSM n'a qu'un portail par bout.
 - **Voies ferrées** : les ways `railway=rail|light_rail|narrow_gauge|preserved|tram`
   sont dessinés (ballast, traverses, deux rails), et une voie taguée `bridge=yes`
   reçoit son propre tablier, surélevé au-dessus des routes, rivières ou autres
@@ -512,8 +536,14 @@ recadrer à la main. Les images ne quittent pas l'appareil.
 - **Ponts approximatifs** : profil tendu entre les altitudes des deux extrémités de
   la voie, avec des piles régulières et une surélévation lissée au-dessus de
   l'obstacle, sans câbles, arche ni courbure réelle ; une voie taguée `bridge=yes` qui
-  déborde de l'ouvrage dans OSM donne un tablier trop long. Les tunnels ne sont pas
-  modélisés — la route traverse la colline.
+  déborde de l'ouvrage dans OSM donne un tablier trop long.
+- **Tunnels approximatifs** : le plancher est une droite entre les deux portails (la
+  vraie pente de la galerie n'est pas connue), et le boyau est un cadre simple (murs
+  droits, plafond plat, sans arche ni éclairage propre). Le relief au-dessus reste
+  celui du MNT : il peut manquer un peu de terre au ras d'un portail, où la colline
+  est plus basse que le plafond, et un très long tunnel qui dépasse la zone chargée
+  reçoit un portail provisoire au bord de la tuile. Le revêtement n'est pas changé et
+  les véhicules ou piétons ne sont pas modélisés.
 - **Sens uniques : choix libre en manuel** : l'itinéraire vers une destination
   respecte `oneway=yes` / `oneway=-1`, mais le choix libre à un carrefour et le
   guidage d'un GPX importé peuvent toujours prendre n'importe quelle branche (choix
@@ -579,6 +609,8 @@ src/roads3d.ts        rubans de route drapés sur le MNT + disques d'intersectio
 src/decks.ts          tabliers de pont : profil, largeur, hauteur en un point (pur)
 src/barriers.ts       murets/haies/clôtures : styles, écart à la chaussée, extrusion (pur)
 src/bridges.ts        dalle et garde-corps des ponts (géométrie Three.js)
+src/tunnels.ts        boyaux de tunnel : plancher tendu, portails, obscurité (pur)
+src/tunnel3d.ts       géométrie Three.js des tunnels : murs, plafond, portails
 src/details.ts        bâtiments (façades/toits/portes), arbres instanciés, eau, murs
 src/cyclist.ts        vélo + coureur, IK des jambes, animation
 src/physics.ts        puissance / gravité / traînée, braquets, télémétrie
@@ -615,6 +647,5 @@ le jeton utilisé pour pousser le fichier de workflow ait la permission
 1. Valider le FTMS sur un vrai home trainer (le protocole est couvert par le faux
 trainer de `tests/ftms-check.ts` ; restent la puissance, la cadence et la résistance
 réelles à la pente).
-2. Tunnels (portails + obscurité).
-3. Streamer le réseau routier en tuiles plutôt que par rayon, pour des sorties de 100 km.
-4. Modes one-way : respecter les sens uniques aussi dans le choix libre et les GPX.
+2. Streamer le réseau routier en tuiles plutôt que par rayon, pour des sorties de 100 km.
+3. Modes one-way : respecter les sens uniques aussi dans le choix libre et les GPX.

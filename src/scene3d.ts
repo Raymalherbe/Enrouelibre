@@ -17,6 +17,7 @@ import { Block, ColLayer } from './colview';
 import { clamp, LocalProjection } from './geo';
 import { RoadGraph } from './graph';
 import { BridgeLayer } from './bridges';
+import { TunnelLayer } from './tunnel3d';
 import { RailLayer } from './rails';
 import { SeaLayer } from './sea';
 import { SeaMask } from './seamask';
@@ -85,6 +86,7 @@ export class Scene3D {
   private terrain: TerrainLayer;
   private roads = new RoadLayer();
   private bridges = new BridgeLayer();
+  private tunnels = new TunnelLayer();
   private rails = new RailLayer();
   private sea = new SeaLayer();
   private distant = new DistantRelief();
@@ -111,6 +113,10 @@ export class Scene3D {
     45,
     new Date(),
   );
+  /** Darkness of the tunnel the rider is in, smoothed: 0 outside, 1 deep in. */
+  private tunnelDark = 0;
+  private fogBase = new THREE.Color();
+  private tunnelFog = new THREE.Color(0x0b0e12);
   private signGroup = new THREE.Group();
   private raycaster = new THREE.Raycaster();
   private shadowPlane: THREE.Mesh;
@@ -300,6 +306,7 @@ export class Scene3D {
     const details = new DetailLayer(hf, land, quality);
     const roads = new RoadLayer();
     const bridges = new BridgeLayer();
+    const tunnels = new TunnelLayer();
     const rails = new RailLayer();
 
     // Road shelves first: a bridge abutment meets the approach at the shelf
@@ -320,6 +327,10 @@ export class Scene3D {
     const built = bridges.build(graph, hf, under);
     hf.setDecks(built.decks);
     hf.setRamps(built.ramps);
+    // Tunnel bores before the road ribbons: the ribbon and the rider follow
+    // the floor between the portals, under the hill the terrain keeps.
+    const bored = tunnels.build(graph, hf);
+    hf.setTunnels(bored.spans);
     await this.breathe();
 
     await roads.build(graph, hf, () => this.breathe(), true);
@@ -349,11 +360,13 @@ export class Scene3D {
       this.roads.group,
       this.details.group,
       this.bridges.group,
+      this.tunnels.group,
       this.rails.group,
     );
     this.terrain.dispose();
     this.roads.destroy();
     this.bridges.dispose();
+    this.tunnels.dispose();
     this.rails.destroy();
     this.details.dispose();
     this.clearSigns();
@@ -361,9 +374,18 @@ export class Scene3D {
     this.terrain = terrain;
     this.roads = roads;
     this.bridges = bridges;
+    this.tunnels = tunnels;
     this.rails = rails;
     this.details = details;
-    this.scene.add(terrain.group, roads.group, details.group, bridges.group, rails.group);
+    this.tunnelDark = 0;
+    this.scene.add(
+      terrain.group,
+      roads.group,
+      details.group,
+      bridges.group,
+      tunnels.group,
+      rails.group,
+    );
     this.sea.build(seaMask);
     this.sea.group.visible = true;
     // The two Paris monuments stand at their real coordinates; they are built
@@ -472,6 +494,8 @@ export class Scene3D {
     const built = this.bridges.append(graph, hf, newEdges, under);
     hf.addDecks(built.decks);
     hf.addRamps(built.ramps);
+    const bored = this.tunnels.append(graph, hf, newEdges);
+    hf.addTunnels(bored.spans);
     await this.roads.appendEdges(
       graph,
       hf,
@@ -596,24 +620,34 @@ export class Scene3D {
 
     this.hemi.color.setHex(look.hemiSky);
     this.hemi.groundColor.setHex(look.hemiGround);
-    this.hemi.intensity = look.hemiIntensity;
 
     this.sun.color.setHex(look.sunColor);
-    this.sun.intensity = look.sunIntensity;
     // The moon lights the road at night but does not cast the sun's shadows.
     this.sun.castShadow = this.quality.shadows && look.sunIntensity > 0.5 && look.night < 0.5;
 
-    const fog = this.scene.fog as THREE.FogExp2;
-    fog.color.setHex(look.fogColor);
-    fog.density = look.fogDensity;
-
-    this.renderer.toneMappingExposure = look.exposure;
+    this.fogBase.setHex(look.fogColor);
+    this.applyTunnelLight();
     this.terrain.setEnvironment(look.snowCover, look.groundTint);
     this.distant.setEnvironment(look.snowCover, look.groundTint);
     this.details.setSeason(look.leafTint, look.snowCover);
     this.details.setNight(look.night);
     this.landmarks.setNight(look.night);
     this.weather.setMode(look.precipitation);
+  }
+
+  /**
+   * Light and fog of the chosen look, dimmed by the tunnel the rider is in.
+   * Outside a tunnel (`tunnelDark` = 0) the look is used as is.
+   */
+  private applyTunnelLight(): void {
+    const look = this.look;
+    const dark = this.tunnelDark;
+    this.hemi.intensity = look.hemiIntensity * (1 - 0.82 * dark);
+    this.sun.intensity = look.sunIntensity * (1 - 0.9 * dark);
+    const fog = this.scene.fog as THREE.FogExp2;
+    fog.color.copy(this.fogBase).lerp(this.tunnelFog, dark * 0.85);
+    fog.density = look.fogDensity + 0.014 * dark;
+    this.renderer.toneMappingExposure = look.exposure * (1 - 0.5 * dark);
   }
 
   /** Hand the nearest col's panels and rails to the layer (rebuilt later). */
@@ -738,6 +772,14 @@ export class Scene3D {
   }
 
   update(dt: number, pose: RidePose, running: boolean, footDown = false): void {
+    // A tunnel darkens the scene as the rider goes in, and brightens it again
+    // at the far portal: the change is smoothed so it never snaps.
+    const darkTarget = this.world ? this.world.hf.tunnelDarknessAt(pose.x, pose.z) : 0;
+    const darkNext = this.tunnelDark + (darkTarget - this.tunnelDark) * Math.min(1, dt * 7);
+    if (Math.abs(darkNext - this.tunnelDark) > 0.001) {
+      this.tunnelDark = darkNext;
+      this.applyTunnelLight();
+    }
     // The road ribbon is drawn above the DEM: the wheels stand on the asphalt,
     // not on the terrain the asphalt hides.
     const y = pose.altitude + ROAD_LIFT + 0.004;
@@ -1154,11 +1196,13 @@ export class Scene3D {
       this.roads.group,
       this.details.group,
       this.bridges.group,
+      this.tunnels.group,
       this.rails.group,
     );
     this.terrain.dispose();
     this.roads.destroy();
     this.bridges.dispose();
+    this.tunnels.dispose();
     this.rails.destroy();
     this.details.dispose();
     this.landmarks.dispose();
@@ -1167,6 +1211,7 @@ export class Scene3D {
     this.clearSigns();
     this.roads = new RoadLayer();
     this.rails = new RailLayer();
+    this.tunnels = new TunnelLayer();
   }
 
   dispose(): void {

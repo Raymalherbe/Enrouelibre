@@ -5,6 +5,7 @@ import { BridgeDeck, deckHeightAt, RoadRamp } from './decks';
 import { ElevationService } from './elevation';
 import { GeoPoint, LocalProjection, WorldPoint, bearingXZ } from './geo';
 import type { GpxElevation } from './gpxelev';
+import { TunnelSpan, tunnelDarknessOf, tunnelPointAt } from './tunnels';
 
 /** Spatial cell of the bridge-deck lookup, in metres. */
 const DECK_CELL = 48;
@@ -78,6 +79,8 @@ interface RampSegment {
 export class HeightField {
   private decks: BridgeDeck[] = [];
   private deckCells = new Map<string, number[]>();
+  private tunnelSpans: TunnelSpan[] = [];
+  private tunnelCells = new Map<string, number[]>();
   private shelves: RoadShelf[] = [];
   private shelfCells = new Map<string, number[]>();
   private rampSegments: RampSegment[] = [];
@@ -142,6 +145,73 @@ export class HeightField {
   clearDecks(): void {
     this.decks = [];
     this.deckCells.clear();
+  }
+
+  /**
+   * Register the tunnel bores. Unlike a bridge deck, the ground keeps the DEM
+   * over the tunnel: the hill stays a hill, and only the tunnel's own edge (or
+   * a point inside the bore) reads the floor below it.
+   */
+  private indexTunnel(span: TunnelSpan, index: number): void {
+    const pad = span.halfWidth + 1;
+    for (let i = 0; i < span.pts.length - 1; i++) {
+      const a = span.pts[i];
+      const b = span.pts[i + 1];
+      const x0 = Math.floor((Math.min(a.x, b.x) - pad) / DECK_CELL);
+      const x1 = Math.floor((Math.max(a.x, b.x) + pad) / DECK_CELL);
+      const z0 = Math.floor((Math.min(a.z, b.z) - pad) / DECK_CELL);
+      const z1 = Math.floor((Math.max(a.z, b.z) + pad) / DECK_CELL);
+      for (let cx = x0; cx <= x1; cx++) {
+        for (let cz = z0; cz <= z1; cz++) {
+          const key = `${cx},${cz}`;
+          const list = this.tunnelCells.get(key);
+          if (!list) this.tunnelCells.set(key, [index]);
+          else if (!list.includes(index)) list.push(index);
+        }
+      }
+    }
+  }
+
+  setTunnels(spans: TunnelSpan[]): void {
+    this.tunnelSpans = spans;
+    this.tunnelCells.clear();
+    spans.forEach((span, index) => this.indexTunnel(span, index));
+  }
+
+  /** Add the tunnels of a new tile without touching those already indexed. */
+  addTunnels(spans: TunnelSpan[]): void {
+    for (const span of spans) {
+      const index = this.tunnelSpans.length;
+      this.tunnelSpans.push(span);
+      this.indexTunnel(span, index);
+    }
+  }
+
+  clearTunnels(): void {
+    this.tunnelSpans = [];
+    this.tunnelCells.clear();
+  }
+
+  /** Floor level of a bore at a world point, or null when off its tube. */
+  private tunnelHeight(x: number, z: number, ownerId?: number | null): number | null {
+    const list = this.tunnelCells.get(
+      `${Math.floor(x / DECK_CELL)},${Math.floor(z / DECK_CELL)}`,
+    );
+    if (!list) return null;
+    let best: number | null = null;
+    for (const index of list) {
+      const span = this.tunnelSpans[index];
+      if (ownerId !== undefined && ownerId !== null && span.edgeId !== ownerId) continue;
+      const hit = tunnelPointAt(span, x, z);
+      if (hit !== null && (best === null || hit.y > best)) best = hit.y;
+    }
+    return best;
+  }
+
+  /** 0 outside the tunnels, 1 deep inside: the darkness the scene follows. */
+  tunnelDarknessAt(x: number, z: number): number {
+    if (this.tunnelSpans.length === 0) return 0;
+    return tunnelDarknessOf(this.tunnelSpans, x, z);
   }
 
   /**
@@ -600,8 +670,14 @@ export class HeightField {
    * overhead; without it, the highest deck wins (the rider on its own bridge).
    */
   at(x: number, z: number, ownerId?: number | null): number | null {
-    if (this.decks.length === 0) return this.groundAt(x, z);
-    const deck = this.deckHeight(x, z, ownerId);
+    if (this.decks.length === 0 && this.tunnelSpans.length === 0) {
+      return this.groundAt(x, z);
+    }
+    let deck = this.deckHeight(x, z, ownerId);
+    // A tunnel floor is below the hill that the DEM keeps over it: the rider,
+    // the road ribbon and the camera inside the bore read it as the surface.
+    const tunnel = this.tunnelHeight(x, z, ownerId);
+    if (tunnel !== null && (deck === null || tunnel > deck)) deck = tunnel;
     if (deck !== null) return deck;
     return this.groundAt(x, z);
   }
