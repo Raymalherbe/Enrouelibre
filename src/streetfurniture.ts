@@ -12,6 +12,8 @@ export type SignKind = 'stop' | 'give_way' | 'priority';
 
 export type FurnitureKind =
   | SignKind
+  | 'traffic_signal'
+  | 'street_name'
   | 'street_lamp'
   | 'gate'
   | 'lift_gate'
@@ -38,10 +40,24 @@ export interface FurnitureItem {
   width: number;
   /** Height above the ground, in metres. */
   height: number;
+  /** Text of a street-name plate. */
+  label?: string;
 }
 
 export interface SignPanel {
   kind: SignKind;
+  x: number;
+  y: number;
+  z: number;
+  nx: number;
+  nz: number;
+  width: number;
+  height: number;
+}
+
+/** Face of a street-name plate on its post, beside the road it names. */
+export interface NamePanel {
+  label: string;
   x: number;
   y: number;
   z: number;
@@ -72,6 +88,7 @@ export function furnitureKindOf(tags: Record<string, string>): FurnitureKind | n
   if (tags.highway === 'give_way') return 'give_way';
   if (tags.highway === 'priority') return 'priority';
   if (tags.highway === 'street_lamp') return 'street_lamp';
+  if (tags.highway === 'traffic_signals') return 'traffic_signal';
   switch (tags.barrier) {
     case 'gate':
       return 'gate';
@@ -148,6 +165,10 @@ export function furnitureSize(
       return { width: 0.86, height: 0.78 };
     case 'priority':
       return { width: 0.66, height: 0.66 };
+    case 'traffic_signal':
+      return { width: 0.36, height: 3.2 };
+    case 'street_name':
+      return { width: 1.2, height: 0.26 };
     case 'street_lamp':
       return { width: 1.15, height: measure(tags, 'height', 3, 12) ?? 7.5 };
     case 'gate':
@@ -211,6 +232,10 @@ const STONE: RGB = [0.52, 0.5, 0.46];
 const RED: RGB = [0.8, 0.17, 0.14];
 const WHITE: RGB = [0.93, 0.93, 0.9];
 const BOLLARD: RGB = [0.3, 0.32, 0.34];
+const SIGNAL_HEAD: RGB = [0.09, 0.1, 0.11];
+const SIGNAL_RED: RGB = [0.95, 0.12, 0.09];
+const SIGNAL_AMBER: RGB = [0.98, 0.72, 0.12];
+const SIGNAL_GREEN: RGB = [0.16, 0.82, 0.34];
 
 function tri(
   positions: number[],
@@ -330,6 +355,47 @@ export function furnitureGeometry(
       // sign.
       const top = ground + 2.15 + height / 2 - 0.02;
       post(positions, colors, x, z, base, top, 0.045, 1, 0, POST_GREY);
+      continue;
+    }
+
+    if (item.kind === 'street_name') {
+      // The plate itself is a textured face in front of the post (details.ts).
+      const top = ground + 2.15 + height / 2 - 0.02;
+      post(positions, colors, x, z, base, top, 0.045, 1, 0, POST_GREY);
+      continue;
+    }
+
+    if (item.kind === 'traffic_signal') {
+      // Dark pole, signal head at the top, three lenses facing the traffic.
+      const headH = 1.05;
+      const headY = ground + height - headH / 2;
+      post(positions, colors, x, z, base, ground + height - headH + 0.12, 0.07, 1, 0, DARK_METAL);
+      box(positions, colors, x, headY, z, width / 2, headH / 2, 0.1, tx, tz, nx, nz, SIGNAL_HEAD);
+      const lensHalf = width * 0.3;
+      const lensT = 0.025;
+      const lensOff = 0.1 + lensT;
+      const lenses: Array<[number, RGB]> = [
+        [0.31, SIGNAL_RED],
+        [0, SIGNAL_AMBER],
+        [-0.31, SIGNAL_GREEN],
+      ];
+      for (const [dy, color] of lenses) {
+        box(
+          positions,
+          colors,
+          x + nx * lensOff,
+          headY + dy,
+          z + nz * lensOff,
+          lensHalf,
+          0.105,
+          lensT,
+          tx,
+          tz,
+          nx,
+          nz,
+          color,
+        );
+      }
       continue;
     }
 
@@ -560,6 +626,35 @@ export function signPanels(
       kind: item.kind,
       x: item.x + item.nx * FACE_OFFSET,
       y: (groundAt(item.x, item.z) as number) + 2.15,
+      z: item.z + item.nz * FACE_OFFSET,
+      nx: item.nx,
+      nz: item.nz,
+      width: item.width,
+      height: item.height,
+    });
+  }
+  return panels;
+}
+
+/** Width of a street-name plate, from the length of the name, in metres. */
+export function streetNamePlateWidth(label: string): number {
+  return Math.max(0.9, Math.min(1.9, 0.22 + label.length * 0.105));
+}
+
+/** Textured face of every street-name plate, in front of its post. */
+export function streetNamePanels(
+  items: readonly FurnitureItem[],
+  groundAt: (x: number, z: number) => number | null,
+): NamePanel[] {
+  const panels: NamePanel[] = [];
+  for (const item of items) {
+    if (item.kind !== 'street_name' || !item.label) continue;
+    const ground = groundAt(item.x, item.z);
+    if (ground === null) continue;
+    panels.push({
+      label: item.label,
+      x: item.x + item.nx * FACE_OFFSET,
+      y: ground + 2.15,
       z: item.z + item.nz * FACE_OFFSET,
       nx: item.nx,
       nz: item.nz,

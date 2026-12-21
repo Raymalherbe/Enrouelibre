@@ -24,9 +24,13 @@ import {
   furnitureKindOf,
   furnitureSize,
   isGateKind,
+  NamePanel,
   SignKind,
+  SignPanel,
   signFacing,
   signPanels,
+  streetNamePanels,
+  streetNamePlateWidth,
 } from './streetfurniture';
 import { QualityPreset } from './config';
 import { ROAD_EDGE } from './graph';
@@ -43,6 +47,18 @@ import { waterHalfWidth } from './water';
 import { inLandmarkFootprint } from './landmarks';
 
 const CELL = 300;
+/** Grid step used to tell a built-up street from a bare country road, in metres. */
+const BUILT_CELL = 40;
+/** Roads that carry a street-name plate in built-up areas. */
+const STREET_NAME_HIGHWAYS = new Set([
+  'primary',
+  'secondary',
+  'tertiary',
+  'unclassified',
+  'residential',
+  'living_street',
+  'pedestrian',
+]);
 /** Detail cells built per frame, so a region change never stalls the ride. */
 const CELLS_PER_FRAME = 2;
 
@@ -458,6 +474,33 @@ function signTexture(kind: SignKind): THREE.CanvasTexture {
   return texture;
 }
 
+/** Face of a street-name plate: blue plate, white border and white name. */
+function streetNameTexture(label: string): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 512;
+  canvas.height = 104;
+  const ctx = canvas.getContext('2d') as CanvasRenderingContext2D;
+  ctx.fillStyle = '#1c4a86';
+  ctx.fillRect(0, 0, 512, 104);
+  ctx.strokeStyle = '#f2f4f6';
+  ctx.lineWidth = 6;
+  ctx.strokeRect(7, 7, 498, 90);
+  ctx.fillStyle = '#ffffff';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  const text = label.toLocaleUpperCase('fr-FR');
+  let size = 52;
+  do {
+    ctx.font = `bold ${size}px Arial, Helvetica, sans-serif`;
+    size -= 2;
+  } while (ctx.measureText(text).width > 452 && size > 18);
+  ctx.fillText(text, 256, 55);
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.anisotropy = 4;
+  return texture;
+}
+
 /**
  * Back of a sign plate, as an alpha mask for the grey back material: white
  * inside the outline, black outside. The back shows no colour, no text and no
@@ -512,6 +555,18 @@ export class DetailLayer {
   private buildingMaterial = createBuildingMaterial();
   private signMaterials: Record<SignKind, THREE.MeshStandardMaterial>;
   private signBackMaterials: Record<SignKind, THREE.MeshStandardMaterial>;
+  /** One textured material per street name, drawn once on a canvas. */
+  private nameMaterials = new Map<string, THREE.MeshStandardMaterial>();
+  private nameBackMaterial = new THREE.MeshStandardMaterial({
+    color: 0x9a9fa2,
+    roughness: 0.8,
+    metalness: 0.05,
+    side: THREE.BackSide,
+  });
+  /** Road ways whose street-name plates are already placed. */
+  private seenStreetWays = new Set<number>();
+  /** Positions of placed plates, by lower-case name, to avoid twins. */
+  private streetNamePlaced = new Map<string, Array<{ x: number; z: number }>>();
   private barrierMaterial = new THREE.MeshStandardMaterial({
     vertexColors: true,
     roughness: 0.95,
@@ -753,6 +808,8 @@ export class DetailLayer {
       this.boxCache = null;
       this.clearHedgeDetail();
       this.photoCells.clear();
+      this.seenStreetWays.clear();
+      this.streetNamePlaced.clear();
     }
     this.hedgeDetailDirty = true;
 
@@ -786,6 +843,9 @@ export class DetailLayer {
     // the buildings are bucketed.
     this.roads = world.roads;
     this.proj = proj;
+    // Coarse grid of building centres: a street-name plate only stands where
+    // houses line the street, not along a bare country road.
+    const builtCells = new Set<string>();
     let built = 0;
     for (const way of world.buildings) {
       if (breathe && ++built % 150 === 0) await breathe();
@@ -848,6 +908,7 @@ export class DetailLayer {
         seed,
         real,
       });
+      builtCells.add(`${Math.floor(cx / BUILT_CELL)},${Math.floor(cz / BUILT_CELL)}`);
     }
     if (breathe) await breathe();
 
@@ -895,7 +956,7 @@ export class DetailLayer {
       // blacktop is pushed to the kerb, like a wall mapped on the road axis.
       let x = raw.x;
       let z = raw.z;
-      if (kind === 'stop' || kind === 'give_way' || kind === 'priority' || kind === 'street_lamp' || kind === 'bollard') {
+      if (kind === 'stop' || kind === 'give_way' || kind === 'priority' || kind === 'traffic_signal' || kind === 'street_lamp' || kind === 'bollard') {
         const safe = clampToRoadside([raw], roads, 0.35)[0];
         x = safe.x;
         z = safe.z;
@@ -905,7 +966,7 @@ export class DetailLayer {
       let tz = 0;
       let nx = 0;
       let nz = 1;
-      if (kind === 'stop' || kind === 'give_way' || kind === 'priority') {
+      if (kind === 'stop' || kind === 'give_way' || kind === 'priority' || kind === 'traffic_signal') {
         // The face looks back at the traffic coming along the road; a node
         // tagged `direction=backward` faces the traffic running the other way.
         if (road) {
@@ -978,6 +1039,61 @@ export class DetailLayer {
         height: size.height,
       };
       ensure(cellOf(x, z)).furniture.push(item);
+    }
+
+    // --- Street-name plates: named streets in built-up areas --------------
+    // OSM puts the name on the road way, not on a sign node: a plate is raised
+    // beside each end of a named street that runs past houses, facing the
+    // traffic that comes along it.
+    for (const way of world.roads) {
+      if (this.seenStreetWays.has(way.id)) continue;
+      this.seenStreetWays.add(way.id);
+      if (!STREET_NAME_HIGHWAYS.has(way.tags.highway ?? '')) continue;
+      const label = (way.tags.name ?? '').trim();
+      if (label.length < 2 || label.length > 40) continue;
+      if (way.coords.length < 2) continue;
+      const pts = way.coords.map((c) => proj.toWorld(c.lon, c.lat));
+      const key = label.toLocaleLowerCase('fr-FR');
+      const placed = this.streetNamePlaced.get(key) ?? [];
+      for (const atStart of [true, false]) {
+        const p = atStart ? pts[0] : pts[pts.length - 1];
+        const q = atStart ? pts[1] : pts[pts.length - 2];
+        const dx = q.x - p.x;
+        const dz = q.z - p.z;
+        const len = Math.hypot(dx, dz);
+        if (len < 0.5) continue;
+        const bx = Math.floor(p.x / BUILT_CELL);
+        const bz = Math.floor(p.z / BUILT_CELL);
+        let builtHere = false;
+        for (let ox = -1; ox <= 1 && !builtHere; ox++) {
+          for (let oz = -1; oz <= 1 && !builtHere; oz++) {
+            if (builtCells.has(`${bx + ox},${bz + oz}`)) builtHere = true;
+          }
+        }
+        if (!builtHere) continue;
+        // Face the traffic coming along the street: at the start the face
+        // looks back out of the way, at the end it looks back into it.
+        const sign = atStart ? -1 : 1;
+        const nx = (dx / len) * sign;
+        const nz = (dz / len) * sign;
+        const safe = clampToRoadside([p], roads, 0.35)[0];
+        if (placed.some((o) => Math.hypot(o.x - safe.x, o.z - safe.z) < 12)) continue;
+        placed.push({ x: safe.x, z: safe.z });
+        const plate: FurnitureItem = {
+          kind: 'street_name',
+          label,
+          x: safe.x,
+          z: safe.z,
+          tx: -nz,
+          tz: nx,
+          nx,
+          nz,
+          width: streetNamePlateWidth(label),
+          height: 0.26,
+        };
+        ensure(cellOf(safe.x, safe.z)).furniture.push(plate);
+      }
+      this.streetNamePlaced.set(key, placed);
     }
     if (breathe) await breathe();
 
@@ -2719,48 +2835,12 @@ export class DetailLayer {
     }
 
     const panels = signPanels(items, groundAt);
-    if (panels.length === 0) return;
-    const byKind: Record<SignKind, typeof panels> = { stop: [], give_way: [], priority: [] };
+    const byKind: Record<SignKind, SignPanel[]> = { stop: [], give_way: [], priority: [] };
     for (const panel of panels) byKind[panel.kind].push(panel);
     for (const kind of Object.keys(byKind) as SignKind[]) {
       const list = byKind[kind];
       if (list.length === 0) continue;
-      const positions: number[] = [];
-      const normals: number[] = [];
-      const uvs: number[] = [];
-      for (const p of list) {
-        const rx = p.nz;
-        const rz = -p.nx;
-        const hw = p.width / 2;
-        const hh = p.height / 2;
-        const at = (sx: number, sy: number) => ({
-          x: p.x + rx * sx * hw,
-          y: p.y + sy * hh,
-          z: p.z + rz * sx * hw,
-        });
-        const a = at(-1, -1);
-        const b = at(1, -1);
-        const c = at(1, 1);
-        const d = at(-1, 1);
-        const corners: Array<{ v: { x: number; y: number; z: number }; u: number; w: number }> = [
-          { v: a, u: 0, w: 0 },
-          { v: b, u: 1, w: 0 },
-          { v: c, u: 1, w: 1 },
-          { v: a, u: 0, w: 0 },
-          { v: c, u: 1, w: 1 },
-          { v: d, u: 0, w: 1 },
-        ];
-        for (const corner of corners) {
-          positions.push(corner.v.x, corner.v.y, corner.v.z);
-          normals.push(p.nx, 0, p.nz);
-          uvs.push(corner.u, corner.w);
-        }
-      }
-      const geometry = new THREE.BufferGeometry();
-      geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
-      geometry.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
-      geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
-      geometry.computeBoundingSphere();
+      const geometry = this.panelGeometry(list);
       geometries.push(geometry);
       const mesh = new THREE.Mesh(geometry, this.signMaterials[kind]);
       mesh.name = `signs-${kind}`;
@@ -2774,6 +2854,94 @@ export class DetailLayer {
       back.updateMatrix();
       group.add(back);
     }
+
+    // Street-name plates, grouped by name: one mesh and one texture per name.
+    const names = streetNamePanels(items, groundAt);
+    const byName = new Map<string, NamePanel[]>();
+    for (const panel of names) {
+      const list = byName.get(panel.label);
+      if (list) list.push(panel);
+      else byName.set(panel.label, [panel]);
+    }
+    for (const [label, list] of byName) {
+      const geometry = this.panelGeometry(list);
+      geometries.push(geometry);
+      const mesh = new THREE.Mesh(geometry, this.nameMaterial(label));
+      mesh.name = 'street-names';
+      mesh.matrixAutoUpdate = false;
+      mesh.updateMatrix();
+      group.add(mesh);
+      const back = new THREE.Mesh(geometry, this.nameBackMaterial);
+      back.name = 'street-names-dos';
+      back.matrixAutoUpdate = false;
+      back.updateMatrix();
+      group.add(back);
+    }
+  }
+
+  /** Textured quad of every panel, facing its normal, with the same UVs. */
+  private panelGeometry(
+    panels: ReadonlyArray<{
+      x: number;
+      y: number;
+      z: number;
+      nx: number;
+      nz: number;
+      width: number;
+      height: number;
+    }>,
+  ): THREE.BufferGeometry {
+    const positions: number[] = [];
+    const normals: number[] = [];
+    const uvs: number[] = [];
+    for (const p of panels) {
+      const rx = p.nz;
+      const rz = -p.nx;
+      const hw = p.width / 2;
+      const hh = p.height / 2;
+      const at = (sx: number, sy: number) => ({
+        x: p.x + rx * sx * hw,
+        y: p.y + sy * hh,
+        z: p.z + rz * sx * hw,
+      });
+      const a = at(-1, -1);
+      const b = at(1, -1);
+      const c = at(1, 1);
+      const d = at(-1, 1);
+      const corners: Array<{ v: { x: number; y: number; z: number }; u: number; w: number }> = [
+        { v: a, u: 0, w: 0 },
+        { v: b, u: 1, w: 0 },
+        { v: c, u: 1, w: 1 },
+        { v: a, u: 0, w: 0 },
+        { v: c, u: 1, w: 1 },
+        { v: d, u: 0, w: 1 },
+      ];
+      for (const corner of corners) {
+        positions.push(corner.v.x, corner.v.y, corner.v.z);
+        normals.push(p.nx, 0, p.nz);
+        uvs.push(corner.u, corner.w);
+      }
+    }
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+    geometry.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
+    geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+    geometry.computeBoundingSphere();
+    return geometry;
+  }
+
+  private nameMaterial(label: string): THREE.MeshStandardMaterial {
+    let material = this.nameMaterials.get(label);
+    if (!material) {
+      material = new THREE.MeshStandardMaterial({
+        map: streetNameTexture(label),
+        roughness: 0.55,
+        metalness: 0.1,
+        side: THREE.FrontSide,
+      });
+      this.nameMaterials.set(label, material);
+    }
+    return material;
   }
 
   private addWater(builder: Builder, areas: AreaPoly[], rivers: RiverItem[]): void {

@@ -3,7 +3,12 @@
 
 import * as maplibregl from 'maplibre-gl';
 import type { Feature, FeatureCollection } from 'geojson';
-import { MAP_ATTRIBUTION, MAP_RASTER_TILES } from './config';
+import {
+  MAP_ATTRIBUTION,
+  MAP_ORTHO_ATTRIBUTION,
+  MAP_ORTHO_TILES,
+  MAP_RASTER_TILES,
+} from './config';
 import { LocalProjection } from './geo';
 import { RoadGraph } from './graph';
 
@@ -43,6 +48,22 @@ function rasterStyle(): maplibregl.StyleSpecification {
         attribution: MAP_ATTRIBUTION,
         maxzoom: 19,
       },
+      // Photo aérienne IGN BD ORTHO, cachée tant que le plan OSM reste choisi.
+      // Les deux jeux de tuiles vivent dans le même style : basculer ne fait
+      // que changer leur visibilité, les calques de route et de trace restent.
+      aerialBackdrop: {
+        type: 'raster',
+        tiles: [MAP_ORTHO_TILES],
+        tileSize: 256,
+        maxzoom: 7,
+      },
+      aerialBasemap: {
+        type: 'raster',
+        tiles: [MAP_ORTHO_TILES],
+        tileSize: 256,
+        attribution: MAP_ORTHO_ATTRIBUTION,
+        maxzoom: 19,
+      },
     },
     layers: [
       {
@@ -52,13 +73,64 @@ function rasterStyle(): maplibregl.StyleSpecification {
         paint: { 'raster-saturation': -0.1 },
       },
       {
+        id: 'aerial-backdrop',
+        type: 'raster',
+        source: 'aerialBackdrop',
+        layout: { visibility: 'none' },
+      },
+      {
         id: 'basemap',
         type: 'raster',
         source: 'basemap',
         paint: { 'raster-saturation': -0.1 },
       },
+      {
+        id: 'aerial-basemap',
+        type: 'raster',
+        source: 'aerialBasemap',
+        layout: { visibility: 'none' },
+      },
     ],
   };
+}
+
+/** Button on the 2D map: OSM plan (default) or IGN BD ORTHO aerial photo. */
+class AerialToggle implements maplibregl.IControl {
+  private container = document.createElement('div');
+  private button: HTMLButtonElement | null = null;
+  private aerial = false;
+
+  constructor(private onToggle: (aerial: boolean) => void) {}
+
+  onAdd(): HTMLElement {
+    this.container.className = 'maplibregl-ctrl maplibregl-ctrl-aerial';
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.addEventListener('click', () => {
+      this.aerial = !this.aerial;
+      this.refresh();
+      this.onToggle(this.aerial);
+    });
+    this.button = button;
+    this.container.append(button);
+    this.refresh();
+    return this.container;
+  }
+
+  onRemove(): void {
+    this.container.remove();
+    this.button = null;
+  }
+
+  private refresh(): void {
+    const button = this.button;
+    if (!button) return;
+    button.textContent = this.aerial ? 'Plan OSM' : 'Photo aérienne';
+    button.title = this.aerial
+      ? 'Revenir au plan OpenStreetMap'
+      : 'Afficher la photo aérienne IGN BD ORTHO';
+    button.setAttribute('aria-pressed', String(this.aerial));
+  }
 }
 
 const emptyCollection = (): FeatureCollection => ({ type: 'FeatureCollection', features: [] });
@@ -91,6 +163,7 @@ export class MapView {
     });
     this.map.addControl(new maplibregl.AttributionControl({ compact: true }), 'bottom-right');
     this.map.addControl(new maplibregl.NavigationControl({ showCompass: false }), 'top-right');
+    this.map.addControl(new AerialToggle((aerial) => this.setAerial(aerial)), 'bottom-left');
 
     if (options.onClick) {
       this.map.on('click', (event: maplibregl.MapMouseEvent) => {
@@ -113,6 +186,18 @@ export class MapView {
   onReady(fn: () => void): void {
     if (this.ready) fn();
     else this.pending.push(fn);
+  }
+
+  /** Show the OSM plan or the aerial photo; attribution follows the visible layer. */
+  private setAerial(aerial: boolean): void {
+    this.onReady(() => {
+      for (const id of ['backdrop', 'basemap']) {
+        this.map.setLayoutProperty(id, 'visibility', aerial ? 'none' : 'visible');
+      }
+      for (const id of ['aerial-backdrop', 'aerial-basemap']) {
+        this.map.setLayoutProperty(id, 'visibility', aerial ? 'visible' : 'none');
+      }
+    });
   }
 
   private initLayers(): void {

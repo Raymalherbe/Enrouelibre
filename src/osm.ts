@@ -40,7 +40,7 @@ export interface WorldData {
   railways: RawWay[];
   /** `barrier=*` and `natural=tree_row` ways: walls, hedges, fences, tree rows. */
   barriers: RawWay[];
-  /** Priority signs, street lamps, gates and point barriers. */
+  /** Priority signs, traffic lights, street lamps, gates and point barriers. */
   furniture: RawPoint[];
   trees: GeoPoint[];
   center: GeoPoint;
@@ -183,7 +183,7 @@ export function buildQuery(lat: number, lon: number, radius: number): string {
   way(around:${r},${lat},${lon})[barrier];
   way(around:${r},${lat},${lon})[natural=tree_row];
   node(around:${r},${lat},${lon})[natural=tree];
-  node(around:${r},${lat},${lon})[highway~"^(stop|give_way|priority|street_lamp)$"];
+  node(around:${r},${lat},${lon})[highway~"^(stop|give_way|priority|street_lamp|traffic_signals)$"];
   node(around:${r},${lat},${lon})[barrier];
 );
 out geom;`;
@@ -207,7 +207,7 @@ export function buildBboxQuery(bounds: BBox): string {
   way(${area})[barrier];
   way(${area})[natural=tree_row];
   node(${area})[natural=tree];
-  node(${area})[highway~"^(stop|give_way|priority|street_lamp)$"];
+  node(${area})[highway~"^(stop|give_way|priority|street_lamp|traffic_signals)$"];
   node(${area})[barrier];
 );
 out geom;`;

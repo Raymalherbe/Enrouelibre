@@ -2184,6 +2184,26 @@ code {
   font-size: 9px !important;
 }
 
+/* Bouton « Photo aérienne » / « Plan OSM » de la carte 2D. */
+.maplibregl-ctrl.maplibregl-ctrl-aerial button {
+  width: auto;
+  height: 34px;
+  padding: 0 10px;
+  border: 1px solid var(--panel-b);
+  border-radius: 10px;
+  background: rgba(8, 12, 18, 0.85);
+  color: #e8f0f7;
+  font: inherit;
+  font-size: 12px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.maplibregl-ctrl.maplibregl-ctrl-aerial button[aria-pressed='true'] {
+  border-color: rgba(182, 242, 74, 0.55);
+  color: #c9ff5e;
+}
+
 .maplibregl-ctrl-attrib a {
   color: #cfe0f0;
 }

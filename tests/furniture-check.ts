@@ -13,6 +13,8 @@ import {
   furnitureSize,
   signFacing,
   signPanels,
+  streetNamePanels,
+  streetNamePlateWidth,
   type FurnitureItem,
 } from '../src/streetfurniture';
 
@@ -45,6 +47,9 @@ export function runFurnitureChecks(): void {
   if (furnitureKindOf({ highway: 'give_way' }) !== 'give_way') fail('cédez-le-passage non reconnu');
   if (furnitureKindOf({ highway: 'priority' }) !== 'priority') fail('priorité non reconnue');
   if (furnitureKindOf({ highway: 'street_lamp' }) !== 'street_lamp') fail('lampadaire non reconnu');
+  if (furnitureKindOf({ highway: 'traffic_signals' }) !== 'traffic_signal') {
+    fail('feu tricolore non reconnu');
+  }
   for (const value of ['gate', 'lift_gate', 'swing_gate', 'bollard', 'cycle_barrier', 'block']) {
     if (furnitureKindOf({ barrier: value }) !== value) fail(`barrier=${value} non reconnu`);
   }
@@ -59,6 +64,15 @@ export function runFurnitureChecks(): void {
   }
   const wildLamp = furnitureSize('street_lamp', { height: '120' });
   if (wildLamp.height > 12) fail('un lampadaire de 120 m n’est pas plafonné');
+  const signalSize = furnitureSize('traffic_signal', {});
+  if (signalSize.height < 2.8 || signalSize.height > 3.6) fail('feu tricolore à la mauvaise hauteur');
+  if (streetNamePlateWidth('Rue A') < 0.899 || streetNamePlateWidth('Rue A') > 0.901) {
+    fail('plaque de nom de rue trop courte');
+  }
+  if (streetNamePlateWidth('Avenue du 8 Mai 1945') > 1.901 || streetNamePlateWidth('Avenue du 8 Mai 1945') < 1.2) {
+    fail('plaque de nom de rue mal dimensionnée');
+  }
+  if (streetNamePlateWidth('x'.repeat(40)) > 1.9) fail('plaque de nom de rue non plafonnée');
 
   // --- Shapes ------------------------------------------------------------
   const items: FurnitureItem[] = [
@@ -72,6 +86,15 @@ export function runFurnitureChecks(): void {
     item({ kind: 'bollard', x: 60, z: 0 }),
     item({ kind: 'cycle_barrier', x: 70, z: 0 }),
     item({ kind: 'block', x: 80, z: 0 }),
+    item({ kind: 'traffic_signal', x: 90, z: 0 }),
+    item({
+      kind: 'street_name',
+      x: 100,
+      z: 0,
+      label: 'Rue Burnouf',
+      width: streetNamePlateWidth('Rue Burnouf'),
+      height: 0.26,
+    }),
   ];
   const mesh = furnitureGeometry(items, flat);
   if (mesh.positions.length === 0 || mesh.positions.length % 9 !== 0) {
@@ -127,6 +150,26 @@ export function runFurnitureChecks(): void {
   const bollard = range(59, 61);
   if (bollard.maxY > GROUND + 1.2 || bollard.minY > GROUND - 0.2) fail('borne mal plantée');
 
+  // Traffic light: a tall pole, a head and three coloured lenses facing the
+  // traffic, from red at the top to green at the bottom.
+  const signal = range(89, 91);
+  if (signal.maxY < GROUND + 3.1 || signal.maxY > GROUND + 3.3) fail('feu tricolore à la mauvaise hauteur');
+  if (signal.minY > GROUND - 0.2) fail('feu tricolore sans poteau enterré');
+  const signalColors: Array<[number, number, number, number]> = [];
+  for (let i = 0; i < mesh.positions.length; i += 3) {
+    const x = mesh.positions[i];
+    if (x < 89 || x > 91) continue;
+    signalColors.push([mesh.positions[i + 1], mesh.colors[i], mesh.colors[i + 1], mesh.colors[i + 2]]);
+  }
+  const lensAt = (top: boolean) =>
+    signalColors.filter((c) => (top ? c[0] > GROUND + 2.8 : c[0] < GROUND + 2.5));
+  if (!lensAt(true).some((c) => c[1] > 0.9 && c[2] < 0.2)) fail('feu tricolore sans lentille rouge en haut');
+  if (!lensAt(false).some((c) => c[2] > 0.7 && c[1] < 0.3)) fail('feu tricolore sans lentille verte en bas');
+
+  // Street-name plate: a post at plate height, the text facing the traffic.
+  const namePost = range(99, 101);
+  if (namePost.maxY < GROUND + 2.2 || namePost.minY > GROUND - 0.2) fail('panneau de rue mal planté');
+
   const panels = signPanels(items, flat);
   if (panels.length !== 3) fail(`${panels.length} faces de panneau, attendu 3`);
   const stopPanel = panels.find((p) => p.kind === 'stop');
@@ -137,6 +180,16 @@ export function runFurnitureChecks(): void {
     fail('la face du panneau n’est pas devant son poteau');
   }
   if (signPanels(items, () => null).length !== 0) fail('panneau dessiné hors du terrain');
+  const namePanels = streetNamePanels(items, flat);
+  if (namePanels.length !== 1) fail(`${namePanels.length} plaque(s) de rue, attendu 1`);
+  const namePanel = namePanels[0];
+  if (namePanel.label !== 'Rue Burnouf') fail('nom de rue perdu sur la plaque');
+  if (Math.abs(namePanel.y - (GROUND + 2.15)) > 1e-6) fail('plaque de rue mal placée');
+  if (Math.abs(namePanel.width - streetNamePlateWidth('Rue Burnouf')) > 1e-6) fail('plaque de rue mal dimensionnée');
+  if (Math.abs(namePanel.z - 0.06) > 1e-6 || Math.abs(namePanel.x - 100) > 1e-6) {
+    fail('la face du nom de rue n’est pas devant son poteau');
+  }
+  if (streetNamePanels(items, () => null).length !== 0) fail('plaque de rue dessinée hors du terrain');
 
   // A sign looks back at the traffic it applies to; `direction=backward` flips
   // it toward the traffic running against the way order.
@@ -235,6 +288,7 @@ export function runFurnitureChecks(): void {
     <node id="4" lat="45.0556" lon="6.0306"><tag k="highway" v="street_lamp"/><tag k="height" v="8"/></node>
     <node id="5" lat="45.0557" lon="6.0307"><tag k="barrier" v="gate"/><tag k="width" v="3"/></node>
     <node id="6" lat="45.0558" lon="6.0308"><tag k="barrier" v="hedge"/></node>
+    <node id="7" lat="45.0559" lon="6.0309"><tag k="highway" v="traffic_signals"/></node>
     <way id="10">
       <nd ref="1"/><nd ref="2"/>
       <tag k="highway" v="residential"/>
@@ -242,11 +296,11 @@ export function runFurnitureChecks(): void {
   </osm>`;
   const parsed = parseOsmXml(xml);
   if (parsed.trees.length !== 1) fail(`${parsed.trees.length} arbre(s) lus, attendu 1`);
-  if (parsed.furniture.length !== 3) {
-    fail(`${parsed.furniture.length} points de mobilier lus, attendu 3 (stop, lampadaire, portail)`);
+  if (parsed.furniture.length !== 4) {
+    fail(`${parsed.furniture.length} points de mobilier lus, attendu 4 (stop, lampadaire, portail, feu)`);
   }
   const kinds = parsed.furniture.map((point) => furnitureKindOf(point.tags)).sort().join(',');
-  if (kinds !== 'gate,stop,street_lamp') fail(`mobilier lu : ${kinds}`);
+  if (kinds !== 'gate,stop,street_lamp,traffic_signal') fail(`mobilier lu : ${kinds}`);
   const lampPoint = parsed.furniture.find((point) => point.tags.highway === 'street_lamp');
   if (!lampPoint || lampPoint.tags.height !== '8') fail('les tags du lampadaire sont perdus');
   if (parsed.ways.length !== 1 || parsed.ways[0].coords.length !== 2) fail('les ways ne sont plus lues');
@@ -255,14 +309,14 @@ export function runFurnitureChecks(): void {
   const bbox = buildBboxQuery({ west: 6, south: 45, east: 6.1, north: 45.1 });
   for (const [name, query] of [['disque', around], ['emprise', bbox]] as const) {
     for (const needle of [
-      'node(around:1200,45.0553,6.0303)[highway~"^(stop|give_way|priority|street_lamp)$"]',
+      'node(around:1200,45.0553,6.0303)[highway~"^(stop|give_way|priority|street_lamp|traffic_signals)$"]',
       'node(around:1200,45.0553,6.0303)[barrier]',
     ]) {
       if (name === 'disque' && !query.includes(needle)) fail(`requête disque sans ${needle}`);
     }
     if (name === 'emprise') {
-      if (!query.includes('[highway~"^(stop|give_way|priority|street_lamp)$"]')) {
-        fail('requête emprise sans les panneaux et lampadaires');
+      if (!query.includes('[highway~"^(stop|give_way|priority|street_lamp|traffic_signals)$"]')) {
+        fail('requête emprise sans les panneaux, lampadaires et feux');
       }
       if (!query.includes('node(45.000000,6.000000,45.100000,6.100000)[barrier]')) {
         fail('requête emprise sans les barrières ponctuelles');
@@ -271,7 +325,8 @@ export function runFurnitureChecks(): void {
   }
 
   console.log(
-    'mobilier : OK (panneaux stop, cédez-le-passage et priorité, lampadaires, portails et barrières levantes, bornes et blocs, ' +
-      'trous de murs fermés par les portails et les extrémités des murs, points OSM et requêtes Overpass)',
+    'mobilier : OK (panneaux stop, cédez-le-passage et priorité, feux tricolores, panneaux de noms de rue, lampadaires, ' +
+      'portails et barrières levantes, bornes et blocs, trous de murs fermés par les portails et les extrémités des murs, ' +
+      'points OSM et requêtes Overpass)',
   );
 }

@@ -196,7 +196,7 @@ En arrivant à 60 % du rayon, la zone suivante est automatiquement rechargée
 | Pente simulée | ajoute −12 % … +15 % à la pente réelle (test des montées) |
 | Panneau de direction | toucher le panneau flottant posé sur la route voulue choisit cette direction (compteur « tout droit dans 2 s » au-dessus des flèches) |
 | ↰ ↑ ↱ | verrouille une direction pour tous les carrefours |
-| Carte | panneau MapLibre synchronisé, repliable |
+| Carte | panneau MapLibre synchronisé, repliable ; le bouton **Photo aérienne** passe au fond IGN BD ORTHO, **Plan OSM** revient au plan OpenStreetMap par défaut |
 | Glisser un doigt | fait le tour du cycliste (à gauche / à droite) ; vers le haut monte la caméra, vers le bas la descend, en continu et dans tous les sens : le doigt n'est arrêté par aucun mur. La caméra descend jusqu'à la roue, et remonte jusqu'à la vue plongeante. En **vue guidon**, le même glissement vertical lève le regard vers le ciel ou le baisse vers la route devant la roue. La caméra vise loin devant, si bien que le cycliste occupe le bas de l'image et que la route reste visible. Un seul glissement d'un bord à l'autre suffit pour passer derrière lui à devant lui. Un tap reste un tap : les panneaux de direction se touchent toujours. |
 | Pincement | deux doigts sur la vue 3D : les écarter rapproche la caméra du cycliste (les serrer l'éloigne), les tourner fait aussi le tour du cycliste. Le pincement garde le cycliste en vue, derrière comme devant. Au plus près, la caméra se décale sur la gauche pour laisser voir la route devant lui. Au plus près, un pincement qui continue d'écarter les doigts passe à la **vue guidon** ; un pincement qui les rapproche la quitte. Le bouton 🚲 fait la même chose. Dans cette vue, le nom de la rue est masqué. La caméra est **fixée au guidon** : quand le vélo vire, elle s'incline avec lui et l'horizon bascule ; dans une montée, elle se lève avec le cintre. Les deux doigts qui montent ensemble **lèvent la caméra**, ceux qui descendent la baissent : c'est le réglage « hauteur », sans ouvrir les réglages. |
 | ⚙ | qualité graphique, caméra (recul / hauteur / angle / FOV), ombres, bocage photo, consignes vocales, téléchargement GPX, home trainer |
@@ -474,6 +474,9 @@ bretelle qui rejoint l'approche à un carrefour ne coupe pas cette rampe
   reste le mode par défaut.
 - **Mobilier routier** : murets, haies, clôtures et alignements d'arbres sont là,
   avec les **panneaux de priorité** (`highway=stop`, `give_way`, `priority`), les
+  **feux tricolores** (`highway=traffic_signals`, poteau, tête et trois lentilles
+  rouge-orange-vert face au trafic), les **panneaux de noms de rue** (nom OSM de
+  la route, plaque bleue à chaque bout d'une rue bordée de bâtiments), les
   **lampadaires** (`highway=street_lamp`, bras tendu vers la chaussée), les
   **portails** (`barrier=gate`, `lift_gate`, `swing_gate`…) et les barrières
   ponctuelles (bornes, blocs). Un portail posé dans un mur ferme le trou laissé par
@@ -600,7 +603,7 @@ recadrer à la main. Les images ne quittent pas l'appareil.
 | Routes, bâtiments, occupation du sol | **API OSM `/api/0.6/map`** en primaire (rayon ≤ 1,5 km), **miroirs Overpass** en repli (`kumi.systems`, `overpass-api.de`, `private.coffee`, `openstreetmap.fr`) | pas de clé ; usage raisonnable |
 | Relief | AWS Terrain Tiles (`elevation-tiles-prod`, Terrarium, SRTM) | Open Data, CORS ouvert |
 | Haies vues du ciel (calque optionnel) | IGN BD ORTHO (`data.geopf.fr`, France) ; swisstopo swissimage (Suisse) ; PDOK Actueel_ortho25 (Pays-Bas) ; PNOA (Espagne) ; basemap.at (Autriche), z18 | services ouverts sans clé, CORS ouvert ; attributions « © IGN BD ORTHO® », « © swisstopo », « © Beeldmateriaal Nederland / PDOK », « © IGN España PNOA », « © basemap.at » ; France, Suisse, Pays-Bas, Espagne, Autriche seulement |
-| Fond de carte 2D | tuiles raster OpenStreetMap | sans clé, attribution obligatoire ; politique d'usage OSM = trafic léger, prévoir ses propres tuiles pour un usage intensif (les fonds CARTO exigent désormais une clé) |
+| Fond de carte 2D | tuiles raster OpenStreetMap par défaut ; option **Photo aérienne** : IGN BD ORTHO (`data.geopf.fr`, couche `ORTHOIMAGERY.ORTHOPHOTOS`, zoom 19 max) | sans clé, attribution obligatoire ; politique d'usage OSM = trafic léger, prévoir ses propres tuiles pour un usage intensif (les fonds CARTO exigent désormais une clé) ; photo IGN sous licence ouverte Etalab 2.0, mention « © IGN BD ORTHO® », France seulement |
 | Recherche de lieux | Nominatim | 1 requête/s max, User-Agent identifiable |
 
 Pourquoi deux sources : l'API OSM répond en ~2 s (5 Mo de XML pour 1,2 km) mais

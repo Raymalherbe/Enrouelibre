@@ -69,3 +69,15 @@ export const MAP_RASTER_TILES = 'https://tile.openstreetmap.org/{z}/{x}/{y}.png'
 
 export const MAP_ATTRIBUTION =
   '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> · relief : AWS Terrain Tiles';
+
+/**
+ * Photo aérienne IGN BD ORTHO (Géoplateforme) : la couche déjà lue pour les
+ * haies. Le plan OpenStreetMap reste le fond par défaut ; la photo se choisit
+ * sur la carte. Tuiles Web-Mercator valables jusqu'au zoom 19.
+ */
+export const MAP_ORTHO_TILES =
+  'https://data.geopf.fr/wmts?SERVICE=WMTS&REQUEST=GetTile&VERSION=1.0.0' +
+  '&LAYER=ORTHOIMAGERY.ORTHOPHOTOS&STYLE=normal&TILEMATRIXSET=PM' +
+  '&TILEMATRIX={z}&TILEROW={y}&TILECOL={x}&FORMAT=image/jpeg';
+
+export const MAP_ORTHO_ATTRIBUTION = '© IGN BD ORTHO®';
