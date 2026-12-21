@@ -434,8 +434,17 @@ export class HeightField {
         // Near a skewed overpass the two blacktops overlap in plan and the
         // nearest shelf is the raised approach's own, so the shelf above is no
         // evidence. The road under the bridge keeps its carriageway: without
-        // this, the embankment rose through the lane as a grass wall.
-        if (weight > 0 && this.otherCarriagewayAt(x, z, ramp.edgeIds)) weight = 0;
+        // this, the embankment rose through the lane as a grass wall. Only
+        // under the span itself: past the abutment, the shoulder of the lower
+        // road still reaches the approach and used to cut its ramp for half a
+        // metre at the abutment (N13 over the unclassified at Valognes).
+        if (
+          weight > 0 &&
+          this.underSpanAt(x, z, ramp.edgeIds) &&
+          this.otherCarriagewayAt(x, z, ramp.edgeIds)
+        ) {
+          weight = 0;
+        }
         // The ground under a low bridge is the passage, not the approach: the
         // ramp belongs to the road on top. Without this the embankment filled
         // the whole opening of a road bridge, leaving a green wall by the lane.
@@ -447,6 +456,38 @@ export class HeightField {
       }
     }
     return h;
+  }
+
+  /**
+   * Height of a deck whose span proper covers this point, or null. Unlike
+   * `deckHeightAt`, the ends are not capped: a point just past the abutment is
+   * outside the span, where the approach road keeps its own level.
+   */
+  private underSpanAt(x: number, z: number, owners: readonly number[]): number | null {
+    const list = this.deckCells.get(
+      `${Math.floor(x / DECK_CELL)},${Math.floor(z / DECK_CELL)}`,
+    );
+    if (!list) return null;
+    let best: number | null = null;
+    for (const index of list) {
+      const deck = this.decks[index];
+      if (deck.ownerId === null || !owners.includes(deck.ownerId)) continue;
+      const pts = deck.pts;
+      for (let i = 0; i < pts.length - 1; i++) {
+        const a = pts[i];
+        const b = pts[i + 1];
+        const vx = b.x - a.x;
+        const vz = b.z - a.z;
+        const len2 = vx * vx + vz * vz;
+        if (len2 < 1e-6) continue;
+        const t = ((x - a.x) * vx + (z - a.z) * vz) / len2;
+        if (t < 0 || t > 1) continue;
+        if (Math.hypot(x - (a.x + vx * t), z - (a.z + vz * t)) > deck.halfWidth) continue;
+        const h = deck.ys[i] + (deck.ys[i + 1] - deck.ys[i]) * t;
+        if (best === null || h > best) best = h;
+      }
+    }
+    return best;
   }
 
   /**
@@ -623,7 +664,13 @@ export class HeightField {
     return best;
   }
 
-  /** Ramp level and its weight (1 on the carriageway, 0 off the apron). */
+  /**
+   * Ramp level and its weight (1 on the carriageway, 0 off the apron). When
+   * two bridges share an approach, their ramps overlap on the same road and
+   * the centrelines coincide: the raised ramp must win, or the flat ramp of
+   * the neighbouring bridge lowers the road by a metre in the middle of the
+   * climb (N13 over the Route de la Ferme at Valognes).
+   */
   private rampAt(
     x: number,
     z: number,
@@ -633,6 +680,12 @@ export class HeightField {
     );
     if (!list) return null;
     let best: {
+      edgeIds: number[];
+      level: number;
+      weight: number;
+      distance: number;
+    } | null = null;
+    let full: {
       edgeIds: number[];
       level: number;
       weight: number;
@@ -648,20 +701,34 @@ export class HeightField {
       if (d > ramp.halfWidth + SHELF_APRON) continue;
       const raw = d <= ramp.halfWidth ? 1 : 1 - (d - ramp.halfWidth) / SHELF_APRON;
       const weight = raw * raw * (3 - 2 * raw);
+      const candidate = {
+        edgeIds: ramp.edgeIds,
+        level: ramp.y0 + (ramp.y1 - ramp.y0) * t,
+        weight,
+        distance: d,
+      };
       if (
         best === null ||
         d < best.distance - 1e-6 ||
         (Math.abs(d - best.distance) <= 1e-6 && weight > best.weight)
       ) {
-        best = {
-          edgeIds: ramp.edgeIds,
-          level: ramp.y0 + (ramp.y1 - ramp.y0) * t,
-          weight,
-          distance: d,
-        };
+        best = candidate;
+      }
+      if (d <= ramp.halfWidth) {
+        // Among full-width ramps near the same centreline, the highest wins.
+        const near = 0.1;
+        if (
+          full === null ||
+          d < full.distance - near ||
+          (d <= full.distance + near &&
+            (candidate.level > full.level + 1e-6 ||
+              (Math.abs(candidate.level - full.level) <= 1e-6 && d < full.distance - 1e-6)))
+        ) {
+          full = candidate;
+        }
       }
     }
-    return best;
+    return full ?? best;
   }
 
   /**

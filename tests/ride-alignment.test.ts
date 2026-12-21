@@ -971,6 +971,157 @@ function runBridgeJointCheck(): void {
 }
 
 /**
+ * The shoulder of the road under a bridge can still reach the approach just
+ * past the abutment. It must not cancel the ramp there: the road on top used
+ * to dive to the lower road's level for half a metre at the joint (N13 over
+ * the unclassified at Valognes, way 4397839). Under the span itself, the road
+ * underneath keeps its own level.
+ */
+function runAbutmentShelfTrimCheck(): void {
+  const graph = RoadGraph.build(
+    ways([
+      { id: 140, pts: [[-160, 0], [-30, 0]] },
+      { id: 141, pts: [[-30, 0], [30, 0]], tags: { highway: 'secondary', bridge: 'yes' } },
+      { id: 142, pts: [[30, 0], [190, 0]] },
+      // The lower road passes 1.5 m inside the abutment; its 2.9 m shoulder
+      // reaches 1.4 m past the joint, onto the approach carriageway.
+      { id: 143, pts: [[28.5, -120], [28.5, 120]], tags: { highway: 'unclassified' } },
+    ]),
+    PROJ,
+  );
+  const bridge = graph.edges.find((e) => e.bridge);
+  const under = graph.edges.find((e) => e.wayId === 143);
+  if (!bridge || !under) throw new Error('rampe à la culée : réseau de test incomplet');
+  const works = bridgeWorks(bridge, graph, () => 100, (x) =>
+    Math.abs(x) <= 6 ? 104.2 : null,
+  );
+  if (!works) throw new Error('rampe à la culée : aucun tablier');
+  const deckEnd = works.deck.ys[works.deck.ys.length - 1];
+  if (Math.max(...works.deck.ys) < 104.15) {
+    throw new Error('rampe à la culée : le tablier ne monte pas au-dessus du passage');
+  }
+
+  const hf = new HeightField(
+    { sample: () => 100 } as unknown as ConstructorParameters<typeof HeightField>[0],
+    PROJ,
+  );
+  hf.setDecks([works.deck]);
+  hf.setRamps(works.ramps);
+  const shelfFor = (edge: (typeof graph.edges)[number]) =>
+    edge.pts.slice(1).map((b, i) => ({
+      edgeId: edge.id,
+      ax: edge.pts[i].x,
+      az: edge.pts[i].z,
+      bx: b.x,
+      bz: b.z,
+      y0: 100,
+      y1: 100,
+      halfWidth: edge.width / 2 + ROAD_EDGE,
+    }));
+  hf.setShelf(graph.edges.flatMap((e) => (e.bridge ? [] : shelfFor(e))));
+
+  for (let x = 30.1; x <= 31.6; x += 0.1) {
+    const h = hf.groundAt(x, 0);
+    if (h === null || h < deckEnd - 0.3) {
+      throw new Error(
+        `rampe à la culée : l’approche plonge à ${String(h)} m à x=${x.toFixed(1)} m (tablier à ${deckEnd.toFixed(2)} m)`,
+      );
+    }
+  }
+  // The lower road keeps its level right up to the abutment face.
+  for (const [x, z] of [[28.5, 0], [28.5, 4], [30, 4]] as const) {
+    const h = hf.at(x, z, under.id);
+    if (h === null || Math.abs(h - 100) > 0.05) {
+      throw new Error(
+        `rampe à la culée : la route du dessous monte à ${String(h)} m (x=${x}, z=${z})`,
+      );
+    }
+  }
+  console.log(
+    `rampe à la culée : OK (approche à ${(hf.groundAt(30.5, 0) ?? NaN).toFixed(2)} m contre ${deckEnd.toFixed(2)} m au tablier, route du dessous à 100 m)`,
+  );
+}
+
+/**
+ * Two bridges can share the same approach road. Their ramps then overlap on
+ * that road, and the flat ramp of the neighbouring bridge must not lower the
+ * raised one: the N13 over the Route de la Ferme lost 0.8 m in the middle of
+ * its climb (ways 69588220 and 69588238).
+ */
+function runSharedApproachRampCheck(): void {
+  const graph = RoadGraph.build(
+    ways([
+      { id: 150, pts: [[-160, 0], [-40, 0]] },
+      { id: 151, pts: [[-40, 0], [-10, 0]], tags: { highway: 'secondary', bridge: 'yes' } },
+      { id: 152, pts: [[-40, 0], [-10, 20]], tags: { highway: 'secondary', bridge: 'yes' } },
+    ]),
+    PROJ,
+  );
+  const high = graph.edges.find((e) => e.wayId === 151);
+  const low = graph.edges.find((e) => e.wayId === 152);
+  const approach = graph.edges.find((e) => e.wayId === 150);
+  if (!high || !low || !approach) throw new Error('rampes superposées : réseau de test incomplet');
+
+  const worksHigh = bridgeWorks(high, graph, () => 100, (x) =>
+    x > -28 && x < -22 ? 104.2 : null,
+  );
+  const worksLow = bridgeWorks(low, graph, () => 100, () => null);
+  if (!worksHigh || !worksLow) throw new Error('rampes superposées : aucun tablier');
+  const highRamp = worksHigh.ramps.find((r) => r.edgeId === approach.id);
+  const lowRamp = worksLow.ramps.find((r) => r.edgeId === approach.id);
+  if (!highRamp || !lowRamp) throw new Error('rampes superposées : aucune rampe sur l’approche');
+
+  const levelOf = (ramp: typeof highRamp, x: number): number => {
+    for (let i = 1; i < ramp.pts.length; i++) {
+      const a = ramp.pts[i - 1];
+      const b = ramp.pts[i];
+      if ((x <= a.x && x >= b.x) || (x >= a.x && x <= b.x)) {
+        const span = b.x - a.x;
+        const t = Math.abs(span) > 1e-9 ? (x - a.x) / span : 0;
+        return ramp.ys[i - 1] + (ramp.ys[i] - ramp.ys[i - 1]) * t;
+      }
+    }
+    return ramp.ys[ramp.ys.length - 1];
+  };
+  if (levelOf(highRamp, -70) < 101) {
+    throw new Error(
+      `rampes superposées : la rampe haute ne monte pas assez (${levelOf(highRamp, -70).toFixed(2)} m à x=-70)`,
+    );
+  }
+
+  const hf = new HeightField(
+    { sample: () => 100 } as unknown as ConstructorParameters<typeof HeightField>[0],
+    PROJ,
+  );
+  // Flat ramp first: the old tie-break kept the first ramp at equal distance.
+  hf.setRamps([...worksLow.ramps, ...worksHigh.ramps]);
+  let worst = 0;
+  let worstAt = -40;
+  for (let x = -45; x >= -105; x -= 1) {
+    const want = levelOf(highRamp, x);
+    if (want < 100.2) continue;
+    const got = hf.groundAt(x, 0);
+    const drop = want - (got ?? 0);
+    if (drop > worst) {
+      worst = drop;
+      worstAt = x;
+    }
+  }
+  if (worst > 0.05) {
+    throw new Error(
+      `rampes superposées : l’approche perd ${worst.toFixed(2)} m à x=${worstAt} m sous la rampe haute`,
+    );
+  }
+  const at = hf.at(-70, 0, approach.id);
+  if (at === null || at < 101) {
+    throw new Error(`rampes superposées : le vélo roule à ${String(at)} m à x=-70 m`);
+  }
+  console.log(
+    `rampes superposées : OK (rampe haute conservée à ${(hf.groundAt(-70, 0) ?? NaN).toFixed(2)} m à x=-70 m, écart max ${worst.toFixed(2)} m)`,
+  );
+}
+
+/**
  * The terrain mesh must never cover the road of an underpass. At medium quality
  * the mesh reads `groundAt` every 8 m: when the flat bottom of the cut was only
  * as wide as the carriageway, the first vertex stood above the ribbon and the
@@ -1629,6 +1780,8 @@ runBridgeRampCheck();
 runTunnelChecks();
 runUnderpassShelfCheck();
 runBridgeJointCheck();
+runAbutmentShelfTrimCheck();
+runSharedApproachRampCheck();
 runUnderpassTerrainCheck();
 runBarrierChecks();
 runFurnitureChecks();
