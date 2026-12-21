@@ -442,13 +442,21 @@ export function bridgeWorks(
   const afterEdge = after.length > 0 ? after[0].edge : edge;
   // A road that passes under the bridge belongs to none of these edges: its
   // shelf must win over this ramp, or the underpass climbs the embankment.
-  const chainEdgeIds = Array.from(
-    new Set([
-      ...before.map((piece) => piece.edge.id),
-      edge.id,
-      ...after.map((piece) => piece.edge.id),
-    ]),
-  );
+  // A road that joins the approach at a junction (the N13 slip road at the
+  // D902 bridge) shares its node and level: it is not a road underneath, so
+  // its shelf must not cancel the ramp either.
+  const chainIds = new Set([
+    ...before.map((piece) => piece.edge.id),
+    edge.id,
+    ...after.map((piece) => piece.edge.id),
+  ]);
+  for (const id of [...chainIds]) {
+    const linked = graph.edges[id];
+    for (const node of [linked.a, linked.b]) {
+      for (const other of graph.nodes[node]?.edges ?? []) chainIds.add(other);
+    }
+  }
+  const chainEdgeIds = Array.from(chainIds);
   if (beforeStations.length >= 2) {
     ramps.push({
       edgeId: beforeEdge.id,

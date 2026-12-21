@@ -439,7 +439,10 @@ export class HeightField {
         // The ground under a low bridge is the passage, not the approach: the
         // ramp belongs to the road on top. Without this the embankment filled
         // the whole opening of a road bridge, leaving a green wall by the lane.
-        if (weight > 0 && this.underpassAt(x, z)) weight = 0;
+        // Only the apron is cut: the carriageway keeps its ramp up to the
+        // abutment joint, or the road dives under the deck end and climbs back
+        // onto it (the D902 bridge over the N13 at Valognes did).
+        if (weight > 0 && ramp.weight < 1 && this.underpassAt(x, z)) weight = 0;
         if (weight > 0) h += (ramp.level - h) * weight;
       }
     }

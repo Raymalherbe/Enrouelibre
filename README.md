@@ -421,7 +421,10 @@ tablier se relève au-dessus de ce qu'il franchit — rivière, route ou voie
 ferrée — pour garder un vrai passage en dessous. La route et le cycliste suivent
 ce tablier, tandis que le terrain garde la rivière ou le fond de vallée en
 dessous : plus de route qui plonge dans l'eau. Une route qui passe sous un pont
-garde son propre niveau au lieu de monter sur le tablier.
+garde son propre niveau au lieu de monter sur le tablier. La rampe d'approche
+monte jusqu'au joint de la culée, sans redescendre sous le bout du tablier ; une
+bretelle qui rejoint l'approche à un carrefour ne coupe pas cette rampe
+(pont de la D 902 sur la N 13 à Valognes).
 - **Tunnels** : les ways taguées `tunnel=*` (`yes`, `building_passage`…) passent
   **sous la colline** au lieu de la gravir : le plancher du boyau est une ligne droite
   entre les altitudes des deux portails, le terrain garde le relief au-dessus, et un

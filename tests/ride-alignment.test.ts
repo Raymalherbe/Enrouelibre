@@ -808,13 +808,20 @@ function runUnderpassShelfCheck(): void {
     );
   }
 
-  // A deck overhead makes the ground the floor of the passage: the ramp of the
-  // road above must not fill the opening, even before the lower shelf exists.
+  // Under the deck, the apron must not fill the opening, even before the lower
+  // shelf exists; the carriageway of the road on top keeps its ramp up to the
+  // abutment instead of diving to the ground under the deck end.
   hf.setDecks([works.deck]);
-  const passage = hf.groundAt(32, 0);
-  if (passage === null || Math.abs(passage - 100) > 0.05) {
+  const apron = hf.groundAt(30, 4.2);
+  if (apron === null || Math.abs(apron - 100) > 0.05) {
     throw new Error(
-      `passage inférieur : la rampe remplit le passage (${String(passage)} m, attendu 100 m)`,
+      `passage inférieur : le tablier remplit le passage (${String(apron)} m, attendu 100 m)`,
+    );
+  }
+  const underFoot = hf.groundAt(32, 0);
+  if (underFoot === null || underFoot < 102.3) {
+    throw new Error(
+      `passage inférieur : l’approche du pont plonge sous le tablier (${String(underFoot)} m, attendu > 102,3 m)`,
     );
   }
 
@@ -862,6 +869,104 @@ function runUnderpassShelfCheck(): void {
   console.log(
     `passage inférieur : OK (route sous la rampe à 100 m, rampe voisine à ${lifted.toFixed(1)} m, ` +
       `approche du pont à ${own.toFixed(1)} m, tablier à ${top.toFixed(1)} m)`,
+  );
+}
+
+/**
+ * The ramp of an approach must meet the deck with no dip at the joint. The
+ * carriageway used to lose its ramp on the last metres before the abutment
+ * (the deck's end cap read as an underpass overhead) and a slip road merging
+ * into the approach cancelled it as well: the road dived to the ground under
+ * the deck end, then climbed back onto the deck. The cyclist passed under the
+ * bridge and came up the other side (D902 over the N13 at Valognes).
+ */
+function runBridgeJointCheck(): void {
+  const graph = RoadGraph.build(
+    ways([
+      { id: 104, pts: [[-160, 0], [-30, 0]] },
+      { id: 105, pts: [[-30, 0], [30, 0]], tags: { highway: 'secondary', bridge: 'yes' } },
+      { id: 106, pts: [[30, 0], [48, 0], [190, 0]] },
+      // The lower road passes under the middle of the span, like the N13.
+      { id: 108, pts: [[0, -120], [0, 120]] },
+      // A slip road joins the approach at a junction, like the N13 slip road.
+      { id: 109, pts: [[48, 0], [48, 60]] },
+    ]),
+    PROJ,
+  );
+  const bridge = graph.edges.find((e) => e.bridge);
+  if (!bridge) throw new Error('joint de pont : aucune route pont');
+  const works = bridgeWorks(bridge, graph, () => 100, (x) =>
+    Math.abs(x) <= 6 ? 104.2 : null,
+  );
+  if (!works) throw new Error('joint de pont : aucun tablier');
+  const deckEnd = works.deck.ys[works.deck.ys.length - 1];
+  const top = Math.max(...works.deck.ys);
+  if (top < 104.15) {
+    throw new Error(`joint de pont : tablier à ${top.toFixed(2)} m, le passage est trop bas`);
+  }
+
+  const hf = new HeightField(
+    { sample: () => 100 } as unknown as ConstructorParameters<typeof HeightField>[0],
+    PROJ,
+  );
+  hf.setDecks([works.deck]);
+  hf.setRamps(works.ramps);
+  // Planned shelves: the lower road under the span, the approach and the slip
+  // road, all at their own ground level.
+  const shelfFor = (edge: (typeof graph.edges)[number]) =>
+    edge.pts.slice(1).map((b, i) => ({
+      edgeId: edge.id,
+      ax: edge.pts[i].x,
+      az: edge.pts[i].z,
+      bx: b.x,
+      bz: b.z,
+      y0: 100,
+      y1: 100,
+      halfWidth: edge.width / 2 + ROAD_EDGE,
+    }));
+  hf.setShelf(graph.edges.flatMap((e) => (e.bridge ? [] : shelfFor(e))));
+
+  // The approach keeps its ramp right up to the abutment and meets the deck.
+  const joint = hf.groundAt(30.5, 0);
+  if (joint === null || Math.abs(joint - deckEnd) > 0.2) {
+    throw new Error(
+      `joint de pont : l’approche est à ${String(joint)} m contre ${deckEnd.toFixed(2)} m au tablier`,
+    );
+  }
+  let lowest = Infinity;
+  for (let x = 30.5; x <= 45; x += 0.5) {
+    const h = hf.at(x, 0, graph.edges.find((e) => e.pts.some((p) => p.x > 150))!.id);
+    if (h === null) continue;
+    lowest = Math.min(lowest, h);
+    if (x <= 31 && h < deckEnd - 0.3) {
+      throw new Error(`joint de pont : l’approche plonge à ${h.toFixed(2)} m à x=${x} m`);
+    }
+  }
+  // A 6 % ramp drops at most 0.9 m over the 15 m read here: anything lower is
+  // the dip under the deck end coming back.
+  if (lowest < deckEnd - 1.2) {
+    throw new Error(
+      `joint de pont : l’approche du pont redescend à ${lowest.toFixed(2)} m (tablier à ${deckEnd.toFixed(2)} m)`,
+    );
+  }
+  // A slip road sharing the approach junction must not cancel the ramp there.
+  const slip = hf.groundAt(46, 0);
+  if (slip === null || slip < 101.1) {
+    throw new Error(`joint de pont : la bretelle voisine écrase la rampe (${String(slip)} m, attendu > 101,1 m)`);
+  }
+  // The road under the span keeps its own level, on the lane and its apron.
+  const under = graph.edges.find((e) => e.pts.some((p) => p.z < -100));
+  if (!under) throw new Error('joint de pont : aucune route sous le tablier');
+  for (const z of [0, 4, 8]) {
+    const h = hf.at(0, z, under.id);
+    if (h === null || Math.abs(h - 100) > 0.05) {
+      throw new Error(`joint de pont : la route sous le tablier monte à ${String(h)} m (z=${z})`);
+    }
+  }
+
+  console.log(
+    `joint de pont : OK (approche à ${joint.toFixed(1)} m au tablier ${deckEnd.toFixed(1)} m, ` +
+      `minimum ${lowest.toFixed(1)} m, bretelle à ${slip.toFixed(1)} m, passage à 100 m)`,
   );
 }
 
@@ -1523,6 +1628,7 @@ runBridgeDeckCheck();
 runBridgeRampCheck();
 runTunnelChecks();
 runUnderpassShelfCheck();
+runBridgeJointCheck();
 runUnderpassTerrainCheck();
 runBarrierChecks();
 runFurnitureChecks();
