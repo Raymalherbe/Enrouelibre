@@ -48,6 +48,7 @@ import { runColRouteChecks } from './colroutes-check';
 import { runPerfChecks } from './perf-check';
 import { runTileChecks } from './tiles-check';
 import { runTunnelChecks } from './tunnel-check';
+import { runFurnitureChecks } from './furniture-check';
 import { waterHalfWidth } from '../src/water';
 import { SEA_LEVEL, SeaMask } from '../src/seamask';
 
@@ -1263,7 +1264,7 @@ function runBarrierChecks(): void {
   }
 
   console.log(
-    `clôtures : OK (haie, muret 2,6 m, barrière, alignement d’arbres en haie basse, portails ignorés, haie et muret hors chaussée à ${limit.toFixed(2)} m de l’axe, arbre et façade écartés, apron de carrefour dégagé, haies en travers coupées aux trottoirs, volume enterré et collé à la pente)`,
+    `clôtures : OK (haie, muret 2,6 m, barrière, alignement d’arbres en haie basse, portails rendus en mobilier, haie et muret hors chaussée à ${limit.toFixed(2)} m de l’axe, arbre et façade écartés, apron de carrefour dégagé, haies en travers coupées aux trottoirs, volume enterré et collé à la pente)`,
   );
 }
 
@@ -1524,6 +1525,7 @@ runTunnelChecks();
 runUnderpassShelfCheck();
 runUnderpassTerrainCheck();
 runBarrierChecks();
+runFurnitureChecks();
 runGpxChecks();
 runWaterChecks();
 runSeaChecks();

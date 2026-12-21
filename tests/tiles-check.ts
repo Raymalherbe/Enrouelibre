@@ -38,6 +38,7 @@ function emptyWorld(source = 'Test', center: GeoPoint = CENTER): WorldData {
     coastlines: [],
     railways: [],
     barriers: [],
+    furniture: [],
     trees: [],
     center,
     radius: 0,

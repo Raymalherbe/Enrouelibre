@@ -7,11 +7,19 @@
 // the short per-mirror timeout.
 
 import { GeoPoint } from './geo';
+import { furnitureKindOf } from './streetfurniture';
 
 export interface RawWay {
   id: number;
   tags: Record<string, string>;
   coords: GeoPoint[];
+}
+
+/** A tagged OSM node: a tree, a sign, a lamp, a gate or a point barrier. */
+export interface RawPoint {
+  lat: number;
+  lon: number;
+  tags: Record<string, string>;
 }
 
 export interface BBox {
@@ -32,6 +40,8 @@ export interface WorldData {
   railways: RawWay[];
   /** `barrier=*` and `natural=tree_row` ways: walls, hedges, fences, tree rows. */
   barriers: RawWay[];
+  /** Priority signs, street lamps, gates and point barriers. */
+  furniture: RawPoint[];
   trees: GeoPoint[];
   center: GeoPoint;
   radius: number;
@@ -173,6 +183,8 @@ export function buildQuery(lat: number, lon: number, radius: number): string {
   way(around:${r},${lat},${lon})[barrier];
   way(around:${r},${lat},${lon})[natural=tree_row];
   node(around:${r},${lat},${lon})[natural=tree];
+  node(around:${r},${lat},${lon})[highway~"^(stop|give_way|priority|street_lamp)$"];
+  node(around:${r},${lat},${lon})[barrier];
 );
 out geom;`;
 }
@@ -195,6 +207,8 @@ export function buildBboxQuery(bounds: BBox): string {
   way(${area})[barrier];
   way(${area})[natural=tree_row];
   node(${area})[natural=tree];
+  node(${area})[highway~"^(stop|give_way|priority|street_lamp)$"];
+  node(${area})[barrier];
 );
 out geom;`;
 }
@@ -224,6 +238,8 @@ function attrsOf(source: string): Record<string, string> {
 interface ParsedOsm {
   nodes: Map<string, GeoPoint>;
   ways: RawWay[];
+  trees: GeoPoint[];
+  furniture: RawPoint[];
 }
 
 export type DownloadProgress = (fraction: number | 'unknown') => void;
@@ -266,28 +282,39 @@ async function readBodyWithProgress(
   return new TextDecoder().decode(merged);
 }
 
+/** Tags of an XML element body: `<tag k="…" v="…"/>` children. */
+function tagsOf(body: string): Record<string, string> {
+  const tags: Record<string, string> = {};
+  for (const tagMatch of body.matchAll(/<tag\b([^>]*?)\/>/g)) {
+    const tag = attrsOf(tagMatch[1]);
+    if (tag.k !== undefined && tag.v !== undefined) tags[tag.k] = decodeXml(tag.v);
+  }
+  return tags;
+}
+
 /**
  * Small dedicated parser: the API answers with ~5 MB of XML for a 1.2 km disc,
  * which is much faster to walk with regexes than to turn into a DOM.
  */
 export function parseOsmXml(xml: string): ParsedOsm {
   const nodes = new Map<string, GeoPoint>();
-  for (const match of xml.matchAll(/<node\b([^>]*?)\/?>/g)) {
+  const trees: GeoPoint[] = [];
+  const furniture: RawPoint[] = [];
+  for (const match of xml.matchAll(/<node\b([^>]*?)(?:\/>|>([\s\S]*?)<\/node>)/g)) {
     const attributes = attrsOf(match[1]);
-    if (attributes.id && attributes.lat && attributes.lon) {
-      nodes.set(attributes.id, { lat: Number(attributes.lat), lon: Number(attributes.lon) });
-    }
+    if (!attributes.id || !attributes.lat || !attributes.lon) continue;
+    const point = { lat: Number(attributes.lat), lon: Number(attributes.lon) };
+    nodes.set(attributes.id, point);
+    const tags = match[2] ? tagsOf(match[2]) : {};
+    if (tags.natural === 'tree') trees.push(point);
+    else if (furnitureKindOf(tags)) furniture.push({ ...point, tags });
   }
 
   const ways: RawWay[] = [];
   for (const match of xml.matchAll(/<way\b([^>]*)>([\s\S]*?)<\/way>/g)) {
     const attributes = attrsOf(match[1]);
     const body = match[2];
-    const tags: Record<string, string> = {};
-    for (const tagMatch of body.matchAll(/<tag\b([^>]*?)\/>/g)) {
-      const tag = attrsOf(tagMatch[1]);
-      if (tag.k !== undefined && tag.v !== undefined) tags[tag.k] = decodeXml(tag.v);
-    }
+    const tags = tagsOf(body);
     const coords: GeoPoint[] = [];
     for (const nd of body.matchAll(/<nd\b([^>]*?)\/>/g)) {
       const ref = attrsOf(nd[1]).ref;
@@ -296,7 +323,7 @@ export function parseOsmXml(xml: string): ParsedOsm {
     }
     if (coords.length >= 2) ways.push({ id: Number(attributes.id ?? 0), tags, coords });
   }
-  return { nodes, ways };
+  return { nodes, ways, trees, furniture };
 }
 
 function circleBBox(center: GeoPoint, radius: number): BBox {
@@ -346,7 +373,8 @@ async function fetchFromOsmApiBBox(
     const buckets = classify(parsed.ways);
     return {
       ...buckets,
-      trees: [],
+      trees: parsed.trees,
+      furniture: parsed.furniture,
       center,
       radius,
       source: parsed.ways.length === 0 ? 'API OSM (vide)' : 'API OSM',
@@ -434,9 +462,12 @@ async function fetchOverpassQuery(
       const elements = await queryMirror(mirror, query, controller.signal, onProgress);
       const ways: RawWay[] = [];
       const trees: GeoPoint[] = [];
+      const furniture: RawPoint[] = [];
       for (const el of elements) {
         if (el.type === 'node' && el.lat !== undefined && el.lon !== undefined) {
-          if (el.tags?.natural === 'tree') trees.push({ lon: el.lon, lat: el.lat });
+          const tags = el.tags ?? {};
+          if (tags.natural === 'tree') trees.push({ lon: el.lon, lat: el.lat });
+          else if (furnitureKindOf(tags)) furniture.push({ lon: el.lon, lat: el.lat, tags });
           continue;
         }
         if (el.type !== 'way' || !el.geometry) continue;
@@ -450,6 +481,7 @@ async function fetchOverpassQuery(
       return {
         ...classify(ways),
         trees,
+        furniture,
         center,
         radius,
         source: ways.length === 0 ? `${host} (vide)` : `Overpass (${host})`,

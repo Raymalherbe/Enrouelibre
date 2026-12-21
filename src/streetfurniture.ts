@@ -1,0 +1,587 @@
+// Street furniture from OSM nodes: priority signs, street lamps, gates and
+// point barriers, plus the small solid pieces (posts, bars, lamp heads) that
+// close the gap a mapped gate leaves in a wall.
+//
+// Pure geometry, no Three.js: the headless test checks the shapes, and the
+// detail layer turns them into meshes. Sign faces are textured separately (see
+// `details.ts`); here their back plate and post are part of the solid mesh.
+
+import { RGB, roadOffset } from './barriers';
+
+export type SignKind = 'stop' | 'give_way' | 'priority';
+
+export type FurnitureKind =
+  | SignKind
+  | 'street_lamp'
+  | 'gate'
+  | 'lift_gate'
+  | 'swing_gate'
+  | 'kissing_gate'
+  | 'stile'
+  | 'bollard'
+  | 'cycle_barrier'
+  | 'block'
+  | 'height_restrictor';
+
+/** A mapped point obstacle or sign, ready to sit in a detail cell. */
+export interface FurnitureItem {
+  kind: FurnitureKind;
+  x: number;
+  z: number;
+  /** Unit direction the item spans: gate leaves, barrier bars. */
+  tx: number;
+  tz: number;
+  /** Unit direction the sign faces, or the lamp arm reaches toward. */
+  nx: number;
+  nz: number;
+  /** Span of a gate or barrier, or the arm reach of a lamp, in metres. */
+  width: number;
+  /** Height above the ground, in metres. */
+  height: number;
+}
+
+export interface SignPanel {
+  kind: SignKind;
+  x: number;
+  y: number;
+  z: number;
+  nx: number;
+  nz: number;
+  width: number;
+  height: number;
+}
+
+export interface FurnitureMesh {
+  positions: number[];
+  colors: number[];
+}
+
+const SIGN_KINDS = new Set<FurnitureKind>(['stop', 'give_way', 'priority']);
+
+const GATE_KINDS = new Set<FurnitureKind>([
+  'gate',
+  'lift_gate',
+  'swing_gate',
+  'kissing_gate',
+  'stile',
+]);
+
+/** The furniture kind an OSM node carries, or null when it is something else. */
+export function furnitureKindOf(tags: Record<string, string>): FurnitureKind | null {
+  if (tags.highway === 'stop') return 'stop';
+  if (tags.highway === 'give_way') return 'give_way';
+  if (tags.highway === 'priority') return 'priority';
+  if (tags.highway === 'street_lamp') return 'street_lamp';
+  switch (tags.barrier) {
+    case 'gate':
+      return 'gate';
+    case 'lift_gate':
+      return 'lift_gate';
+    case 'swing_gate':
+      return 'swing_gate';
+    case 'kissing_gate':
+      return 'kissing_gate';
+    case 'stile':
+      return 'stile';
+    case 'bollard':
+      return 'bollard';
+    case 'cycle_barrier':
+      return 'cycle_barrier';
+    case 'block':
+      return 'block';
+    case 'height_restrictor':
+      return 'height_restrictor';
+    default:
+      return null;
+  }
+}
+
+export function isSignKind(kind: FurnitureKind): kind is SignKind {
+  return SIGN_KINDS.has(kind);
+}
+
+export function isGateKind(kind: FurnitureKind): boolean {
+  return GATE_KINDS.has(kind);
+}
+
+/** Point barriers that close the way: a gate or a block set on the blacktop. */
+const ROAD_BLOCKERS = new Set<FurnitureKind>([
+  'gate',
+  'lift_gate',
+  'swing_gate',
+  'kissing_gate',
+  'stile',
+  'cycle_barrier',
+  'block',
+]);
+
+/**
+ * True when a point barrier stands on the carriageway of a road. Such a gate
+ * or block would close the lane the rider follows, so the detail layer leaves
+ * it out: the rider never meets a barrier across the road.
+ */
+export function barrierOnRoad(
+  kind: FurnitureKind,
+  dist: number,
+  half: number,
+  clearance = 0.35,
+): boolean {
+  if (!ROAD_BLOCKERS.has(kind)) return false;
+  return dist < roadOffset(half, clearance) - 0.01;
+}
+
+function measure(tags: Record<string, string>, key: string, min: number, max: number): number | null {
+  const value = Number.parseFloat(tags[key] ?? '');
+  if (!Number.isFinite(value) || value <= 0) return null;
+  return Math.max(min, Math.min(max, value));
+}
+
+/** Span and height of a point item, from its tags or the kind's usual size. */
+export function furnitureSize(
+  kind: FurnitureKind,
+  tags: Record<string, string>,
+): { width: number; height: number } {
+  switch (kind) {
+    case 'stop':
+      return { width: 0.78, height: 0.78 };
+    case 'give_way':
+      return { width: 0.86, height: 0.78 };
+    case 'priority':
+      return { width: 0.66, height: 0.66 };
+    case 'street_lamp':
+      return { width: 1.15, height: measure(tags, 'height', 3, 12) ?? 7.5 };
+    case 'gate':
+      return {
+        width: measure(tags, 'width', 1.2, 6) ?? 3.4,
+        height: measure(tags, 'height', 0.8, 2.6) ?? 1.3,
+      };
+    case 'lift_gate':
+      return {
+        width: measure(tags, 'width', 1.6, 7) ?? 4.2,
+        height: measure(tags, 'height', 0.7, 1.6) ?? 1.05,
+      };
+    case 'swing_gate':
+      return {
+        width: measure(tags, 'width', 1.2, 6) ?? 3.6,
+        height: measure(tags, 'height', 0.8, 2.4) ?? 1.35,
+      };
+    case 'kissing_gate':
+      return {
+        width: measure(tags, 'width', 0.8, 2.4) ?? 1.25,
+        height: measure(tags, 'height', 0.8, 2.2) ?? 1.1,
+      };
+    case 'stile':
+      return {
+        width: measure(tags, 'width', 0.6, 2) ?? 0.9,
+        height: measure(tags, 'height', 0.8, 2.2) ?? 1.1,
+      };
+    case 'bollard':
+      return { width: 0.22, height: measure(tags, 'height', 0.4, 1.4) ?? 0.95 };
+    case 'cycle_barrier':
+      return { width: measure(tags, 'width', 1, 2.6) ?? 1.6, height: 1.0 };
+    case 'block':
+      return { width: 0.55, height: 0.55 };
+    case 'height_restrictor':
+      return {
+        width: measure(tags, 'width', 1.6, 6) ?? 3.2,
+        height: measure(tags, 'maxheight', 2, 5) ?? 2.4,
+      };
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Geometry
+// ---------------------------------------------------------------------------
+
+interface Point3 {
+  x: number;
+  y: number;
+  z: number;
+}
+
+const POST_GREY: RGB = [0.55, 0.57, 0.6];
+/** The plate stands this far in front of the post centre, on the road side. */
+const FACE_OFFSET = 0.06;
+const WOOD: RGB = [0.43, 0.31, 0.2];
+const WOOD_LIGHT: RGB = [0.52, 0.39, 0.25];
+const METAL: RGB = [0.5, 0.52, 0.55];
+const DARK_METAL: RGB = [0.24, 0.27, 0.26];
+const WARM_LAMP: RGB = [0.96, 0.93, 0.82];
+const STONE: RGB = [0.52, 0.5, 0.46];
+const RED: RGB = [0.8, 0.17, 0.14];
+const WHITE: RGB = [0.93, 0.93, 0.9];
+const BOLLARD: RGB = [0.3, 0.32, 0.34];
+
+function tri(
+  positions: number[],
+  colors: number[],
+  a: Point3,
+  b: Point3,
+  c: Point3,
+  color: RGB,
+): void {
+  for (const p of [a, b, c]) {
+    positions.push(p.x, p.y, p.z);
+    colors.push(color[0], color[1], color[2]);
+  }
+}
+
+function quad(
+  positions: number[],
+  colors: number[],
+  a: Point3,
+  b: Point3,
+  c: Point3,
+  d: Point3,
+  color: RGB,
+): void {
+  tri(positions, colors, a, b, c, color);
+  tri(positions, colors, a, c, d, color);
+}
+
+/**
+ * An oriented box. `u` is the horizontal axis of its width, `v` the
+ * horizontal axis of its depth; the faces are wound outward.
+ */
+function box(
+  positions: number[],
+  colors: number[],
+  cx: number,
+  cy: number,
+  cz: number,
+  hx: number,
+  hy: number,
+  hz: number,
+  ux: number,
+  uz: number,
+  vx: number,
+  vz: number,
+  color: RGB,
+): void {
+  const at = (su: number, sy: number, sv: number): Point3 => ({
+    x: cx + ux * su * hx + vx * sv * hz,
+    y: cy + sy * hy,
+    z: cz + uz * su * hx + vz * sv * hz,
+  });
+  quad(positions, colors, at(1, -1, -1), at(1, 1, -1), at(1, 1, 1), at(1, -1, 1), color);
+  quad(positions, colors, at(-1, 1, -1), at(-1, -1, -1), at(-1, -1, 1), at(-1, 1, 1), color);
+  quad(positions, colors, at(-1, -1, 1), at(1, -1, 1), at(1, 1, 1), at(-1, 1, 1), color);
+  quad(positions, colors, at(1, -1, -1), at(-1, -1, -1), at(-1, 1, -1), at(1, 1, -1), color);
+  quad(positions, colors, at(-1, 1, 1), at(1, 1, 1), at(1, 1, -1), at(-1, 1, -1), color);
+  quad(positions, colors, at(-1, -1, -1), at(1, -1, -1), at(1, -1, 1), at(-1, -1, 1), color);
+}
+
+/** Vertical box: `u` is the span axis on the ground. */
+function post(
+  positions: number[],
+  colors: number[],
+  x: number,
+  z: number,
+  base: number,
+  top: number,
+  half: number,
+  ux: number,
+  uz: number,
+  color: RGB,
+): void {
+  box(
+    positions,
+    colors,
+    x,
+    (base + top) / 2,
+    z,
+    half,
+    (top - base) / 2,
+    half,
+    ux,
+    uz,
+    -uz,
+    ux,
+    color,
+  );
+}
+
+/**
+ * Solid parts of the furniture: sign posts and back plates, lamp poles and
+ * heads, gates, bollards and blocks. Each base is buried a little so a slope
+ * never opens a gap under a post.
+ */
+export function furnitureGeometry(
+  items: readonly FurnitureItem[],
+  groundAt: (x: number, z: number) => number | null,
+): FurnitureMesh {
+  const positions: number[] = [];
+  const colors: number[] = [];
+
+  for (const item of items) {
+    const ground = groundAt(item.x, item.z);
+    if (ground === null) continue;
+    const base = ground - 0.25;
+    const { x, z, tx, tz, nx, nz, width, height } = item;
+    // Perpendicular of the span on the ground.
+    const px = -tz;
+    const pz = tx;
+
+    if (isSignKind(item.kind)) {
+      // The post stops just under the top edge of the plate. The plate itself
+      // is a textured face in front of the post (see `details.ts`): its back
+      // shows the same silhouette in plain grey, so the post never crosses the
+      // sign face and no square plate sticks out around a round or triangular
+      // sign.
+      const top = ground + 2.15 + height / 2 - 0.02;
+      post(positions, colors, x, z, base, top, 0.045, 1, 0, POST_GREY);
+      continue;
+    }
+
+    if (item.kind === 'street_lamp') {
+      post(positions, colors, x, z, base, ground + height, 0.075, 1, 0, DARK_METAL);
+      // Arm toward the road, then the lantern at its end.
+      const arm = width;
+      const top = ground + height - 0.06;
+      box(
+        positions,
+        colors,
+        x + nx * (arm / 2),
+        top,
+        z + nz * (arm / 2),
+        arm / 2,
+        0.055,
+        0.055,
+        nx,
+        nz,
+        -nz,
+        nx,
+        DARK_METAL,
+      );
+      box(
+        positions,
+        colors,
+        x + nx * (arm + 0.16),
+        top - 0.02,
+        z + nz * (arm + 0.16),
+        0.3,
+        0.075,
+        0.14,
+        nx,
+        nz,
+        -nz,
+        nx,
+        WARM_LAMP,
+      );
+      continue;
+    }
+
+    if (item.kind === 'lift_gate') {
+      const hw = width / 2;
+      const boomY = ground + height;
+      // The pivot post at one end, the rest post at the other.
+      post(positions, colors, x - tx * (hw + 0.1), z - tz * (hw + 0.1), base, ground + 1.2, 0.09, tx, tz, METAL);
+      post(positions, colors, x + tx * (hw + 0.1), z + tz * (hw + 0.1), base, ground + 0.78, 0.07, tx, tz, METAL);
+      // Striped boom across the opening.
+      const segments = 4;
+      const seg = width / segments;
+      for (let i = 0; i < segments; i++) {
+        const offset = -hw + seg * (i + 0.5);
+        box(
+          positions,
+          colors,
+          x + tx * offset,
+          boomY,
+          z + tz * offset,
+          seg / 2,
+          0.065,
+          0.045,
+          tx,
+          tz,
+          px,
+          pz,
+          i % 2 === 0 ? RED : WHITE,
+        );
+      }
+      continue;
+    }
+
+    if (item.kind === 'height_restrictor') {
+      const hw = width / 2;
+      const barY = ground + height;
+      post(positions, colors, x - tx * (hw + 0.09), z - tz * (hw + 0.09), base, barY + 0.12, 0.085, tx, tz, METAL);
+      post(positions, colors, x + tx * (hw + 0.09), z + tz * (hw + 0.09), base, barY + 0.12, 0.085, tx, tz, METAL);
+      const segments = 4;
+      const seg = width / segments;
+      for (let i = 0; i < segments; i++) {
+        const offset = -hw + seg * (i + 0.5);
+        box(
+          positions,
+          colors,
+          x + tx * offset,
+          barY,
+          z + tz * offset,
+          seg / 2,
+          0.07,
+          0.05,
+          tx,
+          tz,
+          px,
+          pz,
+          i % 2 === 0 ? RED : WHITE,
+        );
+      }
+      continue;
+    }
+
+    if (isGateKind(item.kind)) {
+      const hw = width / 2;
+      const wood = item.kind === 'gate' || item.kind === 'swing_gate';
+      const frame = wood ? WOOD : METAL;
+      const bars = wood ? WOOD_LIGHT : METAL;
+      const postHalf = 0.09;
+      post(positions, colors, x - tx * (hw + postHalf), z - tz * (hw + postHalf), base, ground + height + 0.22, postHalf, tx, tz, frame);
+      post(positions, colors, x + tx * (hw + postHalf), z + tz * (hw + postHalf), base, ground + height + 0.22, postHalf, tx, tz, frame);
+      // Rails between the posts.
+      for (const frac of [0.3, 0.7, 1]) {
+        box(
+          positions,
+          colors,
+          x,
+          ground + height * frac,
+          z,
+          hw,
+          0.055,
+          0.04,
+          tx,
+          tz,
+          px,
+          pz,
+          bars,
+        );
+      }
+      // Pickets close the opening: no see-through hole in the wall line.
+      if (item.kind !== 'stile') {
+        const count = Math.max(3, Math.round(width / 0.28));
+        for (let i = 0; i < count; i++) {
+          const offset = -hw + (width * (i + 0.5)) / count;
+          box(
+            positions,
+            colors,
+            x + tx * offset,
+            ground + height * 0.52,
+            z + tz * offset,
+            0.035,
+            height * 0.42,
+            0.035,
+            tx,
+            tz,
+            px,
+            pz,
+            bars,
+          );
+        }
+      }
+      continue;
+    }
+
+    if (item.kind === 'bollard') {
+      const top = ground + height;
+      post(positions, colors, x, z, base, top, 0.085, tx, tz, BOLLARD);
+      // Reflective white band near the top.
+      post(positions, colors, x, z, top - 0.2, top - 0.08, 0.092, tx, tz, WHITE);
+      continue;
+    }
+
+    if (item.kind === 'cycle_barrier') {
+      const hw = width / 2;
+      for (const frac of [-0.72, 0, 0.72]) {
+        const offset = hw * frac;
+        post(
+          positions,
+          colors,
+          x + tx * offset,
+          z + tz * offset,
+          base,
+          ground + height,
+          0.07,
+          tx,
+          tz,
+          METAL,
+        );
+      }
+      for (const frac of [0.4, 0.82]) {
+        box(
+          positions,
+          colors,
+          x,
+          ground + height * frac,
+          z,
+          hw,
+          0.05,
+          0.05,
+          tx,
+          tz,
+          px,
+          pz,
+          METAL,
+        );
+      }
+      continue;
+    }
+
+    // Stone block.
+    const half = width / 2;
+    box(
+      positions,
+      colors,
+      x,
+      ground + height / 2 - 0.125,
+      z,
+      half,
+      (height + 0.25) / 2,
+      half,
+      tx,
+      tz,
+      px,
+      pz,
+      STONE,
+    );
+  }
+
+  return { positions, colors };
+}
+
+/** Textured face of every priority sign, in front of the solid back plate. */
+export function signPanels(
+  items: readonly FurnitureItem[],
+  groundAt: (x: number, z: number) => number | null,
+): SignPanel[] {
+  const panels: SignPanel[] = [];
+  for (const item of items) {
+    if (!isSignKind(item.kind)) continue;
+    if (groundAt(item.x, item.z) === null) continue;
+    panels.push({
+      kind: item.kind,
+      x: item.x + item.nx * FACE_OFFSET,
+      y: (groundAt(item.x, item.z) as number) + 2.15,
+      z: item.z + item.nz * FACE_OFFSET,
+      nx: item.nx,
+      nz: item.nz,
+      width: item.width,
+      height: item.height,
+    });
+  }
+  return panels;
+}
+
+/**
+ * Which way a sign faces: toward the traffic it applies to. A node on the
+ * road axis looks back along the way tangent (`tx, tz`); a node tagged
+ * `direction=backward` applies to traffic running against the way order, so
+ * its face points along the tangent instead. Without a direction the face
+ * keeps the usual way: toward the traffic coming along the way.
+ */
+export function signFacing(
+  tags: Record<string, string>,
+  tx: number,
+  tz: number,
+): { nx: number; nz: number } {
+  const against = tags.direction === 'backward';
+  return { nx: against ? tx : -tx, nz: against ? tz : -tz };
+}

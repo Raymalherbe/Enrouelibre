@@ -311,6 +311,17 @@ export class RoadIndex {
         }
       }
     }
+    return this.nearestAxis(x, z);
+  }
+
+  /**
+   * Nearest road segment, ignoring the junction aprons. A sign, a lamp or a
+   * gate stands along one road: an apron hit would give the direction from the
+   * junction centre instead of the road tangent.
+   */
+  nearestAxis(x: number, z: number): RoadHit | null {
+    const cx = Math.floor(x / ROAD_CELL);
+    const cz = Math.floor(z / ROAD_CELL);
     let best: RoadHit | null = null;
     for (let dx = -1; dx <= 1; dx++) {
       for (let dz = -1; dz <= 1; dz++) {
@@ -343,6 +354,86 @@ export function buildRoadIndex(
   junctions: JunctionDisc[] = [],
 ): RoadIndex {
   return RoadIndex.build(ways, proj, junctions);
+}
+
+/** Closest stretch of a mapped wall, hedge or fence, with its direction. */
+export interface BarrierHit {
+  x: number;
+  z: number;
+  dist: number;
+  tx: number;
+  tz: number;
+}
+
+/**
+ * Spatial index of the barrier lines, used to set a gate or a bollard across
+ * the wall it stands in: the gap left by a mapped `barrier=gate` node is closed
+ * along the line of the wall itself.
+ */
+export class BarrierLineIndex {
+  private cells = new Map<string, Array<{ x0: number; z0: number; x1: number; z1: number }>>();
+
+  private constructor() {}
+
+  static build(ways: RawWay[], proj: LocalProjection): BarrierLineIndex {
+    const index = new BarrierLineIndex();
+    for (const way of ways) {
+      if (!barrierStyleOf(way.tags) || way.coords.length < 2) continue;
+      let prev = proj.toWorld(way.coords[0].lon, way.coords[0].lat);
+      for (let i = 1; i < way.coords.length; i++) {
+        const next = proj.toWorld(way.coords[i].lon, way.coords[i].lat);
+        const len = Math.hypot(next.x - prev.x, next.z - prev.z);
+        if (len >= 0.3) index.add({ x0: prev.x, z0: prev.z, x1: next.x, z1: next.z });
+        prev = next;
+      }
+    }
+    return index;
+  }
+
+  private add(seg: { x0: number; z0: number; x1: number; z1: number }): void {
+    const x0 = Math.floor(Math.min(seg.x0, seg.x1) / ROAD_CELL);
+    const x1 = Math.floor(Math.max(seg.x0, seg.x1) / ROAD_CELL);
+    const z0 = Math.floor(Math.min(seg.z0, seg.z1) / ROAD_CELL);
+    const z1 = Math.floor(Math.max(seg.z0, seg.z1) / ROAD_CELL);
+    for (let cx = x0; cx <= x1; cx++) {
+      for (let cz = z0; cz <= z1; cz++) {
+        const key = `${cx},${cz}`;
+        const list = this.cells.get(key);
+        if (list) list.push(seg);
+        else this.cells.set(key, [seg]);
+      }
+    }
+  }
+
+  /** Nearest barrier line within `maxDist` metres (at most one cell away). */
+  nearest(x: number, z: number, maxDist = 6): BarrierHit | null {
+    const cx = Math.floor(x / ROAD_CELL);
+    const cz = Math.floor(z / ROAD_CELL);
+    let best: BarrierHit | null = null;
+    for (let dx = -1; dx <= 1; dx++) {
+      for (let dz = -1; dz <= 1; dz++) {
+        const list = this.cells.get(`${cx + dx},${cz + dz}`);
+        if (!list) continue;
+        for (const seg of list) {
+          const vx = seg.x1 - seg.x0;
+          const vz = seg.z1 - seg.z0;
+          const len2 = vx * vx + vz * vz;
+          if (len2 < 1e-6) continue;
+          let t = ((x - seg.x0) * vx + (z - seg.z0) * vz) / len2;
+          t = t < 0 ? 0 : t > 1 ? 1 : t;
+          const px = seg.x0 + vx * t;
+          const pz = seg.z0 + vz * t;
+          const dist = Math.hypot(x - px, z - pz);
+          if (dist > maxDist) continue;
+          if (!best || dist < best.dist) {
+            const len = Math.sqrt(len2);
+            best = { x: px, z: pz, dist, tx: vx / len, tz: vz / len };
+          }
+        }
+      }
+    }
+    return best;
+  }
 }
 
 /**
@@ -636,6 +727,30 @@ function boxVolume(
     quad(positions, colors, ri0, ri1, rj1, rj0, color);
     quad(positions, colors, li1, lj1, rj1, ri1, color);
   }
+
+  // End caps: without them the hollow section of a wall is open at every end
+  // and every cut at a gate, and the lane sees straight through the wall.
+  const last = pts.length - 1;
+  const cap = (k: number, atStart: boolean): void => {
+    const gy = ground[k];
+    const ty = top[k];
+    if (gy === null || ty === null) return;
+    const tan = tangentAt(pts, k);
+    const nx = -tan.z;
+    const nz = tan.x;
+    const base = gy - BARRIER_BURY;
+    const a0 = { x: pts[k].x + nx * half, y: base, z: pts[k].z + nz * half };
+    const a1 = { x: pts[k].x + nx * half, y: ty, z: pts[k].z + nz * half };
+    const b0 = { x: pts[k].x - nx * half, y: base, z: pts[k].z - nz * half };
+    const b1 = { x: pts[k].x - nx * half, y: ty, z: pts[k].z - nz * half };
+    const shade = 0.92 + noise(pts[k].x, pts[k].z) * 0.16;
+    const tone: RGB = [r * shade, g * shade, b * shade];
+    // Seen from outside: the start faces -tangent, the end faces +tangent.
+    if (atStart) quad(positions, colors, a0, a1, b1, b0, tone);
+    else quad(positions, colors, b0, b1, a1, a0, tone);
+  };
+  cap(0, true);
+  if (last > 0) cap(last, false);
 
   return { positions, colors };
 }

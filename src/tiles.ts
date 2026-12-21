@@ -10,7 +10,7 @@
 
 import { DEG, GeoPoint } from './geo';
 import { defaultTileStorage, TileStorage } from './offline';
-import { BBox, DownloadProgress, fetchBboxWorldData, RawWay, WorldData } from './osm';
+import { BBox, DownloadProgress, fetchBboxWorldData, RawPoint, RawWay, WorldData } from './osm';
 
 /** Web-Mercator zoom of the map tiles (~1.7 km at the latitude of France). */
 export const TILE_ZOOM = 14;
@@ -278,6 +278,8 @@ export function mergeTileWorlds(
 
   const seenTrees = new Set<string>();
   const trees: GeoPoint[] = [];
+  const seenFurniture = new Set<string>();
+  const furniture: RawPoint[] = [];
   const treeLimit2 = (radius + 2) ** 2;
   for (const sample of samples) {
     for (const tree of sample.data.trees ?? []) {
@@ -287,6 +289,14 @@ export function mergeTileWorlds(
       if (seenTrees.has(key)) continue;
       seenTrees.add(key);
       trees.push({ lon: tree.lon, lat: tree.lat });
+    }
+    for (const point of sample.data.furniture ?? []) {
+      const [x, z] = localMetres(point.lon, point.lat, center);
+      if (x * x + z * z > treeLimit2) continue;
+      const key = `${point.lat.toFixed(7)},${point.lon.toFixed(7)}`;
+      if (seenFurniture.has(key)) continue;
+      seenFurniture.add(key);
+      furniture.push(point);
     }
   }
 
@@ -307,6 +317,7 @@ export function mergeTileWorlds(
     coastlines,
     railways,
     barriers,
+    furniture,
     trees,
     center: { lon: center.lon, lat: center.lat },
     radius,
@@ -590,6 +601,7 @@ function emptyWorld(center: GeoPoint, radius: number, source: string): WorldData
     coastlines: [],
     railways: [],
     barriers: [],
+    furniture: [],
     trees: [],
     center: { lon: center.lon, lat: center.lat },
     radius,
@@ -622,6 +634,7 @@ export class WorldAccumulator {
   world: WorldData;
   private seen = new Map<Exclude<WayBucket, 'trees'>, Set<string>>();
   private seenTrees = new Set<string>();
+  private seenFurniture = new Set<string>();
   private sources = new Set<string>();
   private tileKeys = new Set<string>();
   private tileCount = 0;
@@ -635,6 +648,7 @@ export class WorldAccumulator {
     this.world = emptyWorld(center, radius, 'OSM');
     this.seen.clear();
     this.seenTrees.clear();
+    this.seenFurniture.clear();
     this.sources.clear();
     this.tileKeys.clear();
     this.tileCount = 0;
@@ -672,6 +686,14 @@ export class WorldAccumulator {
         merged.trees.push(tree);
         this.world.trees.push(tree);
         addedTrees++;
+      }
+      for (const point of sample.data.furniture ?? []) {
+        const key = `${point.lat.toFixed(7)},${point.lon.toFixed(7)}`;
+        if (this.seenFurniture.has(key)) continue;
+        this.seenFurniture.add(key);
+        tileDelta.furniture.push(point);
+        merged.furniture.push(point);
+        this.world.furniture.push(point);
       }
       if (sample.data.source) this.sources.add(sample.data.source);
       if (!this.tileKeys.has(sample.tile.key)) {

@@ -346,7 +346,8 @@ la balade ou quand la page passe en arrière-plan.
   en haie basse (1,15 m) : le bocage apparaît donc beaucoup plus souvent. Chaque
   tronçon est repoussé hors de la chaussée à partir de la largeur réelle de la route :
   un mur tracé sur l'axe ne traverse jamais la voie du cycliste. Les portails et
-  barrières ponctuelles (`gate`, `bollard`…) sont ignorés.
+  barrières ponctuelles (`gate`, `bollard`…) sont rendus en mobilier (voir plus bas),
+  jamais au milieu de la chaussée.
 - **Bocage photo** (case « Bocage photo » dans ⚙, **désactivée par défaut**, choix
   gardé sur l'appareil pour la session suivante) : les photos aériennes ouvertes du
   pays sont lues en z18 (~0,5 à 0,8 m/pixel, sans clé, CORS ouvert) : IGN BD ORTHO en
@@ -468,12 +469,18 @@ garde son propre niveau au lieu de monter sur le tablier.
   différent et le trainer ne connaît pas le poids du cycliste (il utilise le sien).
   Si un réglage est refusé, le message s'affiche dans les réglages ; la simulation
   reste le mode par défaut.
-- **Mobilier urbain partiel** : murets, haies, clôtures et alignements d'arbres sont
-  là, mais pas les panneaux routiers OSM, lampadaires, églises/monuments détaillés ;
-  les portails et barrières ponctuelles restent des trous dans un mur. Un `barrier=*`
-  posé sur l'axe d'une route est décalé au bas-côté (il peut donc s'écarter de la
-  position OSM). Tout dépend de ce qui est cartographié : une rue sans `barrier=*` ni
-  `natural=tree_row` reste nue, sauf si le calque « Bocage photo » est activé.
+- **Mobilier routier** : murets, haies, clôtures et alignements d'arbres sont là,
+  avec les **panneaux de priorité** (`highway=stop`, `give_way`, `priority`), les
+  **lampadaires** (`highway=street_lamp`, bras tendu vers la chaussée), les
+  **portails** (`barrier=gate`, `lift_gate`, `swing_gate`…) et les barrières
+  ponctuelles (bornes, blocs). Un portail posé dans un mur ferme le trou laissé par
+  les deux bouts de mur, et les extrémités des murs sont fermées. Un portail, une
+  barrière levante, un bloc ou un cycle barrier posé sur la chaussée n'est pas dessiné :
+  aucune barrière ne ferme la voie du cycliste. Les églises et monuments détaillés
+  restent hors de ce calque. Un `barrier=*` posé sur l'axe d'une route est décalé au
+  bas-côté (il peut donc s'écarter de la position OSM). Tout
+  dépend de ce qui est cartographié : une rue sans `barrier=*` ni `natural=tree_row`
+  reste nue, sauf si le calque « Bocage photo » est activé.
 - **Bocage photo : approximatif et à valider sur le terrain** : la détection lit une
   seule prise de vue (renouvelée tous les 2 à 5 ans), pose des haies de 1,8 m
   sans distinguer un roncier d'une haie taillée, peut manquer une haie basse et
@@ -633,10 +640,11 @@ src/polyline.ts       rééchantillonnage de polyligne partagé (routes, tablier
 src/roads3d.ts        rubans de route drapés sur le MNT + disques d'intersection
 src/decks.ts          tabliers de pont : profil, largeur, hauteur en un point (pur)
 src/barriers.ts       murets/haies/clôtures : styles, écart à la chaussée, extrusion (pur)
+src/streetfurniture.ts panneaux de priorité, lampadaires, portails et barrières ponctuelles (pur)
 src/bridges.ts        dalle et garde-corps des ponts (géométrie Three.js)
 src/tunnels.ts        boyaux de tunnel : plancher tendu, portails, obscurité (pur)
 src/tunnel3d.ts       géométrie Three.js des tunnels : murs, plafond, portails
-src/details.ts        bâtiments (façades/toits/portes), arbres instanciés, eau, murs
+src/details.ts        bâtiments (façades/toits/portes), arbres instanciés, eau, murs, mobilier routier
 src/cyclist.ts        vélo + coureur, IK des jambes, animation
 src/physics.ts        puissance / gravité / traînée, braquets, télémétrie
 src/ride.ts           avancement, intersections, choix, virages lissés

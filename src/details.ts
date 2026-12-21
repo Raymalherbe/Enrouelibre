@@ -4,6 +4,7 @@
 
 import * as THREE from 'three';
 import {
+  BarrierLineIndex,
   BarrierStyle,
   barrierStyleOf,
   buildRoadIndex,
@@ -16,6 +17,17 @@ import {
   varyHedgeStyle,
   wallGeometry,
 } from './barriers';
+import {
+  FurnitureItem,
+  barrierOnRoad,
+  furnitureGeometry,
+  furnitureKindOf,
+  furnitureSize,
+  isGateKind,
+  SignKind,
+  signFacing,
+  signPanels,
+} from './streetfurniture';
 import { QualityPreset } from './config';
 import { ROAD_EDGE } from './graph';
 import { HeightField } from './height';
@@ -147,6 +159,8 @@ interface CellData {
   waters: AreaPoly[];
   rivers: RiverItem[];
   barriers: BarrierItem[];
+  /** Priority signs, street lamps, gates and point barriers. */
+  furniture: FurnitureItem[];
   /** Gravel courts of houses checked on the spot, as flat quads. */
   yards: WorldPoint[][];
 }
@@ -352,6 +366,126 @@ function createBuildingMaterial(): THREE.MeshStandardMaterial {
   return material;
 }
 
+/** Octagon of a stop sign, centred on the 128 px canvas. */
+function octagonPath(ctx: CanvasRenderingContext2D, radius: number): void {
+  ctx.beginPath();
+  for (let i = 0; i < 8; i++) {
+    const angle = Math.PI / 8 + (i * Math.PI) / 4;
+    const x = 64 + Math.cos(angle) * radius;
+    const y = 64 + Math.sin(angle) * radius;
+    if (i === 0) ctx.moveTo(x, y);
+    else ctx.lineTo(x, y);
+  }
+  ctx.closePath();
+}
+
+/**
+ * Outline of a priority sign: the octagon of the stop, the triangle of the
+ * give way sign and the diamond of the priority road. The canvas corners stay
+ * outside it, so a sign keeps its real shape instead of a square sticker.
+ */
+function signOutline(ctx: CanvasRenderingContext2D, kind: SignKind): void {
+  if (kind === 'stop') {
+    octagonPath(ctx, 63);
+    return;
+  }
+  ctx.beginPath();
+  if (kind === 'give_way') {
+    ctx.moveTo(8, 10);
+    ctx.lineTo(120, 10);
+    ctx.lineTo(64, 116);
+  } else {
+    ctx.moveTo(64, 3);
+    ctx.lineTo(125, 64);
+    ctx.lineTo(64, 125);
+    ctx.lineTo(3, 64);
+  }
+  ctx.closePath();
+}
+
+/**
+ * Face of a priority sign, drawn once on a canvas: stop, give way and the
+ * yellow diamond. The transparent corners let the plate take the outline of
+ * the sign instead of a square sticker.
+ */
+function signTexture(kind: SignKind): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 128;
+  canvas.height = 128;
+  const ctx = canvas.getContext('2d') as CanvasRenderingContext2D;
+  ctx.clearRect(0, 0, 128, 128);
+  ctx.lineJoin = 'round';
+
+  if (kind === 'stop') {
+    octagonPath(ctx, 63);
+    ctx.fillStyle = '#f2f2ee';
+    ctx.fill();
+    octagonPath(ctx, 54);
+    ctx.fillStyle = '#c1121f';
+    ctx.fill();
+    ctx.fillStyle = '#ffffff';
+    ctx.font = 'bold 36px Arial, Helvetica, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('STOP', 64, 67);
+  } else if (kind === 'give_way') {
+    signOutline(ctx, 'give_way');
+    ctx.fillStyle = '#f2f2ee';
+    ctx.fill();
+    ctx.lineWidth = 13;
+    ctx.strokeStyle = '#c1121f';
+    ctx.stroke();
+  } else {
+    signOutline(ctx, 'priority');
+    ctx.fillStyle = '#f2f2ee';
+    ctx.fill();
+    const diamond = (inner: number, fill: string): void => {
+      ctx.beginPath();
+      ctx.moveTo(64, 64 - inner);
+      ctx.lineTo(64 + inner, 64);
+      ctx.lineTo(64, 64 + inner);
+      ctx.lineTo(64 - inner, 64);
+      ctx.closePath();
+      ctx.fillStyle = fill;
+      ctx.fill();
+    };
+    diamond(50, '#f2c500');
+  }
+
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.anisotropy = 4;
+  return texture;
+}
+
+/**
+ * Back of a sign plate, as an alpha mask for the grey back material: white
+ * inside the outline, black outside. The back shows no colour, no text and no
+ * square corners, only the plain grey shape of the plate.
+ */
+function signMaskTexture(kind: SignKind): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 128;
+  canvas.height = 128;
+  const ctx = canvas.getContext('2d') as CanvasRenderingContext2D;
+  ctx.fillStyle = '#000000';
+  ctx.fillRect(0, 0, 128, 128);
+  ctx.lineJoin = 'round';
+  signOutline(ctx, kind);
+  ctx.fillStyle = '#ffffff';
+  ctx.fill();
+  // The red border of the give way sign straddles the triangle path: the
+  // mask takes the border whole.
+  if (kind === 'give_way') {
+    ctx.lineWidth = 13;
+    ctx.strokeStyle = '#ffffff';
+    ctx.stroke();
+  }
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.anisotropy = 4;
+  return texture;
+}
+
 export class DetailLayer {
   readonly group = new THREE.Group();
   private cells = new Map<string, Cell>();
@@ -376,6 +510,8 @@ export class DetailLayer {
   private photoCells = new Set<string>();
 
   private buildingMaterial = createBuildingMaterial();
+  private signMaterials: Record<SignKind, THREE.MeshStandardMaterial>;
+  private signBackMaterials: Record<SignKind, THREE.MeshStandardMaterial>;
   private barrierMaterial = new THREE.MeshStandardMaterial({
     vertexColors: true,
     roughness: 0.95,
@@ -466,6 +602,46 @@ export class DetailLayer {
   ) {
     this.quality = quality;
     this.group.name = 'details';
+    const signTextures: Record<SignKind, THREE.CanvasTexture> = {
+      stop: signTexture('stop'),
+      give_way: signTexture('give_way'),
+      priority: signTexture('priority'),
+    };
+    const signMaterial = (kind: SignKind): THREE.MeshStandardMaterial =>
+      new THREE.MeshStandardMaterial({
+        map: signTextures[kind],
+        transparent: true,
+        alphaTest: 0.35,
+        roughness: 0.65,
+        metalness: 0.05,
+        side: THREE.FrontSide,
+      });
+    const signMasks: Record<SignKind, THREE.CanvasTexture> = {
+      stop: signMaskTexture('stop'),
+      give_way: signMaskTexture('give_way'),
+      priority: signMaskTexture('priority'),
+    };
+    // The back of the plate: the same outline in plain grey, cut out by the
+    // mask so no colour, no text and no square corners show from behind.
+    const signBackMaterial = (kind: SignKind): THREE.MeshStandardMaterial =>
+      new THREE.MeshStandardMaterial({
+        color: 0x9a9fa2,
+        alphaMap: signMasks[kind],
+        alphaTest: 0.5,
+        roughness: 0.8,
+        metalness: 0.05,
+        side: THREE.BackSide,
+      });
+    this.signMaterials = {
+      stop: signMaterial('stop'),
+      give_way: signMaterial('give_way'),
+      priority: signMaterial('priority'),
+    };
+    this.signBackMaterials = {
+      stop: signBackMaterial('stop'),
+      give_way: signBackMaterial('give_way'),
+      priority: signBackMaterial('priority'),
+    };
     // A gentle moving ripple on the flat water surfaces: the same material is
     // shared by every cell, so the whole water moves without a rebuild.
     this.waterMaterial.onBeforeCompile = (shader) => {
@@ -585,7 +761,16 @@ export class DetailLayer {
       touched.add(key);
       let d = this.data.get(key);
       if (!d) {
-        d = { buildings: [], trees: [], rocks: [], waters: [], rivers: [], barriers: [], yards: [] };
+        d = {
+          buildings: [],
+          trees: [],
+          rocks: [],
+          waters: [],
+          rivers: [],
+          barriers: [],
+          furniture: [],
+          yards: [],
+        };
         this.data.set(key, d);
       }
       return d;
@@ -685,6 +870,114 @@ export class DetailLayer {
     // --- Walls, hedges and fences ------------------------------------------
     for (const key of this.bucketBarriers(world.barriers ?? [], proj, false, roads)) {
       touched.add(key);
+    }
+
+    // --- Street furniture: signs, lamps, gates and point barriers ---------
+    // A gate or a bollard is set across the wall it stands in when a barrier
+    // line runs nearby, otherwise across the road: the opening it leaves in
+    // the wall is filled by the gate leaves instead of showing a hole.
+    const barrierLines = BarrierLineIndex.build(world.barriers ?? [], proj);
+    for (const point of world.furniture ?? []) {
+      const kind = furnitureKindOf(point.tags);
+      if (!kind) continue;
+      const raw = proj.toWorld(point.lon, point.lat);
+      // The road beside the point, not the junction apron: a sign or a lamp
+      // needs the road tangent, and the apron would give the radius from the
+      // junction centre instead.
+      const road = roads.nearestAxis(raw.x, raw.z);
+      // A gate or a block mapped on the carriageway would close the lane the
+      // rider follows: it is left out instead of standing across the road.
+      if (road && barrierOnRoad(kind, road.dist, road.half)) continue;
+      const barrier = barrierLines.nearest(raw.x, raw.z, 6);
+      const size = furnitureSize(kind, point.tags);
+
+      // Signs, lamps and bollards stay off the carriageway: one mapped on the
+      // blacktop is pushed to the kerb, like a wall mapped on the road axis.
+      let x = raw.x;
+      let z = raw.z;
+      if (kind === 'stop' || kind === 'give_way' || kind === 'priority' || kind === 'street_lamp' || kind === 'bollard') {
+        const safe = clampToRoadside([raw], roads, 0.35)[0];
+        x = safe.x;
+        z = safe.z;
+      }
+
+      let tx = 1;
+      let tz = 0;
+      let nx = 0;
+      let nz = 1;
+      if (kind === 'stop' || kind === 'give_way' || kind === 'priority') {
+        // The face looks back at the traffic coming along the road; a node
+        // tagged `direction=backward` faces the traffic running the other way.
+        if (road) {
+          const facing = signFacing(point.tags, road.tx, road.tz);
+          nx = facing.nx;
+          nz = facing.nz;
+          // A node mapped on the axis goes to the kerb on the right-hand side
+          // of the traffic it applies to. A backward sign applies to the other
+          // traffic, so it crosses to the opposite kerb when that kerb is free:
+          // at a junction mouth the other side is often the crossing road, and
+          // the sign then keeps its side.
+          if (point.tags.direction === 'backward' && road.dist < 0.45) {
+            const mx = 2 * road.x - x;
+            const mz = 2 * road.z - z;
+            const there = roads.nearest(mx, mz);
+            if (!there || there.dist >= roadOffset(there.half, 0.35) - 0.01) {
+              x = mx;
+              z = mz;
+            }
+          }
+        } else if (barrier) {
+          nx = -barrier.tz;
+          nz = barrier.tx;
+        } else {
+          nx = -1;
+          nz = 0;
+        }
+        tx = -nz;
+        tz = nx;
+      } else if (kind === 'street_lamp') {
+        // The arm reaches over the carriageway from the kerb.
+        if (road) {
+          const dx = road.x - raw.x;
+          const dz = road.z - raw.z;
+          const len = Math.hypot(dx, dz);
+          if (len > 0.2) {
+            nx = dx / len;
+            nz = dz / len;
+          } else {
+            nx = 1;
+            nz = 0;
+          }
+        } else {
+          nx = 1;
+          nz = 0;
+        }
+        tx = -nz;
+        tz = nx;
+      } else if (barrier) {
+        tx = barrier.tx;
+        tz = barrier.tz;
+        nx = -tz;
+        nz = tx;
+      } else if (road) {
+        // No wall line: a gate closes a track, across its direction.
+        tx = -road.tz;
+        tz = road.tx;
+        nx = -tz;
+        nz = tx;
+      }
+      const item: FurnitureItem = {
+        kind,
+        x,
+        z,
+        tx,
+        tz,
+        nx,
+        nz,
+        width: size.width,
+        height: size.height,
+      };
+      ensure(cellOf(x, z)).furniture.push(item);
     }
     if (breathe) await breathe();
 
@@ -921,8 +1214,17 @@ export class DetailLayer {
   private cellData(key: string): CellData {
     this.ingestTouched?.add(key);
     let data = this.data.get(key);
-    if (!data) {
-      data = { buildings: [], trees: [], rocks: [], waters: [], rivers: [], barriers: [], yards: [] };
+          if (!data) {
+      data = {
+        buildings: [],
+        trees: [],
+        rocks: [],
+        waters: [],
+        rivers: [],
+        barriers: [],
+        furniture: [],
+        yards: [],
+      };
       this.data.set(key, data);
     }
     return data;
@@ -1314,6 +1616,7 @@ export class DetailLayer {
     await yieldToPage();
     this.addWater(water, data.waters, data.rivers);
     this.addBarriers(group, data.barriers, geometries);
+    this.addFurniture(group, data.furniture, geometries);
     await yieldToPage();
 
     if (builder.pos.length > 0) {
@@ -2390,6 +2693,89 @@ export class DetailLayer {
     add(hedgePositions, hedgeColors, this.hedgeBarrierMaterial, 'hedges');
   }
 
+  /** Solid parts and textured faces of the signs, lamps, gates and bollards. */
+  private addFurniture(
+    group: THREE.Group,
+    items: FurnitureItem[],
+    geometries: THREE.BufferGeometry[],
+  ): void {
+    if (items.length === 0) return;
+    const groundAt = (x: number, z: number) => this.hf.groundAt(x, z);
+    const solid = furnitureGeometry(items, groundAt);
+    if (solid.positions.length > 0) {
+      const geometry = new THREE.BufferGeometry();
+      geometry.setAttribute('position', new THREE.Float32BufferAttribute(solid.positions, 3));
+      geometry.setAttribute('color', new THREE.Float32BufferAttribute(solid.colors, 3));
+      geometry.computeVertexNormals();
+      geometry.computeBoundingSphere();
+      geometries.push(geometry);
+      const mesh = new THREE.Mesh(geometry, this.barrierMaterial);
+      mesh.name = 'road-furniture';
+      mesh.castShadow = true;
+      mesh.receiveShadow = true;
+      mesh.matrixAutoUpdate = false;
+      mesh.updateMatrix();
+      group.add(mesh);
+    }
+
+    const panels = signPanels(items, groundAt);
+    if (panels.length === 0) return;
+    const byKind: Record<SignKind, typeof panels> = { stop: [], give_way: [], priority: [] };
+    for (const panel of panels) byKind[panel.kind].push(panel);
+    for (const kind of Object.keys(byKind) as SignKind[]) {
+      const list = byKind[kind];
+      if (list.length === 0) continue;
+      const positions: number[] = [];
+      const normals: number[] = [];
+      const uvs: number[] = [];
+      for (const p of list) {
+        const rx = p.nz;
+        const rz = -p.nx;
+        const hw = p.width / 2;
+        const hh = p.height / 2;
+        const at = (sx: number, sy: number) => ({
+          x: p.x + rx * sx * hw,
+          y: p.y + sy * hh,
+          z: p.z + rz * sx * hw,
+        });
+        const a = at(-1, -1);
+        const b = at(1, -1);
+        const c = at(1, 1);
+        const d = at(-1, 1);
+        const corners: Array<{ v: { x: number; y: number; z: number }; u: number; w: number }> = [
+          { v: a, u: 0, w: 0 },
+          { v: b, u: 1, w: 0 },
+          { v: c, u: 1, w: 1 },
+          { v: a, u: 0, w: 0 },
+          { v: c, u: 1, w: 1 },
+          { v: d, u: 0, w: 1 },
+        ];
+        for (const corner of corners) {
+          positions.push(corner.v.x, corner.v.y, corner.v.z);
+          normals.push(p.nx, 0, p.nz);
+          uvs.push(corner.u, corner.w);
+        }
+      }
+      const geometry = new THREE.BufferGeometry();
+      geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+      geometry.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
+      geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+      geometry.computeBoundingSphere();
+      geometries.push(geometry);
+      const mesh = new THREE.Mesh(geometry, this.signMaterials[kind]);
+      mesh.name = `signs-${kind}`;
+      mesh.matrixAutoUpdate = false;
+      mesh.updateMatrix();
+      group.add(mesh);
+      // Same quad, seen from behind: the grey silhouette of the plate.
+      const back = new THREE.Mesh(geometry, this.signBackMaterials[kind]);
+      back.name = `signs-${kind}-dos`;
+      back.matrixAutoUpdate = false;
+      back.updateMatrix();
+      group.add(back);
+    }
+  }
+
   private addWater(builder: Builder, areas: AreaPoly[], rivers: RiverItem[]): void {
     for (const area of areas) {
       const heights = area.ring.map((p) => this.hf.groundAt(p.x, p.z));
@@ -2613,6 +2999,12 @@ export class DetailLayer {
   dispose(): void {
     this.clear();
     this.buildingMaterial.dispose();
+    for (const kind of Object.keys(this.signMaterials) as SignKind[]) {
+      this.signMaterials[kind].map?.dispose();
+      this.signMaterials[kind].dispose();
+      this.signBackMaterials[kind].alphaMap?.dispose();
+      this.signBackMaterials[kind].dispose();
+    }
     this.barrierMaterial.dispose();
     this.hedgeBarrierMaterial.dispose();
     this.waterMaterial.dispose();
