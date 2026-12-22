@@ -160,11 +160,17 @@ les mains sur les cocottes ; le vélo reprend les cotes d'un vrai vélo de route
 (empattement 0,99 m, bases 0,405 m, boîtier 27 cm, cadre compact à tige de selle
 visible, cintre course à ruban noir, freins à disque, compteur déporté, plateau
 et chaîne), les pédales restant à plat sous les chaussures. Le coureur se met
-**en danseuse** dans les rampes (dès 2 %, entier à 5,5 %) et sur les efforts
-appuyés (dès 210 W, entier à 330 W) : les hanches se lèvent au-dessus de la
-selle (11 cm), le buste se redresse plus droit, les mains restent sur les
-cocottes, le corps balance au rythme des pédales et le vélo tangue avec lui. Il se rassoit sur le
-plat sans effort, en descente, en roue libre ou à l'arrêt.
+**en danseuse** dans les rampes (dès 2 %, entier à 5,5 %) et au sprint sur le
+plat (dès 1,9 fois sa FTP, entier à 2,5 fois) : les hanches se lèvent (15 cm)
+et avancent (15 cm) au-dessus du boîtier de pédalier, les fesses quittent la
+selle, les bras restent au-dessus du guidon, le corps balance au rythme des
+pédales et le vélo tangue avec lui. Plus il pousse, plus le buste se penche
+vers l'avant et plus les coudes se plient ; au sprint, les mains descendent en
+bas du guidon, les épaules s'abaissent vers le cintre et les coudes s'écartent
+et reculent. Assis sur le plat, un effort appuyé sans sprint le met en position
+aéro, buste bas vers l'avant, les coudes pliés vers le bas et l'arrière, les
+mains sur les cocottes puis vers le bas du guidon. Il se rassoit sur le plat
+sans effort, en descente, en roue libre ou à l'arrêt.
 
 L'onglet **Connexions** relie **intervals.icu** avec une clé API personnelle et
 ouvre son calendrier : la séance du jour, les autres jours de la semaine (◀ ▶,

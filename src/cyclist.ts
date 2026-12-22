@@ -56,15 +56,27 @@ const HIP_RISE = 0.9;
 
 /**
  * Danseuse : 0 assis sur la selle, 1 debout sur les pédales.
- * Le cycliste se lève tôt dans les rampes (dès 2 %, entier à 5,5 %) et sur les
- * efforts appuyés (dès 210 W, entier à 330 W) ; il se rassoit sur le plat ou
- * en roue libre.
+ * Le cycliste se lève dans les rampes (dès 2 %, entier à 5,5 %) et au sprint
+ * sur le plat (dès 1,9 fois sa FTP, entier à 2,5 fois) ; un effort appuyé
+ * assis le laisse sur la selle, en position aéro. Il se rassoit en roue libre.
  */
-export function standTarget(grade: number, power: number): number {
+export function standTarget(grade: number, power: number, ftpW = DEFAULT_RIDER.ftpW): number {
   if (grade <= -1) return 0;
   const slope = clamp((grade - 2) / 3.5, 0, 1);
-  const effort = clamp((power - 210) / 120, 0, 1);
-  return Math.max(slope, effort);
+  const sprint = clamp((power / Math.max(1, ftpW) - 1.9) / 0.6, 0, 1);
+  return Math.max(slope, sprint);
+}
+
+/**
+ * Where a hand rests: on the hoods (drops = 0), or down on the drops of the
+ * bar for the sprints (drops = 1).
+ */
+function handSpot(side: number, drops: number): THREE.Vector3 {
+  return new THREE.Vector3(
+    side * (0.172 - 0.01 * drops),
+    HANDLEBAR.y + 0.05 - 0.235 * drops,
+    HANDLEBAR.z - 0.055 + 0.02 * drops,
+  );
 }
 
 /**
@@ -669,6 +681,8 @@ interface ArmBone {
   upper: THREE.Mesh;
   fore: THREE.Mesh;
   joint: THREE.Mesh;
+  /** The gloved fist that wraps the hood or the drop. */
+  glove: THREE.Mesh;
 }
 
 export class Cyclist {
@@ -691,6 +705,12 @@ export class Cyclist {
   private upper = new THREE.Group();
   private arms: ArmBone[] = [];
   private stand = 0;
+  /** Seated aero tuck: 0 cruising, 1 folded low over the hoods. */
+  private aero = 0;
+  /** Hands on the drops: 0 on the hoods, 1 down in the drops. */
+  private drops = 0;
+  /** Effort: leans the torso further forward as the power grows. */
+  private drive = 0;
   /** Foot down: 0 clipped in, 1 stopped with a foot on the road. */
   private planted = 0;
 
@@ -1285,6 +1305,7 @@ export class Cyclist {
         upper: upperArm,
         fore: foreArm,
         joint,
+        glove,
       });
     }
 
@@ -1566,6 +1587,9 @@ export class Cyclist {
    *   and stands on the road, the other one stays clipped in
    * @param cadenceRpm real crank speed (trainer or crank sensor); the legs then
    *   turn at that speed instead of following the wheel through a fixed gear
+   * @param power rider power in watts: the harder he pushes, the lower he tucks
+   *   on the hoods, the more his elbows bend in the tuck and the sprint, and the
+   *   further forward he leans in the saddle or standing
    */
   update(
     dt: number,
@@ -1577,6 +1601,7 @@ export class Cyclist {
     pedalling = true,
     footDown = false,
     cadenceRpm: number | null = null,
+    power = 0,
   ): void {
     this.distance = distance;
 
@@ -1598,19 +1623,34 @@ export class Cyclist {
     this.crank.rotation.x = this.crankAngle;
     const crankAngle = this.crankAngle;
 
-    // Out of the saddle: the hips lift well clear of the saddle, the torso
-    // straightens up (it does not fold onto the hoods), the body rocks with
-    // each pedal stroke and the bike sways the other way.
+    // Effort, read against the rider's FTP: the harder he pushes, the lower he
+    // tucks over the bar, the further forward he leans and the closer his hands
+    // come to the drops of the bar.
+    const ratio = power / Math.max(1, this.profile.ftpW);
+    this.aero = damp(this.aero, clamp((ratio - 0.95) / 0.75, 0, 1), 3, dt);
+    this.drops = damp(this.drops, clamp((ratio - 1.45) / 0.6, 0, 1), 3, dt);
+    this.drive = damp(this.drive, clamp((ratio - 0.65) / 1.25, 0, 1), 3, dt);
+
+    // Out of the saddle: the hips lift well clear of the saddle and come
+    // forward over the bottom bracket, the body rocks with each pedal stroke
+    // and the bike sways the other way.
     this.stand = damp(this.stand, clamp(standTarget, 0, 1), 3.5, dt);
     this.planted = damp(this.planted, footDown ? 1 : 0, 3.2, dt);
-    const rock = Math.sin(crankAngle) * 0.15 * this.stand;
-    const lift = 0.11 * this.stand;
-    const forward = 0.035 * this.stand;
-    // Forward is -Z on the bike: a positive tilt straightens the seated torso
-    // (which is built leaning forward), lifting the chest and the head.
-    const tilt = 0.26 * this.stand;
+    const rock = Math.sin(crankAngle) * 0.12 * this.stand;
+    // At full drive the hips rise a little less, so the shoulders come down
+    // towards the drops and the elbows can bend instead of locking out.
+    const lift = (0.15 - 0.06 * this.drive) * this.stand;
+    const forward = (0.15 + 0.05 * this.drive) * this.stand;
+    // Seated and pushing hard: the torso folds low over the hoods (aero).
+    // Standing: the back holds just off the seated angle and dives forward as
+    // the effort grows; the shoulders come down to the bar as the effort
+    // grows, the arms bent, while the hips stay clear of the saddle.
+    const tilt =
+      -0.34 * this.aero * (1 - this.stand) + (0.07 - 0.55 * this.drive) * this.stand;
     this.upper.position.set(this.hip.x, this.hip.y + lift, this.hip.z - forward);
     this.upper.rotation.set(tilt, 0, rock);
+    // The face stays up towards the road while the torso folds forward.
+    this.head.rotation.x = Math.max(0, -tilt) * 0.5;
     const shape = new THREE.Quaternion().setFromEuler(new THREE.Euler(tilt, 0, rock));
     const shift = new THREE.Vector3(0, lift, -forward);
     /** A body point once the rider has stood up: the hip is the pivot. */
@@ -1622,16 +1662,30 @@ export class Cyclist {
     this.roadPitch = damp(this.roadPitch, pitch, 5, dt);
     this.pitchGroup.rotation.x = this.roadPitch;
 
-    // The hands stay on the hoods whatever the shoulders do.
+    // The hands rest on the hoods, or down on the drops for the sprints, and
+    // stay there whatever the shoulders do. The elbows bend more as the effort
+    // grows: tucked down and back in the seated aero tuck, pushed out and back
+    // in the standing sprint.
+    const aeroBend = this.aero * (1 - this.stand);
+    const sprintBend = this.drive * this.stand;
     for (const arm of this.arms) {
+      const hand = handSpot(arm.side, this.drops);
+      arm.hand.copy(hand);
+      arm.glove.position.copy(hand);
       const shoulder = bodyPoint(arm.shoulder);
       const elbow = shoulder
         .clone()
-        .lerp(arm.hand, 0.52)
-        .add(new THREE.Vector3(arm.side * 0.05, -0.055, 0.015));
+        .lerp(hand, 0.52)
+        .add(
+          new THREE.Vector3(
+            arm.side * (0.05 + 0.02 * aeroBend + 0.045 * sprintBend),
+            -0.055 - 0.064 * aeroBend + 0.09 * sprintBend,
+            0.015 + 0.07 * aeroBend + 0.085 * sprintBend,
+          ),
+        );
       setLimb(arm.sleeve, shoulder.clone().lerp(elbow, -0.18), shoulder.clone().lerp(elbow, 0.55));
       setLimb(arm.upper, shoulder.clone().lerp(elbow, 0.55), elbow);
-      setLimb(arm.fore, elbow, arm.hand);
+      setLimb(arm.fore, elbow, hand);
       arm.joint.position.copy(elbow);
     }
 

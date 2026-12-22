@@ -4,7 +4,7 @@
 import * as THREE from 'three';
 import { QualityPreset } from './config';
 import { Cyclist, standTarget } from './cyclist';
-import { RiderProfile } from './rider';
+import { DEFAULT_RIDER, RiderProfile } from './rider';
 import { DetailLayer } from './details';
 import { DistantRelief } from './distant';
 import {
@@ -106,6 +106,8 @@ export class Scene3D {
   private colShown: ColInfo[] | null = null;
   private details: DetailLayer;
   private cyclist = new Cyclist();
+  /** The rider's FTP: the reference of the aero tuck, the drops and the sprint. */
+  private riderFtpW = DEFAULT_RIDER.ftpW;
   private riderHelmet: THREE.Object3D | null = null;
   private riderGlasses: THREE.Object3D | null = null;
   private riderJersey: THREE.Texture | null = null;
@@ -737,6 +739,7 @@ export class Scene3D {
 
   /** Rebuild the rider with new colours, height or wheel size. */
   setRiderProfile(profile: RiderProfile): void {
+    this.riderFtpW = profile.ftpW;
     this.scene.remove(this.cyclist.group);
     this.cyclist.dispose();
     this.cyclist = new Cyclist(profile);
@@ -785,10 +788,12 @@ export class Scene3D {
     const y = pose.altitude + ROAD_LIFT + 0.004;
     this.cyclist.group.position.set(pose.x, y, pose.z);
     this.cyclist.group.rotation.y = (-pose.bearing * Math.PI) / 180;
-    // Standing on the pedals: in the ramps and on hard efforts, never when
+    // Standing on the pedals: in the ramps and in a sprint, never when
     // coasting, stopped or at zero watts (a planted foot stays seated).
     const standing =
-      running && !pose.coasting && pose.power > 0 ? standTarget(pose.grade, pose.power) : 0;
+      running && !pose.coasting && pose.power > 0
+        ? standTarget(pose.grade, pose.power, this.riderFtpW)
+        : 0;
     this.cyclist.update(
       dt,
       0,
@@ -799,6 +804,7 @@ export class Scene3D {
       !pose.coasting,
       footDown,
       pose.cadence,
+      pose.power,
     );
 
     // Bar computer: the speed comes from the distance really covered, so it

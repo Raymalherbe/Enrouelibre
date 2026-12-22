@@ -135,8 +135,9 @@ export function runRiderChecks(): void {
     throw new Error('cycliste : un changement de roue ne reconstruit pas le modèle');
   }
 
-  // Danseuse : assis en croisière sur le plat, debout dans les rampes et sur
-  // les efforts appuyés, avec les hanches levées et le buste penché en avant.
+  // Danseuse : assis en croisière sur le plat, debout dans les rampes et au
+  // sprint sur le plat, avec les hanches levées et avancées, les fesses
+  // au-dessus de la selle et les bras au-dessus du guidon.
   if (standTarget(0, 160) !== 0) {
     throw new Error(`cycliste : debout à plat à 160 W (${standTarget(0, 160)})`);
   }
@@ -152,11 +153,19 @@ export function runRiderChecks(): void {
   if (standTarget(7, 160) < 1) {
     throw new Error(`cycliste : pas debout à fond dans une rampe à 7 % (${standTarget(7, 160)})`);
   }
-  if (standTarget(0, 360) < 0.8) {
-    throw new Error(`cycliste : reste assis à 360 W à plat (${standTarget(0, 360)})`);
+  // Sur le plat, un effort appuyé sans sprint le laisse assis (position aéro).
+  if (standTarget(0, 360) !== 0) {
+    throw new Error(`cycliste : debout sur le plat à 360 W sans sprint (${standTarget(0, 360)})`);
   }
-  if (standTarget(0, 260) < 0.3) {
-    throw new Error(`cycliste : reste assis à 260 W à plat (${standTarget(0, 260)})`);
+  if (standTarget(0, 260) !== 0) {
+    throw new Error(`cycliste : debout sur le plat à 260 W (${standTarget(0, 260)})`);
+  }
+  // Le sprint sur le plat le met debout, entier vers 2,5 fois sa FTP.
+  if (standTarget(0, 520) < 0.2) {
+    throw new Error(`cycliste : reste assis au sprint à 520 W (${standTarget(0, 520)})`);
+  }
+  if (standTarget(0, 630) < 0.8) {
+    throw new Error(`cycliste : pas debout au sprint à 630 W (${standTarget(0, 630)})`);
   }
   const seated = new Cyclist(DEFAULT_RIDER);
   for (let i = 0; i < 180; i++) {
@@ -172,22 +181,95 @@ export function runRiderChecks(): void {
   if (standPose < 0.98) {
     throw new Error(`cycliste : la danseuse ne monte pas (${standPose.toFixed(2)})`);
   }
-  if (standUpper.position.y - seatUpper.position.y < 0.08) {
+  if (standUpper.position.y - seatUpper.position.y < 0.13) {
     throw new Error(
       `cycliste : les hanches ne se lèvent pas assez en danseuse (${(standUpper.position.y - seatUpper.position.y).toFixed(2)} m)`,
     );
   }
-  // En danseuse le buste se redresse : le torse, construit penché en avant,
-  // bascule vers l'arrière (tilt positif), sans se renverser.
-  if (standUpper.rotation.x < 0.2) {
+  // L'avant du vélo est -Z : les hanches avancent vers le boîtier de pédalier.
+  if (seatUpper.position.z - standUpper.position.z < 0.12) {
     throw new Error(
-      `cycliste : le buste ne se redresse pas assez en danseuse (${standUpper.rotation.x.toFixed(2)} rad)`,
+      `cycliste : les hanches n'avancent pas assez en danseuse (${(seatUpper.position.z - standUpper.position.z).toFixed(2)} m)`,
     );
   }
-  if (standUpper.rotation.x > 0.36) {
+  // En danseuse le buste se redresse un peu : le torse, construit penché en
+  // avant, bascule vers l'arrière (tilt positif), sans se renverser.
+  if (standUpper.rotation.x < 0.03) {
     throw new Error(
-      `cycliste : le buste se renverse en arrière en danseuse (${standUpper.rotation.x.toFixed(2)} rad)`,
+      `cycliste : le buste ne se redresse pas en danseuse (${standUpper.rotation.x.toFixed(2)} rad)`,
     );
+  }
+  if (standUpper.rotation.x > 0.2) {
+    throw new Error(
+      `cycliste : le buste se redresse trop en danseuse (${standUpper.rotation.x.toFixed(2)} rad)`,
+    );
+  }
+  // Fesses et selle : sur un tour de pédale, le point le plus bas du cuissard
+  // au-dessus de la selle garde une garde visible avec le haut de la selle.
+  const bike = standing as unknown as {
+    materials: { shorts: THREE.Material; black: THREE.Material };
+    arms: Array<{ upper: THREE.Mesh; fore: THREE.Mesh; joint: THREE.Mesh }>;
+  };
+  const world = new THREE.Vector3();
+  let saddleTop = -Infinity;
+  let saddleMinZ = Infinity;
+  let saddleMaxZ = -Infinity;
+  standing.group.updateMatrixWorld(true);
+  standing.group.traverse((obj) => {
+    if (!(obj instanceof THREE.Mesh) || obj.material !== bike.materials.black) return;
+    const geometry = obj.geometry as THREE.SphereGeometry;
+    if (geometry.parameters?.radius !== 0.078) return;
+    const positions = geometry.getAttribute('position');
+    for (let i = 0; i < positions.count; i++) {
+      world.fromBufferAttribute(positions, i).applyMatrix4(obj.matrixWorld);
+      saddleTop = Math.max(saddleTop, world.y);
+      saddleMinZ = Math.min(saddleMinZ, world.z);
+      saddleMaxZ = Math.max(saddleMaxZ, world.z);
+    }
+  });
+  let lowest = Infinity;
+  const buttGap = () => {
+    standing.group.updateMatrixWorld(true);
+    lowest = Infinity;
+    standing.group.traverse((obj) => {
+      // Le cuissard est la coque (tore de révolution) ; les cuisses et les
+      // gants partagent sa matière mais passent sous la selle.
+      if (!(obj instanceof THREE.Mesh) || obj.material !== bike.materials.shorts) return;
+      if (obj.geometry.type !== 'LatheGeometry') return;
+      const positions = obj.geometry.getAttribute('position');
+      for (let i = 0; i < positions.count; i++) {
+        world.fromBufferAttribute(positions, i).applyMatrix4(obj.matrixWorld);
+        if (world.z >= saddleMinZ && world.z <= saddleMaxZ) lowest = Math.min(lowest, world.y);
+      }
+    });
+    return lowest - saddleTop;
+  };
+  for (let i = 0; i < 120; i++) {
+    standing.update(1 / 60, 8, (180 + i) * 0.1, 0, 0, 1, true, false, 90);
+  }
+  let minGap = Infinity;
+  for (let i = 0; i < 24; i++) {
+    standing.update(1 / 60, 8, (300 + i) * 0.1, 0, 0, 1, true, false, 90);
+    minGap = Math.min(minGap, buttGap());
+  }
+  if (minGap < 0.05) {
+    throw new Error(
+      `cycliste : les fesses touchent encore la selle en danseuse (garde ${(minGap * 100).toFixed(1)} cm, cuissard ${lowest.toFixed(3)} m, selle ${saddleTop.toFixed(3)} m)`,
+    );
+  }
+  // Les bras restent au-dessus du guidon : le coude est haut au-dessus du
+  // cintre et les bras gardent leur longueur assise, sans s'étirer.
+  for (const arm of bike.arms) {
+    if (arm.joint.position.y < 1.0) {
+      throw new Error(
+        `cycliste : le coude passe sous le guidon en danseuse (${arm.joint.position.y.toFixed(2)} m)`,
+      );
+    }
+    if (arm.upper.scale.y > 0.35 || arm.fore.scale.y > 0.28) {
+      throw new Error(
+        `cycliste : les bras s'étirent en danseuse (${arm.upper.scale.y.toFixed(2)} + ${arm.fore.scale.y.toFixed(2)} m)`,
+      );
+    }
   }
   // La tête monte avec le buste : elle reste au-dessus de sa position assise.
   const headY = (c: Cyclist) => {
@@ -199,6 +281,78 @@ export function runRiderChecks(): void {
       `cycliste : la tête ne monte pas assez en danseuse (${(headY(standing) - headY(seated)).toFixed(2)} m)`,
     );
   }
+  // En danseuse, plus il force, plus le buste se penche vers l'avant.
+  const climbUpper = (power: number) => {
+    const c = new Cyclist(DEFAULT_RIDER);
+    for (let i = 0; i < 180; i++) {
+      c.update(1 / 60, 8, i * 0.1, 0, 0.05, standTarget(5, power), true, false, 90, power);
+    }
+    return (c as unknown as { upper: THREE.Group }).upper;
+  };
+  const softClimb = climbUpper(160);
+  const hardClimb = climbUpper(330);
+  if (hardClimb.rotation.x > softClimb.rotation.x - 0.1) {
+    throw new Error(
+      `cycliste : en danseuse le buste ne se penche pas plus en forçant (${softClimb.rotation.x.toFixed(2)} puis ${hardClimb.rotation.x.toFixed(2)} rad)`,
+    );
+  }
+
+  // Assis, sur le plat, quand il pousse fort sans sprint (400 W, 1,6 fois sa
+  // FTP) : position aéro, buste bas vers l'avant sur la selle, mains sur les
+  // cocottes ou déjà vers le bas du guidon.
+  const aero = new Cyclist(DEFAULT_RIDER);
+  for (let i = 0; i < 180; i++) {
+    aero.update(1 / 60, 8, i * 0.1, 0, 0, standTarget(0, 400), true, false, 90, 400);
+  }
+  const aeroParts = aero as unknown as { upper: THREE.Group; arms: Array<{ hand: THREE.Vector3 }> };
+  if (Math.abs(aeroParts.upper.position.y - seatUpper.position.y) > 0.005) {
+    throw new Error('cycliste : la position aéro assise quitte la selle');
+  }
+  if (aeroParts.upper.rotation.x > -0.15) {
+    throw new Error(
+      `cycliste : pas de position aéro assis à 400 W (${aeroParts.upper.rotation.x.toFixed(2)} rad)`,
+    );
+  }
+  for (const arm of aeroParts.arms) {
+    if (arm.hand.y > 0.95 || arm.hand.y < 0.7) {
+      throw new Error(
+        `cycliste : les mains ne sont ni sur les cocottes ni en bas du guidon (${arm.hand.y.toFixed(2)} m)`,
+      );
+    }
+  }
+
+  // Sprint sur le plat (630 W, 2,5 fois sa FTP) : debout, buste penché vers
+  // l'avant, mains en bas du guidon, coudes au-dessus du cintre.
+  const sprint = new Cyclist(DEFAULT_RIDER);
+  for (let i = 0; i < 180; i++) {
+    sprint.update(1 / 60, 8, i * 0.1, 0, 0, standTarget(0, 630), true, false, 90, 630);
+  }
+  const sprintParts = sprint as unknown as {
+    stand: number;
+    upper: THREE.Group;
+    arms: Array<{ hand: THREE.Vector3; joint: THREE.Mesh }>;
+  };
+  if (sprintParts.stand < 0.98) {
+    throw new Error('cycliste : pas debout au sprint');
+  }
+  if (sprintParts.upper.rotation.x > -0.22) {
+    throw new Error(
+      `cycliste : le buste ne se penche pas assez au sprint (${sprintParts.upper.rotation.x.toFixed(2)} rad)`,
+    );
+  }
+  for (const arm of sprintParts.arms) {
+    if (arm.hand.y > 0.74) {
+      throw new Error(
+        `cycliste : les mains ne sont pas en bas du guidon au sprint (${arm.hand.y.toFixed(2)} m)`,
+      );
+    }
+    if (arm.joint.position.y < 0.92) {
+      throw new Error(
+        `cycliste : le coude passe sous le cintre au sprint (${arm.joint.position.y.toFixed(2)} m)`,
+      );
+    }
+  }
+
   // The handlebar camera reads the frame's roll and pitch from the cyclist:
   // in a bend the handlebar leans, on a slope it pitches.
   const leaned = new Cyclist(DEFAULT_RIDER);
