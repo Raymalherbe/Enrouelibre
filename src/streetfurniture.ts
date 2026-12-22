@@ -223,6 +223,20 @@ interface Point3 {
 const POST_GREY: RGB = [0.55, 0.57, 0.6];
 /** The plate stands this far in front of the post centre, on the road side. */
 const FACE_OFFSET = 0.06;
+/**
+ * Half width of the post each item stands on, in metres. A plate fixed in
+ * front of a wider post (traffic light, lamp) must clear it, or the post shows
+ * through the text.
+ */
+const POST_HALF: Partial<Record<FurnitureKind, number>> = {
+  stop: 0.045,
+  give_way: 0.045,
+  priority: 0.045,
+  street_name: 0.045,
+  traffic_signal: 0.07,
+  street_lamp: 0.075,
+  bollard: 0.085,
+};
 const WOOD: RGB = [0.43, 0.31, 0.2];
 const WOOD_LIGHT: RGB = [0.52, 0.39, 0.25];
 const METAL: RGB = [0.5, 0.52, 0.55];
@@ -651,11 +665,24 @@ export function streetNamePanels(
     if (item.kind !== 'street_name' || !item.label) continue;
     const ground = groundAt(item.x, item.z);
     if (ground === null) continue;
+    // A plate posted on the same kerb spot as a traffic light, a lamp or a
+    // sign goes in front of the wider post, never through it. The posts are
+    // boxes aligned on the world axes: a diagonal normal makes their corner
+    // reach `half * (|nx| + |nz|)` toward the road.
+    const reach = Math.abs(item.nx) + Math.abs(item.nz);
+    let offset = Math.max(FACE_OFFSET, 0.045 * reach + 0.008);
+    for (const other of items) {
+      if (other === item) continue;
+      const half = POST_HALF[other.kind];
+      if (half === undefined) continue;
+      if (Math.hypot(other.x - item.x, other.z - item.z) > 0.5) continue;
+      offset = Math.max(offset, half * reach + 0.022);
+    }
     panels.push({
       label: item.label,
-      x: item.x + item.nx * FACE_OFFSET,
+      x: item.x + item.nx * offset,
       y: ground + 2.15,
-      z: item.z + item.nz * FACE_OFFSET,
+      z: item.z + item.nz * offset,
       nx: item.nx,
       nz: item.nz,
       width: item.width,
@@ -663,6 +690,15 @@ export function streetNamePanels(
     });
   }
   return panels;
+}
+
+/**
+ * True when a sign or a traffic light applies to the traffic running against
+ * the way order. OSM uses `direction=backward` for signs and
+ * `traffic_signals:direction=backward` for traffic lights.
+ */
+export function signAgainst(tags: Record<string, string>): boolean {
+  return tags.direction === 'backward' || tags['traffic_signals:direction'] === 'backward';
 }
 
 /**
@@ -677,6 +713,6 @@ export function signFacing(
   tx: number,
   tz: number,
 ): { nx: number; nz: number } {
-  const against = tags.direction === 'backward';
+  const against = signAgainst(tags);
   return { nx: against ? tx : -tx, nz: against ? tz : -tz };
 }

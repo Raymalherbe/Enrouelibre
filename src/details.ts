@@ -27,6 +27,7 @@ import {
   NamePanel,
   SignKind,
   SignPanel,
+  signAgainst,
   signFacing,
   signPanels,
   streetNamePanels,
@@ -49,6 +50,11 @@ import { inLandmarkFootprint } from './landmarks';
 const CELL = 300;
 /** Grid step used to tell a built-up street from a bare country road, in metres. */
 const BUILT_CELL = 40;
+/**
+ * Pavement left between the kerb strip and a building façade, in metres. Signs,
+ * traffic lights and street-name plates stand in this strip, clear of the wall.
+ */
+const BUILDING_SETBACK = 0.9;
 /** Roads that carry a street-name plate in built-up areas. */
 const STREET_NAME_HIGHWAYS = new Set([
   'primary',
@@ -855,9 +861,11 @@ export class DetailLayer {
       if (ring.length < 3) continue;
 
       // A façade mapped onto the blacktop (narrow old street, or a building
-      // drawn over the axis) would stand in the lane: push its corners back to
-      // the kerb, and drop the footprint when it still spans the road.
-      const safe = clampToRoadside(ring, roads, 0.1);
+      // drawn over the axis) would stand in the lane: push its corners back
+      // behind a pavement, and drop the footprint when it still spans the road.
+      // The pavement also keeps signs, traffic lights and street-name plates
+      // in front of the walls.
+      const safe = clampToRoadside(ring, roads, BUILDING_SETBACK);
 
       let cx = 0;
       let cz = 0;
@@ -978,7 +986,7 @@ export class DetailLayer {
           // traffic, so it crosses to the opposite kerb when that kerb is free:
           // at a junction mouth the other side is often the crossing road, and
           // the sign then keeps its side.
-          if (point.tags.direction === 'backward' && road.dist < 0.45) {
+          if (signAgainst(point.tags) && road.dist < 0.45) {
             const mx = 2 * road.x - x;
             const mz = 2 * road.z - z;
             const there = roads.nearest(mx, mz);
@@ -1076,7 +1084,11 @@ export class DetailLayer {
         const sign = atStart ? -1 : 1;
         const nx = (dx / len) * sign;
         const nz = (dz / len) * sign;
-        const safe = clampToRoadside([p], roads, 0.35)[0];
+        const width = streetNamePlateWidth(label);
+        // The plate stands across the street: the post moves toward the road
+        // by half the plate so the text stays in front of the façades.
+        const clearance = Math.min(0.35, BUILDING_SETBACK - 0.04 - width / 2);
+        const safe = clampToRoadside([p], roads, clearance)[0];
         if (placed.some((o) => Math.hypot(o.x - safe.x, o.z - safe.z) < 12)) continue;
         placed.push({ x: safe.x, z: safe.z });
         const plate: FurnitureItem = {
@@ -1088,7 +1100,7 @@ export class DetailLayer {
           tz: nx,
           nx,
           nz,
-          width: streetNamePlateWidth(label),
+          width,
           height: 0.26,
         };
         ensure(cellOf(safe.x, safe.z)).furniture.push(plate);

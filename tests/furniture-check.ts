@@ -11,6 +11,7 @@ import {
   furnitureGeometry,
   furnitureKindOf,
   furnitureSize,
+  signAgainst,
   signFacing,
   signPanels,
   streetNamePanels,
@@ -199,6 +200,41 @@ export function runFurnitureChecks(): void {
   if (Math.abs(forward.nx) > 1e-9 || Math.abs(forward.nz + 1) > 1e-9) fail('direction=forward mal orientée');
   const backward = signFacing({ direction: 'backward' }, 1, 0);
   if (Math.abs(backward.nx - 1) > 1e-9 || Math.abs(backward.nz) > 1e-9) fail('direction=backward mal orientée');
+  const radar = signFacing({ highway: 'traffic_signals', 'traffic_signals:direction': 'backward' }, 1, 0);
+  if (Math.abs(radar.nx - 1) > 1e-9 || Math.abs(radar.nz) > 1e-9) {
+    fail('traffic_signals:direction=backward mal orienté');
+  }
+  const radarForward = signFacing({ highway: 'traffic_signals', 'traffic_signals:direction': 'forward' }, 1, 0);
+  if (Math.abs(radarForward.nx + 1) > 1e-9 || Math.abs(radarForward.nz) > 1e-9) {
+    fail('traffic_signals:direction=forward mal orienté');
+  }
+  if (!signAgainst({ 'traffic_signals:direction': 'backward' }) || signAgainst({ direction: 'forward' })) {
+    fail('sens du feu tricolore mal lu');
+  }
+
+  // A plate posted on a traffic light pole goes in front of the wider pole so
+  // the pole never cuts the name in the middle. The post is a box on the world
+  // axes: a diagonal plate normal makes its corner reach farther out.
+  const shared = streetNamePanels(
+    [
+      item({ kind: 'traffic_signal', x: 0, z: 0, nx: 0.72, nz: 0.7 }),
+      item({
+        kind: 'street_name',
+        x: 0,
+        z: 0,
+        nx: 0.72,
+        nz: 0.7,
+        label: 'Rue Saint-Malo',
+        width: streetNamePlateWidth('Rue Saint-Malo'),
+        height: 0.26,
+      }),
+    ],
+    flat,
+  );
+  const sharedOffset = shared.length === 1 ? Math.hypot(shared[0].x, shared[0].z) : 0;
+  if (sharedOffset < 0.11) {
+    fail(`plaque de rue derrière le poteau du feu (${sharedOffset.toFixed(3)} m)`);
+  }
 
   // A barrier mapped on the carriageway would close the lane: gates, blocks
   // and cycle barriers are left out, while signs, lamps and bollards stay and
