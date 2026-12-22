@@ -13,6 +13,7 @@ import {
   HedgeScanResult,
   hedgeSourceAt,
   loadHedgeTile,
+  scanFieldBoundaries,
   scanHedges,
 } from './bocage';
 import { DEFAULT_START, DEM_ZOOM, QUALITY_PRESETS, QualityPreset } from './config';
@@ -38,7 +39,7 @@ import {
   SavedRideWorkout,
   writeSavedRide,
 } from './ridestore';
-import { DirectionOption, GraphEdge, GraphNode, RoadGraph } from './graph';
+import { directionSignSpots, DirectionOption, GraphEdge, GraphNode, RoadGraph } from './graph';
 import { RouteGuide, routeToWorld } from './guide';
 import { DESTINATION_ARRIVAL, planRoute, RoutePlan } from './itinerary';
 import { FreewheelSound } from './freewheel';
@@ -1412,7 +1413,7 @@ function showSigns(options: DirectionOption[]): void {
   signsNodeId = nodeId;
   const node = graph.node(nodeId);
   const ground = hf.at(node.x, node.z) ?? ride.pose.altitude;
-  scene.showSigns(options, node.x, node.z, ground);
+  scene.showSigns(options, directionSignSpots(graph, options, node.x, node.z, ground));
 }
 
 function setupHudMap(center: { lon: number; lat: number }): void {
@@ -1894,6 +1895,8 @@ async function loadBocage(cx: number, cz: number): Promise<void> {
   try {
     for (const pass of passes) {
       const inner = pass !== radius;
+      const span = inner ? 0.35 : 0.65;
+      const base = inner ? 0 : 0.35;
       // Once the first hedges stand, keep that message: the second circle reads
       // in the background and its own text would hide the good news.
       if (injected === 0) {
@@ -1903,23 +1906,51 @@ async function loadBocage(cx: number, cz: number): Promise<void> {
             : `Lecture des photos aériennes (${source.label}, ${pass} m)… ${source.attribution}`,
         );
       }
-      const result = await scanHedges({
+      const scanOptions = {
         center,
         radius: pass,
         roads: world.roads,
         osmBarriers: world.barriers,
         proj,
         zoom: source.zoom,
-        loadTile: (tx, ty, signal) => loadHedgeTile(source, tx, ty, signal),
+        loadTile: (tx: number, ty: number, signal?: AbortSignal) =>
+          loadHedgeTile(source, tx, ty, signal),
+      };
+      // First the hedges along the roads, then the hedges that close fields
+      // and gardens: both read the same tiles.
+      const roadside = await scanHedges({
+        ...scanOptions,
         onProgress: (done, total) => {
           const fraction = total > 0 ? done / total : 0;
-          ui.setRegionProgress(inner ? fraction * 0.35 : 0.35 + fraction * 0.65);
+          ui.setRegionProgress(base + fraction * span * 0.55);
         },
       });
+      const tilesDown = roadside.failedTiles > Math.max(3, roadside.tiles * 0.4);
+      const fields =
+        roadside.aborted || tilesDown
+          ? null
+          : await scanFieldBoundaries({
+              ...scanOptions,
+              onProgress: (done, total) => {
+                const fraction = total > 0 ? done / total : 0;
+                ui.setRegionProgress(base + span * (0.55 + fraction * 0.45));
+              },
+            });
+      const ways = fields ? [...roadside.ways, ...fields.ways] : roadside.ways;
+      const result: HedgeScanResult = {
+        ways,
+        metres: roadside.metres + (fields?.metres ?? 0),
+        roadMetres: roadside.roadMetres,
+        tiles: Math.max(roadside.tiles, fields?.tiles ?? 0),
+        missingTiles: Math.max(roadside.missingTiles, fields?.missingTiles ?? 0),
+        failedTiles: roadside.failedTiles + (fields?.failedTiles ?? 0),
+        aborted: roadside.aborted || (fields?.aborted ?? false),
+      };
       console.info(
-        `[bocage] ${source.id} cercle ${pass} m : ${result.ways.length} tronçons, ` +
+        `[bocage] ${source.id} cercle ${pass} m : ${ways.length} tronçons, ` +
           `${Math.round(result.metres)} m, ${result.tiles} tuiles, ` +
-          `${result.missingTiles} sans image, ${result.failedTiles} en échec`,
+          `${result.missingTiles} sans image, ${result.failedTiles} en échec` +
+          (fields ? `, parcelles ${Math.round(fields.metres)} m` : ''),
       );
       // A new world was built while the tiles were downloading: these hedges
       // belong to the previous projection and must not be added.
@@ -1935,8 +1966,8 @@ async function loadBocage(cx: number, cz: number): Promise<void> {
       injected = Math.max(injected, result.metres);
       ui.setBocageStatus(
         inner
-          ? `${Math.round(result.metres)} m de haies autour de toi · lecture de la zone complète…`
-          : `${Math.round(result.metres)} m de haies ajoutés (${result.ways.length} tronçons, ` +
+          ? `${Math.round(result.metres)} m de haies et de limites de parcelles autour de toi · lecture de la zone complète…`
+          : `${Math.round(result.metres)} m de haies et de limites de parcelles ajoutés (${result.ways.length} tronçons, ` +
               `${cells} zones de décor) · ${Math.round(result.roadMetres)} m de routes lus · ` +
               `${result.tiles} tuiles ${source.label}` +
               (result.missingTiles > 0 ? ` dont ${result.missingTiles} sans image` : '') +
@@ -1946,7 +1977,7 @@ async function loadBocage(cx: number, cz: number): Promise<void> {
     // The wide circle can be empty while the small one around the rider is not.
     if (last && last.ways.length === 0 && injected > 0) {
       ui.setBocageStatus(
-        `${Math.round(injected)} m de haies autour de toi · zone complète lue ` +
+        `${Math.round(injected)} m de haies et de limites de parcelles autour de toi · zone complète lue ` +
           `(${Math.round(last.roadMetres)} m de routes, ${last.tiles} tuiles ${source.label}). ${source.attribution}.`,
       );
     } else if (last && last.ways.length === 0) {

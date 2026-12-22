@@ -19,7 +19,13 @@ import {
 import { bridgeWorks, deckFor } from '../src/decks';
 import { angleDiffDeg, bearingXZ, LocalProjection } from '../src/geo';
 import { gpxFileName, RideTrack, toGpx } from '../src/gpx';
-import { RoadGraph, ROAD_EDGE } from '../src/graph';
+import {
+  directionSignSpots,
+  RoadGraph,
+  ROAD_EDGE,
+  SIGN_PANEL_WIDTH,
+  type DirectionOption,
+} from '../src/graph';
 import { HeightField } from '../src/height';
 import { lowerUnderpasses } from '../src/under';
 import { RidePhysics } from '../src/physics';
@@ -1775,6 +1781,7 @@ runLockedDirectionCheck();
 runResumeCheck();
 runSignDistanceCheck();
 runSignChoiceCheck();
+runSignSpotCheck();
 runBridgeDeckCheck();
 runBridgeRampCheck();
 runTunnelChecks();
@@ -1869,3 +1876,71 @@ if (failures > 0) {
 console.log(
   `\nAlignement OK sur ${results.length} cas (${sharpCases} avec virage serré, ${junctionCases} avec carrefour).`,
 );
+
+/**
+ * The direction panels of a junction stand beside the road each one
+ * announces, on the right-hand kerb, fully off the blacktop: none hangs over
+ * the lane the rider follows.
+ */
+function runSignSpotCheck(): void {
+  const graph = RoadGraph.build(
+    ways([
+      { id: 90, pts: [[-100, 0], [0, 0], [100, 0]], tags: { highway: 'tertiary' } },
+      { id: 91, pts: [[0, -100], [0, 0]], tags: { highway: 'residential' } },
+    ]),
+    PROJ,
+  );
+  const node = graph.junctionNodes()[0];
+  if (!node) throw new Error('panneaux : carrefour absent du graphe');
+  const options: DirectionOption[] = node.edges.map((edgeId) => {
+    const edge = graph.edge(edgeId);
+    return {
+      edgeId,
+      dir: edge.a === node.id ? 1 : -1,
+      bearing: 0,
+      delta: 0,
+      name: 'Rue',
+      highway: edge.highway,
+      width: edge.width,
+    };
+  });
+  const spots = directionSignSpots(graph, options, node.x, node.z, GROUND);
+  if (spots.length !== options.length || options.length !== 3) {
+    throw new Error(`panneaux : ${spots.length} panneau(x) pour ${options.length} routes`);
+  }
+  for (let i = 0; i < options.length; i++) {
+    const edge = graph.edge(options[i].edgeId);
+    const spot = spots[i];
+    // Nearest point of the announced road, and its tangent there.
+    let best = { dist: Infinity, tx: 0, tz: 0, px: 0, pz: 0 };
+    for (let k = 1; k < edge.pts.length; k++) {
+      const a = edge.pts[k - 1];
+      const b = edge.pts[k];
+      const vx = b.x - a.x;
+      const vz = b.z - a.z;
+      const len2 = vx * vx + vz * vz || 1;
+      let t = ((spot.x - a.x) * vx + (spot.z - a.z) * vz) / len2;
+      t = Math.max(0, Math.min(1, t));
+      const px = a.x + vx * t;
+      const pz = a.z + vz * t;
+      const dist = Math.hypot(spot.x - px, spot.z - pz);
+      if (dist < best.dist) {
+        const len = Math.sqrt(len2);
+        // Tangent in the direction the rider leaves the junction.
+        best = { dist, tx: (vx / len) * options[i].dir, tz: (vz / len) * options[i].dir, px, pz };
+      }
+    }
+    const clearance = edge.width / 2 + ROAD_EDGE + SIGN_PANEL_WIDTH / 2 + 0.3;
+    if (best.dist < clearance) {
+      throw new Error(
+        `panneaux : panneau à ${best.dist.toFixed(2)} m de l’axe (minimum ${clearance.toFixed(2)} m, bord de chaussée dégagé)`,
+      );
+    }
+    // Right-hand kerb of the traffic leaving the junction: right(d) = (-dz, dx).
+    const lateral = (spot.x - best.px) * -best.tz + (spot.z - best.pz) * best.tx;
+    if (lateral <= 0) {
+      throw new Error(`panneaux : panneau du mauvais côté de la route (${lateral.toFixed(2)} m)`);
+    }
+  }
+  console.log(`panneaux sur les côtés : OK (${spots.length} panneaux, chacun au bord droit de sa route, hors chaussée)`);
+}

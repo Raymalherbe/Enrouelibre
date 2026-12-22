@@ -3,7 +3,13 @@
 // walls are capped at their ends. Also checks that OSM nodes and Overpass
 // queries carry these points.
 
-import { BarrierLineIndex, buildRoadIndex, wallGeometry } from '../src/barriers';
+import {
+  BarrierLineIndex,
+  buildRoadIndex,
+  clampToRoadside,
+  roadOffset,
+  wallGeometry,
+} from '../src/barriers';
 import { LocalProjection } from '../src/geo';
 import { buildBboxQuery, buildQuery, parseOsmXml, type RawWay } from '../src/osm';
 import {
@@ -16,6 +22,7 @@ import {
   signPanels,
   streetNamePanels,
   streetNamePlateWidth,
+  streetNameSpot,
   type FurnitureItem,
 } from '../src/streetfurniture';
 
@@ -259,6 +266,81 @@ export function runFurnitureChecks(): void {
   const besideJunction = junctionIndex.nearestAxis(3, 3);
   if (!besideJunction || Math.abs(besideJunction.tz) > 1e-6 || Math.abs(Math.abs(besideJunction.tx) - 1) > 1e-6) {
     fail('la tangente de la route est perdue près d’un carrefour');
+  }
+  // A street-name plate stands at the kerb, never on the junction apron: the
+  // way ends at the centre of the junction, so the post is set back inside
+  // the street, put at the right-hand kerb of the traffic that reads it, and
+  // pushed clear of the crossing road when the corner is still on it.
+  const streetWays: RawWay[] = [
+    { id: 11, tags: { highway: 'tertiary' }, coords: [PROJ.toGeo(-40, 0), PROJ.toGeo(40, 0)] },
+    { id: 12, tags: { highway: 'tertiary' }, coords: [PROJ.toGeo(0, 0), PROJ.toGeo(0, 60)] },
+  ];
+  const apronRadius = 7;
+  const streetRoads = buildRoadIndex(streetWays, PROJ, [{ x: 0, z: 0, radius: apronRadius }]);
+  const streetHalf = streetRoads.nearestAxis(0, 10)?.half ?? 0;
+  const streetLimit = roadOffset(streetHalf, 0.35);
+  const W = (x: number, z: number) => {
+    const g = PROJ.toGeo(x, z);
+    return PROJ.toWorld(g.lon, g.lat);
+  };
+  const offParking = (p: { x: number; z: number }, what: string) => {
+    const hit = streetRoads.nearest(p.x, p.z);
+    if (hit && hit.dist < roadOffset(hit.half, 0.35) - 0.02) {
+      fail(`${what} reste sur la chaussée (${hit.dist.toFixed(2)} m de l’axe)`);
+    }
+  };
+  // Start of the street: the reader enters it going +z, its right kerb is -x.
+  const plateStart = streetNameSpot(
+    W(0, 0),
+    W(0, 5),
+    true,
+    streetRoads,
+    0.35,
+  );
+  offParking(plateStart, 'plaque de rue (début)');
+  if (plateStart.x > -streetLimit + 0.05 || plateStart.z < 1) {
+    fail(
+      `plaque de rue au mauvais endroit au départ (${plateStart.x.toFixed(2)}, ${plateStart.z.toFixed(2)})`,
+    );
+  }
+  if (Math.hypot(plateStart.x, plateStart.z) < apronRadius + 0.3) {
+    fail(`plaque de rue sur le terre-plein du carrefour (${Math.hypot(plateStart.x, plateStart.z).toFixed(2)} m)`);
+  }
+  // End of the street: the reader leaves it going +z, its right kerb is -x.
+  const plateEnd = streetNameSpot(
+    W(0, 60),
+    W(0, 50),
+    false,
+    streetRoads,
+    0.35,
+  );
+  offParking(plateEnd, 'plaque de rue (fin)');
+  if (Math.abs(plateEnd.x + streetLimit) > 0.05 || Math.abs(plateEnd.z - 55) > 0.05) {
+    fail(`plaque de rue au mauvais endroit à la fin (${plateEnd.x.toFixed(2)}, ${plateEnd.z.toFixed(2)})`);
+  }
+  // A plain street, no junction: the plate still leaves the road axis of its
+  // way end and stands at the kerb on the right of the reader.
+  const plainWays: RawWay[] = [
+    { id: 13, tags: { highway: 'residential' }, coords: [PROJ.toGeo(-40, 0), PROJ.toGeo(40, 0)] },
+  ];
+  const plainRoads = buildRoadIndex(plainWays, PROJ);
+  const plainHalf = plainRoads.nearestAxis(-38, 0)?.half ?? 0;
+  const plainLimit = roadOffset(plainHalf, 0.35);
+  const plainPlate = streetNameSpot(
+    W(-40, 0),
+    W(-30, 0),
+    true,
+    plainRoads,
+    0.35,
+  );
+  if (Math.abs(plainPlate.x + 35) > 0.05 || Math.abs(plainPlate.z - plainLimit) > 0.05) {
+    fail(`plaque de rue mal posée le long d’une rue droite (${plainPlate.x.toFixed(2)}, ${plainPlate.z.toFixed(2)})`);
+  }
+  // A sign node mapped at the junction centre must leave the blacktop too.
+  const centred = clampToRoadside([{ x: 0, z: 0 }], streetRoads, 0.35)[0];
+  const centredHit = streetRoads.nearest(centred.x, centred.z);
+  if (centredHit && centredHit.dist < roadOffset(centredHit.half, 0.35) - 0.02) {
+    fail('un panneau au centre du carrefour reste sur la chaussée');
   }
   if (furnitureGeometry(items, () => null).positions.length !== 0) {
     fail('mobilier dessiné hors du terrain');

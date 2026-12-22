@@ -6,7 +6,8 @@
 // detail layer turns them into meshes. Sign faces are textured separately (see
 // `details.ts`); here their back plate and post are part of the solid mesh.
 
-import { RGB, roadOffset } from './barriers';
+import { clampToRoadside, RGB, RoadIndex, roadOffset } from './barriers';
+import type { WorldPoint } from './geo';
 
 export type SignKind = 'stop' | 'give_way' | 'priority';
 
@@ -653,6 +654,47 @@ export function signPanels(
 /** Width of a street-name plate, from the length of the name, in metres. */
 export function streetNamePlateWidth(label: string): number {
   return Math.max(0.9, Math.min(1.9, 0.22 + label.length * 0.105));
+}
+
+/** How far inside the street a plate stands from the junction it ends at. */
+export const STREET_PLATE_SETBACK = 5;
+
+/**
+ * Where a street-name plate stands: beside the street it names, at the kerb,
+ * on the right of the traffic that reads it, a few metres in from the junction
+ * (or dead end) where the street way ends. `p` is that end and `q` the next
+ * point inside the street. A way usually ends in the middle of a junction
+ * apron: clamped from there, the post would stay on the blacktop, so the post
+ * is first set back along the street, then put at the kerb, then pushed clear
+ * of the crossing road if the corner is still on it.
+ */
+export function streetNameSpot(
+  p: WorldPoint,
+  q: WorldPoint,
+  atStart: boolean,
+  roads: RoadIndex,
+  clearance: number,
+): WorldPoint {
+  const dx = q.x - p.x;
+  const dz = q.z - p.z;
+  const len = Math.hypot(dx, dz);
+  if (len < 1e-3) return p;
+  const ux = dx / len;
+  const uz = dz / len;
+  // The reader comes along the street: into it at its start, out of it at its
+  // end. Its right-hand kerb is `right(d) = (-dz, dx)`.
+  const travel = atStart ? 1 : -1;
+  const rx = -uz * travel;
+  const rz = ux * travel;
+  const setback = Math.min(STREET_PLATE_SETBACK, len * 0.5);
+  const anchor = { x: p.x + ux * setback, z: p.z + uz * setback };
+  const hit = roads.nearestAxis(anchor.x, anchor.z);
+  let spot: WorldPoint = anchor;
+  if (hit) {
+    const off = roadOffset(hit.half, clearance);
+    spot = { x: hit.x + rx * off, z: hit.z + rz * off };
+  }
+  return clampToRoadside([spot], roads, clearance)[0];
 }
 
 /** Textured face of every street-name plate, in front of its post. */

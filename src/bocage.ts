@@ -383,7 +383,11 @@ const BARRIER_CELL = 48;
 class BarrierGrid {
   private cells = new Map<string, { x0: number; z0: number; x1: number; z1: number }[]>();
 
-  constructor(ways: RawWay[], proj: LocalProjection) {
+  constructor(
+    ways: RawWay[],
+    proj: LocalProjection,
+    private pad = OSM_CLEARANCE,
+  ) {
     for (const way of ways) {
       if (way.coords.length < 2) continue;
       let prev = proj.toWorld(way.coords[0].lon, way.coords[0].lat);
@@ -396,7 +400,7 @@ class BarrierGrid {
   }
 
   private add(seg: { x0: number; z0: number; x1: number; z1: number }): void {
-    const pad = OSM_CLEARANCE;
+    const pad = this.pad;
     const cx0 = Math.floor((Math.min(seg.x0, seg.x1) - pad) / BARRIER_CELL);
     const cx1 = Math.floor((Math.max(seg.x0, seg.x1) + pad) / BARRIER_CELL);
     const cz0 = Math.floor((Math.min(seg.z0, seg.z1) - pad) / BARRIER_CELL);
@@ -720,10 +724,316 @@ export async function scanHedges(options: HedgeScanOptions): Promise<HedgeScanRe
 }
 
 // ---------------------------------------------------------------------------
+// Field and garden boundaries read from the orthophoto
+// ---------------------------------------------------------------------------
+
+/** Grid step of the plot scan, in metres. */
+export const FIELD_STEP = 1.5;
+/**
+ * A plot boundary stands this far from a road axis: the road scan already reads
+ * the verge (2.5 to 9.5 m from the axis), and this gap keeps the two scans from
+ * drawing the same hedge twice.
+ */
+export const FIELD_ROAD_MARGIN = 11;
+/** Shortest plot boundary kept, in metres. */
+export const FIELD_MIN_LENGTH = 12;
+/**
+ * A hedge is a line, not a wood: the median thickness of the band across the
+ * line stays within this many cells (4.5 m). A wood, a copse or a garden tree
+ * canopy is wider and is left out.
+ */
+export const FIELD_MAX_THICK = 3;
+/** One missing sample does not cut a hedge line. */
+const FIELD_GAP = 1;
+
+export interface FieldScanResult {
+  /** Plot boundaries, ready for the barrier layer. */
+  ways: RawWay[];
+  metres: number;
+  tiles: number;
+  missingTiles: number;
+  failedTiles: number;
+  aborted: boolean;
+}
+
+const EMPTY_FIELD: FieldScanResult = {
+  ways: [],
+  metres: 0,
+  tiles: 0,
+  missingTiles: 0,
+  failedTiles: 0,
+  aborted: false,
+};
+
+/**
+ * Read the hedges that close fields and gardens, away from the roads. The road
+ * scan only looks at the verge; in a bocage every field edge, every garden
+ * hedge is a line the photo shows. The whole disc is sampled on a 1.5 m grid,
+ * each hedge cell is grouped with the others on its line in four directions
+ * (east, south, south-east, south-west), and a long, thin run of cells becomes
+ * one hedge. The longest runs are kept first so a diagonal hedge is not drawn
+ * twice. OSM still wins: nothing is sampled near a mapped barrier, or on the
+ * road verge.
+ */
+export async function scanFieldBoundaries(
+  options: HedgeScanOptions,
+): Promise<FieldScanResult> {
+  const { center, radius, roads, osmBarriers, proj, loadTile, signal, onProgress } = options;
+  const zoom = options.zoom ?? BOCAGE_ZOOM;
+  const mpp = metresPerPixel(center.lat, zoom);
+  if (!Number.isFinite(mpp) || mpp <= 0 || radius <= 0) return { ...EMPTY_FIELD };
+
+  const step = FIELD_STEP;
+  const osm = new BarrierGrid(osmBarriers ?? [], proj);
+  const roadGrid = new BarrierGrid(roads, proj, FIELD_ROAD_MARGIN);
+  const origin = proj.toWorld(center.lon, center.lat);
+  const gx0 = Math.floor((origin.x - radius) / step);
+  const gx1 = Math.floor((origin.x + radius) / step);
+  const gz0 = Math.floor((origin.z - radius) / step);
+  const gz1 = Math.floor((origin.z + radius) / step);
+  const width = gx1 - gx0 + 1;
+  const height = gz1 - gz0 + 1;
+
+  // 0 = unknown (missing tile), 1 = hedge, 2 = not hedge.
+  const mask = new Uint8Array(width * height);
+  const probeX: number[] = [];
+  const probeY: number[] = [];
+  const probeIndex: number[] = [];
+  const buckets = new Map<string, number[]>();
+  for (let gz = gz0; gz <= gz1; gz++) {
+    for (let gx = gx0; gx <= gx1; gx++) {
+      const x = (gx + 0.5) * step;
+      const z = (gz + 0.5) * step;
+      if (Math.hypot(x - origin.x, z - origin.z) > radius) continue;
+      if (roadGrid.distance(x, z) < FIELD_ROAD_MARGIN) continue;
+      if (osm.distance(x, z) <= OSM_CLEARANCE) continue;
+      const geo = proj.toGeo(x, z);
+      const pixel = mercatorPixel(geo.lon, geo.lat, zoom);
+      // The 3×3 window of a sample needs one pixel of margin inside its tile:
+      // a sample on a tile seam would be dropped and leave a hole in the grid.
+      const fx = pixel.x - Math.floor(pixel.x / BOCAGE_TILE_SIZE) * BOCAGE_TILE_SIZE;
+      const fy = pixel.y - Math.floor(pixel.y / BOCAGE_TILE_SIZE) * BOCAGE_TILE_SIZE;
+      if (fx < 1) pixel.x += 1;
+      else if (fx >= BOCAGE_TILE_SIZE - 1) pixel.x -= 1;
+      if (fy < 1) pixel.y += 1;
+      else if (fy >= BOCAGE_TILE_SIZE - 1) pixel.y -= 1;
+      const p = probeX.length;
+      probeX.push(pixel.x);
+      probeY.push(pixel.y);
+      probeIndex.push((gz - gz0) * width + (gx - gx0));
+      const key = `${Math.floor(pixel.x / BOCAGE_TILE_SIZE)}/${Math.floor(pixel.y / BOCAGE_TILE_SIZE)}`;
+      const bucket = buckets.get(key);
+      if (bucket) bucket.push(p);
+      else buckets.set(key, [p]);
+    }
+  }
+
+  const keys = [...buckets.keys()].map((key) => {
+    const [tx, ty] = key.split('/').map(Number);
+    return { key, tx, ty };
+  });
+  const verdict = new Uint8Array(probeX.length);
+  let missingTiles = 0;
+  let failedTiles = 0;
+  let aborted = false;
+
+  for (let i = 0; i < keys.length; i += CONCURRENCY) {
+    if (signal?.aborted) {
+      aborted = true;
+      break;
+    }
+    const batch = keys.slice(i, i + CONCURRENCY);
+    const tiles = await Promise.all(
+      batch.map(async ({ tx, ty }) => {
+        try {
+          return await loadTile(tx, ty, signal);
+        } catch {
+          return undefined;
+        }
+      }),
+    );
+    tiles.forEach((tile, index) => {
+      const { key, tx, ty } = batch[index];
+      const list = buckets.get(key);
+      if (!list) return;
+      if (tile === undefined) {
+        failedTiles++;
+        return;
+      }
+      if (tile === null) {
+        missingTiles++;
+        return;
+      }
+      for (const p of list) {
+        const stats = tileStats(tile, tx, ty, probeX[p], probeY[p]);
+        if (stats === null) continue;
+        verdict[p] = isHedgePixel(stats) ? 1 : 2;
+      }
+    });
+    onProgress?.(Math.min(keys.length, i + CONCURRENCY), keys.length);
+  }
+
+  if (aborted) {
+    return { ...EMPTY_FIELD, tiles: keys.length, missingTiles, failedTiles, aborted: true };
+  }
+  // Most downloads failed: the service is unreachable, add nothing.
+  if (failedTiles > Math.max(3, keys.length * 0.4)) {
+    return { ...EMPTY_FIELD, tiles: keys.length, missingTiles, failedTiles };
+  }
+  for (let p = 0; p < verdict.length; p++) mask[probeIndex[p]] = verdict[p];
+
+  const cell = (gx: number, gz: number): number =>
+    gx >= gx0 && gx <= gx1 && gz >= gz0 && gz <= gz1
+      ? mask[(gz - gz0) * width + (gx - gx0)]
+      : 0;
+
+  // Hedge cells once, then each direction walks its own lines.
+  const hx: number[] = [];
+  const hz: number[] = [];
+  for (let gz = gz0; gz <= gz1; gz++) {
+    for (let gx = gx0; gx <= gx1; gx++) {
+      if (cell(gx, gz) === 1) {
+        hx.push(gx);
+        hz.push(gz);
+      }
+    }
+  }
+
+  const dirs = [
+    { dx: 1, dz: 0, px: 0, pz: 1, diag: false },
+    { dx: 0, dz: 1, px: 1, pz: 0, diag: false },
+    { dx: 1, dz: 1, px: 1, pz: -1, diag: true },
+    { dx: 1, dz: -1, px: 1, pz: 1, diag: true },
+  ] as const;
+
+  interface Candidate {
+    length: number;
+    cells: Array<[number, number]>;
+    px: number;
+    pz: number;
+  }
+  const candidates: Candidate[] = [];
+
+  for (const dir of dirs) {
+    // Cells of one line share a key; `order` sorts them along the line.
+    const lines = new Map<number, Array<[number, number, number]>>();
+    for (let i = 0; i < hx.length; i++) {
+      const gx = hx[i];
+      const gz = hz[i];
+      let key: number;
+      let order: number;
+      if (dir.dx === 1 && dir.dz === 0) {
+        key = gz;
+        order = gx;
+      } else if (dir.dx === 0) {
+        key = gx;
+        order = gz;
+      } else if (dir.dz === 1) {
+        key = gz - gx;
+        order = gx;
+      } else {
+        key = gz + gx;
+        order = gx;
+      }
+      const list = lines.get(key);
+      if (list) list.push([order, gx, gz]);
+      else lines.set(key, [[order, gx, gz]]);
+    }
+    for (const list of lines.values()) {
+      if (list.length < 2) continue;
+      list.sort((a, b) => a[0] - b[0]);
+      let s = 0;
+      while (s < list.length) {
+        let e = s;
+        while (e + 1 < list.length && list[e + 1][0] - list[e][0] <= FIELD_GAP + 1) e++;
+        const span = list[e][0] - list[s][0] + 1;
+        const cells = list.slice(s, e + 1);
+        const length = span * step * (dir.diag ? Math.SQRT2 : 1);
+        if (length >= FIELD_MIN_LENGTH && cells.length >= span * 0.6) {
+          // Thickness across the line: a wood is thick on both sides.
+          const widths: number[] = [];
+          for (const [, gx, gz] of cells) {
+            let thick = 1;
+            for (const sign of [1, -1]) {
+              let k = 1;
+              while (
+                k <= FIELD_MAX_THICK + 1 &&
+                cell(gx + sign * dir.px * k, gz + sign * dir.pz * k) === 1
+              ) {
+                k++;
+              }
+              thick += k - 1;
+            }
+            widths.push(thick);
+          }
+          widths.sort((a, b) => a - b);
+          if (widths[widths.length >> 1] <= FIELD_MAX_THICK) {
+            candidates.push({
+              length,
+              cells: cells.map((c) => [c[1], c[2]] as [number, number]),
+              px: dir.px,
+              pz: dir.pz,
+            });
+          }
+        }
+        s = e + 1;
+      }
+    }
+  }
+
+  // The longest boundary wins a cell: a hedge at 30° to the axes would
+  // otherwise come out twice, once per direction, and a hedge two or three
+  // cells thick (a double row, a wide crown) would come out once per row.
+  // So a cell next to an already claimed cell, across the line, counts as taken.
+  candidates.sort((a, b) => b.length - a.length);
+  const claimed = new Uint8Array(width * height);
+  const ways: RawWay[] = [];
+  let metres = 0;
+  for (const cand of candidates) {
+    let taken = 0;
+    for (const [gx, gz] of cand.cells) {
+      if (cell(gx, gz) !== 1) {
+        taken++;
+        continue;
+      }
+      const beside = (ox: number, oz: number): boolean => {
+        const nx = gx + ox;
+        const nz = gz + oz;
+        return (
+          nx >= gx0 && nx <= gx1 && nz >= gz0 && nz <= gz1 &&
+          claimed[(nz - gz0) * width + (nx - gx0)] === 1
+        );
+      };
+      if (
+        claimed[(gz - gz0) * width + (gx - gx0)] ||
+        beside(cand.px, cand.pz) ||
+        beside(-cand.px, -cand.pz)
+      ) {
+        taken++;
+      }
+    }
+    if (taken > cand.cells.length * 0.35) continue;
+    for (const [gx, gz] of cand.cells) {
+      if (cell(gx, gz) === 1) claimed[(gz - gz0) * width + (gx - gx0)] = 1;
+    }
+    const coords: GeoPoint[] = [];
+    for (const [gx, gz] of cand.cells) {
+      const geo = proj.toGeo((gx + 0.5) * step, (gz + 0.5) * step);
+      coords.push({ lon: geo.lon, lat: geo.lat });
+    }
+    if (coords.length < 2) continue;
+    ways.push({ id: -(100_000 + ways.length + 1), tags: { ...BOCAGE_HEDGE_TAGS }, coords });
+    metres += cand.length;
+  }
+
+  return { ways, metres, tiles: keys.length, missingTiles, failedTiles, aborted: false };
+}
+
+// ---------------------------------------------------------------------------
 // Browser tile source
 // ---------------------------------------------------------------------------
 
-const TILE_CACHE_MAX = 48;
+const TILE_CACHE_MAX = 128;
 const tileCache = new Map<string, Promise<TilePixels | null>>();
 
 function decodeTile(blob: Blob): Promise<TilePixels | null> {

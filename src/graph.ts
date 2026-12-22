@@ -439,3 +439,66 @@ function labelFor(highway: string): string {
   };
   return labels[highway] ?? 'Route';
 }
+
+/** Size of a direction panel in the 3D view, in metres (the sprite scale). */
+export const SIGN_PANEL_WIDTH = 5.6;
+export const SIGN_PANEL_HEIGHT = 1.75;
+/** Height of the first panel above the junction ground, in metres. */
+export const SIGN_PANEL_HEIGHT_ABOVE = 3.1;
+
+/** Where a direction panel stands: centre in the world, and road heading. */
+export interface SignSpot {
+  x: number;
+  y: number;
+  z: number;
+  /** Unit direction of the road leaving the junction. */
+  ux: number;
+  uz: number;
+}
+
+/**
+ * Where the direction panels of a junction stand: beside the road each one
+ * announces, at the kerb on the right of that road as the rider leaves the
+ * junction, fully off the blacktop, a few metres in from the junction mouth.
+ * A panel hung on the road axis hid the lane and the road behind it; each
+ * panel now sits on its own side, like a real direction sign.
+ */
+export function directionSignSpots(
+  graph: RoadGraph,
+  options: DirectionOption[],
+  nodeX: number,
+  nodeZ: number,
+  groundY: number,
+): SignSpot[] {
+  const spots: SignSpot[] = [];
+  options.slice(0, 4).forEach((option, index) => {
+    const edge = graph.edge(option.edgeId);
+    let x = nodeX;
+    let z = nodeZ;
+    let bearing = option.bearing;
+    let half = 2.75;
+    if (edge) {
+      // Along the road actually taken: a bend just after the junction would
+      // leave a panel placed on the bare bearing standing off the road.
+      const along = Math.min(10 + index * 1.6, Math.max(0.5, edge.length * 0.7));
+      const pose = graph.pose(edge, along, option.dir);
+      x = pose.x;
+      z = pose.z;
+      bearing = pose.bearing;
+      half = edge.width / 2;
+    }
+    const rad = (bearing * Math.PI) / 180;
+    const ux = Math.sin(rad);
+    const uz = -Math.cos(rad);
+    // Right-hand kerb of the outgoing road: right(d) = (-dz, dx).
+    const off = half + ROAD_EDGE + SIGN_PANEL_WIDTH / 2 + 0.35;
+    spots.push({
+      x: x - uz * off,
+      y: groundY + SIGN_PANEL_HEIGHT_ABOVE + index * 0.35,
+      z: z + ux * off,
+      ux,
+      uz,
+    });
+  });
+  return spots;
+}

@@ -194,7 +194,7 @@ En arrivant à 60 % du rayon, la zone suivante est automatiquement rechargée
 | ⚙ (barre du bas) | déplie / replie Puissance, Vitesse cible et Pente simulée — replié, le panneau reste une barre fine d'environ 100 px pour laisser voir les panneaux de direction |
 | Puissance / Vitesse cible | pilotage libre en watts ou vitesse imposée |
 | Pente simulée | ajoute −12 % … +15 % à la pente réelle (test des montées) |
-| Panneau de direction | toucher le panneau flottant posé sur la route voulue choisit cette direction (compteur « tout droit dans 2 s » au-dessus des flèches) |
+| Panneau de direction | toucher le panneau posé au bord de la route voulue choisit cette direction (compteur « tout droit dans 2 s » au-dessus des flèches). Chaque panneau se tient au bord droit de sa route, hors chaussée : il ne masque plus la voie |
 | ↰ ↑ ↱ | verrouille une direction pour tous les carrefours |
 | Carte | panneau MapLibre synchronisé, repliable ; le bouton **Photo aérienne** passe au fond IGN BD ORTHO, **Plan OSM** revient au plan OpenStreetMap par défaut |
 | Glisser un doigt | fait le tour du cycliste (à gauche / à droite) ; vers le haut monte la caméra, vers le bas la descend, en continu et dans tous les sens : le doigt n'est arrêté par aucun mur. La caméra descend jusqu'à la roue, et remonte jusqu'à la vue plongeante. En **vue guidon**, le même glissement vertical lève le regard vers le ciel ou le baisse vers la route devant la roue. La caméra vise loin devant, si bien que le cycliste occupe le bas de l'image et que la route reste visible. Un seul glissement d'un bord à l'autre suffit pour passer derrière lui à devant lui. Un tap reste un tap : les panneaux de direction se touchent toujours. |
@@ -357,10 +357,14 @@ la balade ou quand la page passe en arrière-plan.
   routes chargées, à 500 m autour du cycliste et à nouveau tous les
   350 m parcourus (premier cercle de 250 m, affiché en premier). Une bande verte à texture, plus sombre qu'une prairie ensoleillée et
   à moins de 9,5 m de l'axe, devient une haie (≥ 10 m, hauteur 1,8 m) rendue par le même
-  code que les haies OSM. **OSM reste prioritaire** : aucun point n'est analysé à moins de
-  10 m d'une haie, d'un mur ou d'une clôture déjà cartographiés, si bien qu'aucune haie
-  n'est doublée. Les tuiles absentes (mer, bordure) sont ignorées sans casser les tronçons,
-  et un échec réseau abandonne la lecture au lieu d'inventer des haies.
+  code que les haies OSM. Le reste du disque est aussi lu sur une grille de 1,5 m : toute
+  ligne verte fine et longue (≥ 12 m, épaisseur médiane ≤ 4,5 m) qui ferme un champ ou
+  un jardin, à plus de 11 m des routes, devient une haie de la même façon. Un bois, un
+  bosquet ou une couronne d'arbre, trop épais, est écarté. **OSM reste prioritaire** : aucun
+  point n'est analysé à moins de 10 m d'une haie, d'un mur ou d'une clôture déjà
+  cartographiés, si bien qu'aucune haie n'est doublée. Les tuiles absentes (mer, bordure)
+  sont ignorées sans casser les tronçons, et un échec réseau abandonne la lecture au lieu
+  d'inventer des haies.
 - **Parcours GPX importé** (écran de départ) : un fichier `.gpx` (trace `trkpt` ou
   route `rtept`, GPX 1.0/1.1) est lu sur l'appareil, sans envoi. Le départ se place
   sur son premier point et, à chaque carrefour, la branche dont la route reste la
@@ -476,7 +480,8 @@ bretelle qui rejoint l'approche à un carrefour ne coupe pas cette rampe
   avec les **panneaux de priorité** (`highway=stop`, `give_way`, `priority`), les
   **feux tricolores** (`highway=traffic_signals`, poteau, tête et trois lentilles
   rouge-orange-vert face au trafic), les **panneaux de noms de rue** (nom OSM de
-  la route, plaque bleue à chaque bout d'une rue bordée de bâtiments), les
+  la route, plaque bleue à chaque bout d'une rue bordée de bâtiments, plantée
+  au bord de la chaussée, du côté droit du trafic qui la lit), les
   **lampadaires** (`highway=street_lamp`, bras tendu vers la chaussée), les
   **portails** (`barrier=gate`, `lift_gate`, `swing_gate`…) et les barrières
   ponctuelles (bornes, blocs). Un portail posé dans un mur ferme le trou laissé par
@@ -486,11 +491,14 @@ bretelle qui rejoint l'approche à un carrefour ne coupe pas cette rampe
   restent hors de ce calque. Un `barrier=*` posé sur l'axe d'une route est décalé au
   bas-côté (il peut donc s'écarter de la position OSM). Tout
   dépend de ce qui est cartographié : une rue sans `barrier=*` ni `natural=tree_row`
-  reste nue, sauf si le calque « Bocage photo » est activé.
+  reste nue, sauf si le calque « Bocage photo » est activé, qui ajoute aussi les haies de
+  clôture des champs et des jardins visibles sur la photo.
 - **Bocage photo : approximatif et à valider sur le terrain** : la détection lit une
   seule prise de vue (renouvelée tous les 2 à 5 ans), pose des haies de 1,8 m
   sans distinguer un roncier d'une haie taillée, peut manquer une haie basse et
-  confondre un fossé très vert ou la lisière d'un bois avec une haie. Une ombre tombant
+  confondre un fossé très vert ou la lisière d'un bois avec une haie. Les limites de
+  parcelles ne sont lues que si la photo montre une haie verte : un mur de pierre, une
+  clôture ou un simple sillon ne sont pas détectés. Une ombre tombant
   sur l'accotement n'est pas prise pour la haie (le gris neutre est rejeté), mais une
   ombre de talus reste possible. Les seuils de couleur sont réglés sur les photos
   françaises : ailleurs la détection peut être moins juste, et les pays non couverts
@@ -625,7 +633,7 @@ bonne réponse ; seul `src/osm.ts` est à adapter.
 index.html            écran de départ + HUD (markup statique, cible tactile ≥ 44 px)
 src/main.ts           orchestration : chargement, boucle de jeu, reload de zone
 src/config.ts         presets de qualité, constantes, sources de tuiles
-src/bocage.ts         haies lues sur les photos aériennes par pays (calque optionnel, OSM prioritaire)
+src/bocage.ts         haies et limites de parcelles lues sur les photos aériennes par pays (calque optionnel, OSM prioritaire)
 src/geo.ts            projection locale (x=est, z=sud), caps, lissages
 src/gpx.ts            trace de la sortie : échantillonnage par distance, export GPX (pur)
 src/guide.ts          suivi d'un parcours GPX importé : choix de branche, sortie/retour (pur)

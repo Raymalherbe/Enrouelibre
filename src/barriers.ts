@@ -300,13 +300,18 @@ export class RoadIndex {
           const dist = Math.hypot(rx, rz);
           if (dist >= disc.radius) continue;
           const len = dist || 1;
+          // A point right on the junction centre has no radial direction to
+          // push along: it is pushed to the kerb beside it instead, along the
+          // tangent of the road that meets there. Without any road, any side
+          // will do.
+          const axis = dist < 1e-6 ? this.nearestAxis(x, z) : null;
           return {
             x: disc.x,
             z: disc.z,
             half: disc.radius - ROAD_EDGE,
             dist,
-            tx: rx / len,
-            tz: rz / len,
+            tx: dist < 1e-6 ? (axis?.tx ?? 1) : rx / len,
+            tz: dist < 1e-6 ? (axis?.tz ?? 0) : rz / len,
           };
         }
       }

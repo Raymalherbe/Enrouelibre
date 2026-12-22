@@ -13,6 +13,7 @@ import {
   isHedgePixel,
   mercatorPixel,
   metresPerPixel,
+  scanFieldBoundaries,
   scanHedges,
   TileLoader,
   TilePixels,
@@ -206,6 +207,97 @@ export async function runBocageChecks(): Promise<void> {
   });
   check(aborted.aborted, 'une lecture annulée continue quand même');
 
+  // --- Field and garden boundaries ----------------------------------------
+  // Away from the road: a hedge line closes the field, a second one runs north
+  // from it, and a copse (thick block of trees) is not a boundary.
+  function fieldColourAt(gx: number, gy: number): [number, number, number] {
+    const x = (gx - ORIGIN.x) * MPP;
+    const z = (gy - ORIGIN.y) * MPP;
+    const n = hash(Math.floor(gx * 3), Math.floor(gy * 3));
+    if (z >= 40 && z <= 42.4 && x >= -80 && x <= 80) return [58 + n * 20, 84 + n * 26, 40 + n * 16];
+    if (x >= 60 && x <= 62.4 && z >= 40 && z <= 90) return [58 + n * 20, 84 + n * 26, 40 + n * 16];
+    if (x >= -60 && x <= -12 && z >= 54 && z <= 84) return [54 + n * 18, 80 + n * 22, 38 + n * 14];
+    return colourAt(gx, gy);
+  }
+  const fieldLoader: TileLoader = async (tx, ty) => {
+    const data = new Uint8ClampedArray(BOCAGE_TILE_SIZE * BOCAGE_TILE_SIZE * 4);
+    for (let j = 0; j < BOCAGE_TILE_SIZE; j++) {
+      for (let i = 0; i < BOCAGE_TILE_SIZE; i++) {
+        const [r, g, b] = fieldColourAt(tx * BOCAGE_TILE_SIZE + i, ty * BOCAGE_TILE_SIZE + j);
+        const k = (j * BOCAGE_TILE_SIZE + i) * 4;
+        data[k] = r;
+        data[k + 1] = g;
+        data[k + 2] = b;
+        data[k + 3] = 255;
+      }
+    }
+    return { width: BOCAGE_TILE_SIZE, height: BOCAGE_TILE_SIZE, data };
+  };
+  const fields = await scanFieldBoundaries({
+    center: PROJ.toGeo(0, 0),
+    radius: 150,
+    roads,
+    osmBarriers: [],
+    proj: PROJ,
+    loadTile: fieldLoader,
+  });
+  check(fields.ways.length >= 2, `${fields.ways.length} limite(s) de parcelle au lieu de 2`);
+  check(fields.metres > 120, `${fields.metres.toFixed(0)} m de limites de parcelles sur 200 m`);
+  for (const limit of fields.ways) {
+    check(
+      limit.tags.barrier === 'hedge' && limit.tags.bocage === 'photo',
+      'limite de parcelle sans tag de haie photo',
+    );
+    for (const point of limit.coords) {
+      const world = PROJ.toWorld(point.lon, point.lat);
+      check(Math.abs(world.z) > 10.5, `limite de parcelle à ${Math.abs(world.z).toFixed(1)} m de l’axe`);
+      check(
+        !(world.x > -58 && world.x < -14 && world.z > 53 && world.z < 86),
+        `limite de parcelle dessinée dans le bosquet (${world.x.toFixed(0)}, ${world.z.toFixed(0)})`,
+      );
+    }
+  }
+  // OSM wins here too: a mapped hedge along the field edge removes it.
+  const fieldOsm = await scanFieldBoundaries({
+    center: PROJ.toGeo(0, 0),
+    radius: 150,
+    roads,
+    osmBarriers: [way(9, { barrier: 'hedge', height: '1.8' }, 41, -80, 80)],
+    proj: PROJ,
+    loadTile: fieldLoader,
+  });
+  for (const limit of fieldOsm.ways) {
+    for (const point of limit.coords) {
+      const world = PROJ.toWorld(point.lon, point.lat);
+      check(
+        Math.abs(world.z - 41) > 4,
+        `limite de parcelle ajoutée à ${world.z.toFixed(1)} m d’une haie OSM`,
+      );
+    }
+  }
+  check(fieldOsm.metres < fields.metres * 0.75, 'la haie OSM ne retire pas la limite photo');
+  const fieldMissing = await scanFieldBoundaries({
+    center: PROJ.toGeo(0, 0),
+    radius: 150,
+    roads,
+    osmBarriers: [],
+    proj: PROJ,
+    loadTile: async (tx, ty) => ((tx + ty) % 2 === 0 ? null : fieldLoader(tx, ty)),
+  });
+  check(fieldMissing.missingTiles > 0, 'limites : les tuiles absentes ne sont pas comptées');
+  const fieldFailed = await scanFieldBoundaries({
+    center: PROJ.toGeo(0, 0),
+    radius: 150,
+    roads,
+    osmBarriers: [],
+    proj: PROJ,
+    loadTile: async () => {
+      throw new Error('réseau');
+    },
+  });
+  check(fieldFailed.ways.length === 0, 'des limites de parcelles inventées depuis des tuiles en échec');
+  check(fieldFailed.failedTiles > 0, 'limites : les tuiles en échec ne sont pas signalées');
+
   // --- Imagery sources by country ------------------------------------------
   // France, then four neighbours with their own open aerial photos, and
   // nothing outside: the scan must pick the right service or stay on OSM.
@@ -237,6 +329,7 @@ export async function runBocageChecks(): Promise<void> {
 
   console.log(
     `bocage : OK (${clean.ways.length} tronçons, ${clean.metres.toFixed(0)} m de haie, ` +
+      `${fields.ways.length} limites de parcelles (${fields.metres.toFixed(0)} m), bosquet ignoré, ` +
       `accotement ombragé ignoré, ${missing.missingTiles} tuiles absentes tolérées, OSM prioritaire, ` +
       'sources France/Suisse/Pays-Bas/Espagne/Autriche)',
   );

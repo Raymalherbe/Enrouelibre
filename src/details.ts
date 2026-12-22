@@ -32,6 +32,7 @@ import {
   signPanels,
   streetNamePanels,
   streetNamePlateWidth,
+  streetNameSpot,
 } from './streetfurniture';
 import { QualityPreset } from './config';
 import { ROAD_EDGE } from './graph';
@@ -1086,9 +1087,11 @@ export class DetailLayer {
         const nz = (dz / len) * sign;
         const width = streetNamePlateWidth(label);
         // The plate stands across the street: the post moves toward the road
-        // by half the plate so the text stays in front of the façades.
+        // by half the plate so the text stays in front of the façades. The
+        // post stands at the kerb on the right of the traffic that reads the
+        // plate, set back from the junction the street way ends at.
         const clearance = Math.min(0.35, BUILDING_SETBACK - 0.04 - width / 2);
-        const safe = clampToRoadside([p], roads, clearance)[0];
+        const safe = streetNameSpot(p, q, atStart, roads, clearance);
         if (placed.some((o) => Math.hypot(o.x - safe.x, o.z - safe.z) < 12)) continue;
         placed.push({ x: safe.x, z: safe.z });
         const plate: FurnitureItem = {

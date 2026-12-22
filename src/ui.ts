@@ -177,13 +177,14 @@ const SETTINGS_TEMPLATE = `
     distance d'affichage. Choisir une qualité ou décocher cette case remet le réglage choisi.
   </p>
   <label class="chk">
-    <input data-set="bocage" type="checkbox" /> Bocage photo — haies lues sur les photos
-    aériennes
+    <input data-set="bocage" type="checkbox" /> Bocage photo — haies et limites de parcelles
+    lues sur les photos aériennes
   </label>
   <p class="hint" data-val="bocage">
-    Désactivé. OSM reste prioritaire : rien n'est ajouté là où une haie, un mur ou une
-    clôture est déjà cartographié. France, Suisse, Pays-Bas, Espagne, Autriche : © IGN,
-    swisstopo, PDOK, IGN España, basemap.at.
+    Désactivé. Les haies le long des routes et les haies qui ferment les champs et les
+    jardins sont lues sur la photo. OSM reste prioritaire : rien n'est ajouté là où une
+    haie, un mur ou une clôture est déjà cartographié. France, Suisse, Pays-Bas, Espagne,
+    Autriche : © IGN, swisstopo, PDOK, IGN España, basemap.at.
   </p>
   <label class="chk"><input data-set="voice" type="checkbox" /> Consignes vocales</label>
   <p class="hint">

@@ -7,7 +7,14 @@ import { Cyclist, standTarget } from './cyclist';
 import { RiderProfile } from './rider';
 import { DetailLayer } from './details';
 import { DistantRelief } from './distant';
-import { DirectionOption, GraphEdge, GraphNode } from './graph';
+import {
+  DirectionOption,
+  GraphEdge,
+  GraphNode,
+  SIGN_PANEL_HEIGHT,
+  SIGN_PANEL_WIDTH,
+  SignSpot,
+} from './graph';
 import { GpxElevation } from './gpxelev';
 import { HeightField } from './height';
 import { LandCover } from './landcover';
@@ -679,14 +686,11 @@ export class Scene3D {
     this.applyEnvironment(this.look);
   }
 
-  /** Direction panels floating over the junction, one per option. */
-  showSigns(options: DirectionOption[], nodeX: number, nodeZ: number, groundY: number): void {
+  /** Direction panels standing beside their roads at the junction, one per option. */
+  showSigns(options: DirectionOption[], spots: SignSpot[]): void {
     this.clearSigns();
-    const shown = options.slice(0, 4);
+    const shown = options.slice(0, spots.length);
     shown.forEach((option, index) => {
-      const rad = (option.bearing * Math.PI) / 180;
-      const ux = Math.sin(rad);
-      const uz = -Math.cos(rad);
       const side = RideSide(option);
       const texture = makeSignTexture(ARROWS[side] ?? '↑', option.name, index === 0);
       const material = new THREE.SpriteMaterial({
@@ -696,13 +700,9 @@ export class Scene3D {
         depthTest: true,
       });
       const sprite = new THREE.Sprite(material);
-      const dist = 9 + index * 1.6;
-      sprite.position.set(
-        nodeX + ux * dist + uz * 2.2,
-        groundY + 3.1 + index * 0.35,
-        nodeZ + uz * dist - ux * 2.2,
-      );
-      sprite.scale.set(5.6, 1.75, 1);
+      const spot = spots[index];
+      sprite.position.set(spot.x, spot.y, spot.z);
+      sprite.scale.set(SIGN_PANEL_WIDTH, SIGN_PANEL_HEIGHT, 1);
       this.signGroup.add(sprite);
     });
   }
