@@ -1599,15 +1599,16 @@ export class Cyclist {
     const crankAngle = this.crankAngle;
 
     // Out of the saddle: the hips lift well clear of the saddle, the torso
-    // folds onto the hoods, the body rocks with each pedal stroke and the bike
-    // sways the other way.
+    // straightens up (it does not fold onto the hoods), the body rocks with
+    // each pedal stroke and the bike sways the other way.
     this.stand = damp(this.stand, clamp(standTarget, 0, 1), 3.5, dt);
     this.planted = damp(this.planted, footDown ? 1 : 0, 3.2, dt);
-    const rock = Math.sin(crankAngle) * 0.19 * this.stand;
-    const lift = 0.13 * this.stand;
-    const forward = 0.075 * this.stand;
-    // Forward is -Z on the bike: a negative tilt leans the torso onto the hoods.
-    const tilt = -0.3 * this.stand;
+    const rock = Math.sin(crankAngle) * 0.15 * this.stand;
+    const lift = 0.11 * this.stand;
+    const forward = 0.035 * this.stand;
+    // Forward is -Z on the bike: a positive tilt straightens the seated torso
+    // (which is built leaning forward), lifting the chest and the head.
+    const tilt = 0.26 * this.stand;
     this.upper.position.set(this.hip.x, this.hip.y + lift, this.hip.z - forward);
     this.upper.rotation.set(tilt, 0, rock);
     const shape = new THREE.Quaternion().setFromEuler(new THREE.Euler(tilt, 0, rock));

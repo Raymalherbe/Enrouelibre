@@ -172,14 +172,31 @@ export function runRiderChecks(): void {
   if (standPose < 0.98) {
     throw new Error(`cycliste : la danseuse ne monte pas (${standPose.toFixed(2)})`);
   }
-  if (standUpper.position.y - seatUpper.position.y < 0.11) {
+  if (standUpper.position.y - seatUpper.position.y < 0.08) {
     throw new Error(
       `cycliste : les hanches ne se lèvent pas assez en danseuse (${(standUpper.position.y - seatUpper.position.y).toFixed(2)} m)`,
     );
   }
-  if (standUpper.rotation.x > -0.26) {
+  // En danseuse le buste se redresse : le torse, construit penché en avant,
+  // bascule vers l'arrière (tilt positif), sans se renverser.
+  if (standUpper.rotation.x < 0.2) {
     throw new Error(
-      `cycliste : le buste ne se penche pas assez en avant en danseuse (${standUpper.rotation.x.toFixed(2)} rad)`,
+      `cycliste : le buste ne se redresse pas assez en danseuse (${standUpper.rotation.x.toFixed(2)} rad)`,
+    );
+  }
+  if (standUpper.rotation.x > 0.36) {
+    throw new Error(
+      `cycliste : le buste se renverse en arrière en danseuse (${standUpper.rotation.x.toFixed(2)} rad)`,
+    );
+  }
+  // La tête monte avec le buste : elle reste au-dessus de sa position assise.
+  const headY = (c: Cyclist) => {
+    c.group.updateMatrixWorld(true);
+    return (c as unknown as { head: THREE.Group }).head.getWorldPosition(new THREE.Vector3()).y;
+  };
+  if (headY(standing) - headY(seated) < 0.12) {
+    throw new Error(
+      `cycliste : la tête ne monte pas assez en danseuse (${(headY(standing) - headY(seated)).toFixed(2)} m)`,
     );
   }
   // The handlebar camera reads the frame's roll and pitch from the cyclist:

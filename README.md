@@ -161,9 +161,9 @@ les mains sur les cocottes ; le vélo reprend les cotes d'un vrai vélo de route
 visible, cintre course à ruban noir, freins à disque, compteur déporté, plateau
 et chaîne), les pédales restant à plat sous les chaussures. Le coureur se met
 **en danseuse** dans les rampes (dès 2 %, entier à 5,5 %) et sur les efforts
-appuyés (dès 210 W, entier à 330 W) : les hanches se lèvent franchement
-au-dessus de la selle (13 cm), le buste se penche sur les cocottes, le corps
-balance au rythme des pédales et le vélo tangue avec lui. Il se rassoit sur le
+appuyés (dès 210 W, entier à 330 W) : les hanches se lèvent au-dessus de la
+selle (11 cm), le buste se redresse plus droit, les mains restent sur les
+cocottes, le corps balance au rythme des pédales et le vélo tangue avec lui. Il se rassoit sur le
 plat sans effort, en descente, en roue libre ou à l'arrêt.
 
 L'onglet **Connexions** relie **intervals.icu** avec une clé API personnelle et
