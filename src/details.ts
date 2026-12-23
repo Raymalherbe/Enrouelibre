@@ -145,9 +145,10 @@ interface RealSite {
  * 19 route de Négreville, Le Poiré (Morville), measured on the IGN orthophoto:
  * the cadastre walls mapped in OSM are 4 m off, so the BD TOPO footprint is
  * used. The ground of the property stands 2 m above the lane; a gravel lane
- * climbs between white retaining walls from the road to the gravel court.
- * The hedge along the road runs up to that lane; a hedge runs from the house
- * corner to the roadside hedge on the white line shown by the owner.
+ * climbs from the road to the gravel court; a short white wall stands at its
+ * mouth, past the letterbox. The hedge along the road runs up to that lane; a
+ * hedge runs from the house corner to the roadside hedge, parallel to the
+ * house's left gable wall, on the white line shown by the owner.
  */
 const SITE_19: RealSite = {
   origin: [49.47712, -1.52265],
@@ -226,13 +227,14 @@ const SITE_19: RealSite = {
       thickness: 1.15,
       color: [0.15, 0.27, 0.12],
     },
-    // From the house to the roadside hedge, on the owner's white line.
+    // From the house to the roadside hedge, on the owner's white line, parallel
+    // to the house's left gable wall.
     {
       pts: [
         [-4.3, 3.5],
-        [-3.6, 9.5],
-        [-2.3, 16.0],
-        [-1.7, 20.5],
+        [-1.35, 8.24],
+        [1.6, 12.98],
+        [4.55, 17.72],
       ],
       height: 1.5,
       thickness: 0.95,
@@ -264,24 +266,12 @@ const SITE_19: RealSite = {
     },
   ],
   walls: [
-    // White retaining wall of the lane and the court.
+    // White retaining wall at the entrance, just past the letterbox.
     {
       pts: [
         [22.9, 6.4],
         [22.2, 5.3],
-        [21.3, 4.4],
-        [20.2, 3.8],
-        [19.0, 3.5],
-        [17.6, 3.4],
-        [16.6, 3.3],
-        [16.25, 2.7],
-        [16.2, 0.0],
-        [16.2, -2.4],
-        [16.5, -3.3],
-        [17.4, -4.1],
-        [18.6, -4.9],
-        [19.8, -5.8],
-        [20.8, -6.6],
+        [21.4, 4.5],
       ],
       height: 0.75,
       thickness: 0.24,
