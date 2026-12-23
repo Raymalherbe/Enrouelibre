@@ -115,12 +115,200 @@ interface RealHouse {
   garages: number;
   /** Painted shutters: this house has none. */
   shutters: boolean;
-  /**
-   * Front garden from the photo: depth of the gravel court to the lane, and
-   * the heights of the low stone wall and of the hedge behind it, in metres.
-   */
-  garden?: { depth: number; wall: number; hedge: number };
+  /** The house site as measured on the IGN orthophoto and the owner's photos. */
+  site?: RealSite;
 }
+
+/**
+ * A house site in plan metres: x east, y north, from `origin` (lat, lon).
+ * The lane is the zero for heights; the pad, the court and the garden are `lift`
+ * metres above it and climb from the road edge over `ramp` metres.
+ */
+interface RealSite {
+  origin: [number, number];
+  /** Real walls of the house (BD TOPO footprint), counter-clockwise. */
+  footprint: [number, number][];
+  lift: number;
+  ramp: number;
+  skirt: number;
+  /** Outline of the raised ground. */
+  pad: [number, number][];
+  /** Gravel court, entrance lane: fill, tone spread and height over the pad. */
+  surfaces: Array<{ ring: [number, number][]; color: RGB; tone: number; y: number }>;
+  hedges: Array<{ pts: [number, number][]; height: number; thickness: number; color: RGB }>;
+  walls: Array<{ pts: [number, number][]; height: number; thickness: number; color: RGB }>;
+  trees: Array<{ x: number; y: number; scale: number; conifer?: boolean }>;
+  props: Array<{ x: number; y: number; w: number; d: number; h: number; angle: number; color: RGB; bottom?: number }>;
+}
+
+/**
+ * 19 route de Négreville, Le Poiré (Morville), measured on the IGN orthophoto:
+ * the cadastre walls mapped in OSM are 4 m off, so the BD TOPO footprint is
+ * used. The ground of the property stands 2 m above the lane; a gravel lane
+ * climbs between white retaining walls from the road to the gravel court.
+ * The hedge along the road runs up to that lane; a hedge runs from the house
+ * corner to the roadside hedge on the white line shown by the owner.
+ */
+const SITE_19: RealSite = {
+  origin: [49.47712, -1.52265],
+  footprint: [
+    [-4.2, 3.3],
+    [9.3, -4.6],
+    [4.9, -12.4],
+    [-9.0, -4.6],
+  ],
+  lift: 2.0,
+  ramp: 7.5,
+  skirt: 10,
+  pad: [
+    [-1.7, 20.5],
+    [21.5, 7.3],
+    [22.9, 6.4],
+    [26.6, 3.9],
+    [21.5, -7.4],
+    [10.5, -14.2],
+    [-10.0, -10.5],
+    [-16.4, 3.8],
+    [-5.6, 12.2],
+  ],
+  surfaces: [
+    // Gravel court in front of the house, down to the garage side.
+    {
+      ring: [
+        [-4.4, 3.35],
+        [16.35, 3.3],
+        [16.2, -2.5],
+        [16.9, -3.6],
+        [16.0, -4.9],
+        [13.0, -8.0],
+        [10.2, -8.6],
+        [9.3, -4.6],
+      ],
+      color: [0.58, 0.44, 0.39],
+      tone: 0.12,
+      y: 0.14,
+    },
+    // Pale gravel lane from the road to the court.
+    {
+      ring: [
+        [22.9, 6.75],
+        [26.75, 4.15],
+        [24.6, 0.2],
+        [22.4, -3.2],
+        [20.8, -6.4],
+        [19.5, -5.8],
+        [18.0, -4.7],
+        [16.5, -3.5],
+        [16.2, -2.6],
+        [16.25, 2.7],
+        [16.6, 3.3],
+        [17.6, 3.4],
+        [19.0, 3.5],
+        [20.2, 3.8],
+        [21.3, 4.4],
+        [22.2, 5.3],
+      ],
+      color: [0.66, 0.63, 0.58],
+      tone: 0.1,
+      y: 0.14,
+    },
+  ],
+  hedges: [
+    // Along the road, from the junction to the lane on the right.
+    {
+      pts: [
+        [-1.7, 20.5],
+        [2.1, 19.4],
+        [10.0, 14.0],
+        [20.6, 6.4],
+      ],
+      height: 1.55,
+      thickness: 1.15,
+      color: [0.15, 0.27, 0.12],
+    },
+    // From the house to the roadside hedge, on the owner's white line.
+    {
+      pts: [
+        [-4.3, 3.5],
+        [-3.6, 9.5],
+        [-2.3, 16.0],
+        [-1.7, 20.5],
+      ],
+      height: 1.5,
+      thickness: 0.95,
+      color: [0.17, 0.29, 0.13],
+    },
+    // Field boundary on the west side.
+    {
+      pts: [
+        [-1.7, 20.5],
+        [-5.6, 12.2],
+        [-10.5, 7.5],
+        [-16.4, 3.8],
+      ],
+      height: 1.7,
+      thickness: 1.2,
+      color: [0.14, 0.25, 0.11],
+    },
+    // Dark hedge on the left of the lane, along the diagonal wall.
+    {
+      pts: [
+        [16.7, -4.4],
+        [18.3, -5.3],
+        [19.9, -6.3],
+        [21.0, -7.2],
+      ],
+      height: 1.55,
+      thickness: 1.3,
+      color: [0.13, 0.22, 0.11],
+    },
+  ],
+  walls: [
+    // White retaining wall of the lane and the court.
+    {
+      pts: [
+        [22.9, 6.4],
+        [22.2, 5.3],
+        [21.3, 4.4],
+        [20.2, 3.8],
+        [19.0, 3.5],
+        [17.6, 3.4],
+        [16.6, 3.3],
+        [16.25, 2.7],
+        [16.2, 0.0],
+        [16.2, -2.4],
+        [16.5, -3.3],
+        [17.4, -4.1],
+        [18.6, -4.9],
+        [19.8, -5.8],
+        [20.8, -6.6],
+      ],
+      height: 0.75,
+      thickness: 0.24,
+      color: [0.9, 0.89, 0.85],
+    },
+    // Low dark wall along the right of the court.
+    {
+      pts: [
+        [-1.2, 3.75],
+        [5.0, 3.55],
+        [11.0, 3.4],
+        [16.3, 3.3],
+      ],
+      height: 0.45,
+      thickness: 0.32,
+      color: [0.22, 0.23, 0.22],
+    },
+  ],
+  trees: [],
+  props: [
+    // The letterbox at the entrance: a green box on a post.
+    { x: 23.3, y: 5.3, w: 0.09, d: 0.09, h: 0.95, angle: 0.9, color: [0.3, 0.27, 0.24] },
+    { x: 23.3, y: 5.3, w: 0.36, d: 0.28, h: 0.3, angle: 0.9, color: [0.17, 0.36, 0.25], bottom: 0.95 },
+    // The wooden gate on the left of the entrance.
+    { x: 26.4, y: 2.4, w: 0.07, d: 1.9, h: 1.25, angle: -1.11, color: [0.45, 0.33, 0.2] },
+  ],
+};
 
 /**
  * Houses whose owner gave the real colours and openings. The key is the OSM
@@ -131,7 +319,7 @@ const REAL_HOUSES = new Map<number, RealHouse>([
     // 19 route de Négreville, Le Poiré (Morville): a long single-storey
     // farmhouse, white render, slate roof. The lane wall carries the garage
     // door at the end of the house, then a French window, the front door and
-    // a window.
+    // windows.
     338180194,
     {
       height: 3.1,
@@ -139,7 +327,7 @@ const REAL_HOUSES = new Map<number, RealHouse>([
       roof: [0.23, 0.25, 0.28],
       garages: 1,
       shutters: false,
-      garden: { depth: 9.6, wall: 0.7, hedge: 1.25 },
+      site: SITE_19,
     },
   ],
 ]);
@@ -184,8 +372,36 @@ interface CellData {
   barriers: BarrierItem[];
   /** Priority signs, street lamps, gates and point barriers. */
   furniture: FurnitureItem[];
-  /** Gravel courts of houses checked on the spot, as flat quads. */
-  yards: WorldPoint[][];
+  /** Gravel courts and raised ground of houses checked on the spot. */
+  yards: YardItem[];
+  /** Small solid objects: bins, gates. */
+  props: PropItem[];
+}
+
+interface YardItem {
+  ring: WorldPoint[];
+  /** Fill colour; grey gravel when left out. */
+  color?: RGB;
+  /** Tone spread as a share of the colour. */
+  tone?: number;
+  /** Height above the ground, in metres. */
+  y?: number;
+  /** Extra height over the terrain: raised ground and its ramp. */
+  raise?: (x: number, z: number) => number;
+  /** Grid margin outside the outline, where the raised ground blends down. */
+  reach?: number;
+}
+
+interface PropItem {
+  x: number;
+  z: number;
+  w: number;
+  d: number;
+  h: number;
+  /** Plan angle from east towards north, in radians. */
+  angle: number;
+  color: RGB;
+  bottom: number;
 }
 
 interface Cell {
@@ -558,6 +774,8 @@ export class DetailLayer {
   private proj: LocalProjection | null = null;
   /** Cells that received at least one hedge read from the orthophoto. */
   private photoCells = new Set<string>();
+  /** Raised site of a house checked on the spot: its real footprint and lift. */
+  private site: BuiltSite | null = null;
 
   private buildingMaterial = createBuildingMaterial();
   private signMaterials: Record<SignKind, THREE.MeshStandardMaterial>;
@@ -834,6 +1052,7 @@ export class DetailLayer {
           barriers: [],
           furniture: [],
           yards: [],
+          props: [],
         };
         this.data.set(key, d);
       }
@@ -850,6 +1069,16 @@ export class DetailLayer {
     // the buildings are bucketed.
     this.roads = world.roads;
     this.proj = proj;
+    if (!incremental) this.site = null;
+    if (!this.site) {
+      for (const way of world.buildings) {
+        const site = REAL_HOUSES.get(way.id)?.site;
+        if (site) {
+          this.site = buildRealSite(site, proj, roads);
+          break;
+        }
+      }
+    }
     // Coarse grid of building centres: a street-name plate only stands where
     // houses line the street, not along a bare country road.
     const builtCells = new Set<string>();
@@ -865,8 +1094,13 @@ export class DetailLayer {
       // drawn over the axis) would stand in the lane: push its corners back
       // behind a pavement, and drop the footprint when it still spans the road.
       // The pavement also keeps signs, traffic lights and street-name plates
-      // in front of the walls.
-      const safe = clampToRoadside(ring, roads, BUILDING_SETBACK);
+      // in front of the walls. A house checked on the spot uses its real walls.
+      const real = REAL_HOUSES.get(way.id);
+      const safe = clampToRoadside(
+        real?.site && this.site ? this.site.ring : ring,
+        roads,
+        BUILDING_SETBACK,
+      );
 
       let cx = 0;
       let cz = 0;
@@ -896,10 +1130,9 @@ export class DetailLayer {
       // storeys and a tower, never a cottage with a cross.
       if (worship) height = Math.min(45, Math.max(height, 10 + seed * 4));
 
-      const real = REAL_HOUSES.get(way.id);
       if (real) {
         height = real.height;
-        this.addRealGarden(safe, real, roads);
+        this.addRealGarden(real);
       }
       const wall = real?.wall ?? WALL_COLORS[Math.floor(seed * WALL_COLORS.length) % WALL_COLORS.length];
       const roof =
@@ -1355,6 +1588,7 @@ export class DetailLayer {
         barriers: [],
         furniture: [],
         yards: [],
+        props: [],
       };
       this.data.set(key, data);
     }
@@ -1599,7 +1833,7 @@ export class DetailLayer {
       { x: px, z: pz },
       lod.radius,
       lod.spacing,
-      (x, z) => this.hf.groundAt(x, z),
+      (x, z) => this.groundAt(x, z),
       lod.maxClumps,
       Math.round(lod.maxClumps / 3),
     );
@@ -1743,6 +1977,7 @@ export class DetailLayer {
     const boxes: BuildingBox[] = [];
 
     this.addYards(builder, data.yards);
+    this.addProps(builder, data.props);
     this.addBuildings(builder, data.buildings, boxes);
     await yieldToPage();
     this.addWater(water, data.waters, data.rivers);
@@ -1816,7 +2051,7 @@ export class DetailLayer {
       const heights: number[] = [];
       let missing = false;
       for (const p of ring) {
-        const h = this.hf.groundAt(p.x, p.z);
+        const h = this.groundAt(p.x, p.z);
         if (h === null) {
           missing = true;
           break;
@@ -2219,7 +2454,7 @@ export class DetailLayer {
     const dirZ = (q.z - p.z) / door.length;
     const cx = p.x + dirX * door.center;
     const cz = p.z + dirZ * door.center;
-    const ground = this.hf.groundAt(cx, cz);
+    const ground = this.groundAt(cx, cz);
     const sill = ground === null ? base + 0.02 : Math.max(base + 0.02, ground);
     // The garage stands at the end of the house. The wall may run either way,
     // so `at` turns a distance from the east end into a place on it.
@@ -2258,18 +2493,22 @@ export class DetailLayer {
       const wdz = (wq.z - wp.z) / wlen;
       const wcx = wp.x + wdx * (wlen / 2);
       const wcz = wp.z + wdz * (wlen / 2);
-      const g = this.hf.groundAt(wcx, wcz);
+      const g = this.groundAt(wcx, wcz);
       const gy = g === null ? base + 0.02 : Math.max(base + 0.02, g);
       drawGarage(
         (d, y, w, h, off, c) => this.facadeQuad(builder, wp.x, wp.z, wdx, wdz, d, y, w, h, off, c),
         wlen / 2,
         gy,
       );
+    } else {
+      // A plain rectangular house keeps its garage door on the lane wall, at
+      // the east end, as on the photo.
+      drawGarage((d, y, w, h, off, c) => put(d, y, w, h, off, c), 1.9, sill);
     }
 
     // French window: two glass leaves from the threshold to the lintel, right
     // at the lane end of the wall.
-    const fc = 1.9;
+    const fc = wing >= 0 ? 1.9 : 4.75;
     const fw = 2.0;
     const fh = 2.15;
     put(fc, sill - 0.02, fw + 0.24, fh + 0.14, 0.03, TRIM);
@@ -2280,7 +2519,7 @@ export class DetailLayer {
 
     // Front door: a painted timber leaf, a stone surround and a step. It
     // stands further right than on the first pass, as the owner asked.
-    const dc = 5.05;
+    const dc = wing >= 0 ? 5.05 : 6.95;
     const dw = 1.0;
     const dh = 2.12;
     const timber: RGB = [0.24, 0.3, 0.28];
@@ -2315,7 +2554,7 @@ export class DetailLayer {
 
     // Two windows side by side at the far end of the wall, bigger than the
     // first pass, set a little lower and further apart, as on the photo.
-    for (const wc of [8.5, 11.0]) {
+    for (const wc of wing >= 0 ? [8.5, 11.0] : [10.3, 13.1]) {
       const ww = 1.35;
       const wh = 1.3;
       const wy = sill + 0.8;
@@ -2346,7 +2585,7 @@ export class DetailLayer {
     const height = 2.12;
     // The wall starts half a metre under the lowest corner; the leaf stands on
     // the ground at its own threshold instead.
-    const ground = this.hf.groundAt(cx, cz);
+    const ground = this.groundAt(cx, cz);
     const sill = ground === null ? base + 0.02 : Math.max(base + 0.02, ground);
 
     // Stone step: slab top and front face.
@@ -2446,7 +2685,7 @@ export class DetailLayer {
       const q = ring[(door.wall + 1) % ring.length];
       const dirX = (q.x - p.x) / door.length;
       const dirZ = (q.z - p.z) / door.length;
-      const ground = this.hf.groundAt(p.x + dirX * door.center, p.z + dirZ * door.center);
+      const ground = this.groundAt(p.x + dirX * door.center, p.z + dirZ * door.center);
       const sill2 = ground === null ? base : Math.max(base, ground);
       this.facadeQuad(builder, p.x, p.z, dirX, dirZ, door.center, sill2 - 0.05, 3.0, 4.0, 0.04, stone);
       this.facadeQuad(builder, p.x, p.z, dirX, dirZ, door.center, sill2, 2.4, 3.4, 0.07, glass, 3);
@@ -2582,190 +2821,166 @@ export class DetailLayer {
   }
 
   /**
-   * Front garden of a house checked on the spot: a gravel court between the
-   * façade and the lane, a low stone wall on the kerb side and a hedge just
-   * behind it, both opened in front of the garage doors.
+   * Front garden of a house checked on the spot: the raised ground, the gravel
+   * court, the lane that climbs from the road between its white walls, the
+   * hedges, trees and small props, all from the site plan.
    */
-  private addRealGarden(ring: WorldPoint[], real: RealHouse, roads: RoadIndex): void {
-    const garden = real.garden;
-    if (!garden) return;
-    const ccw = ensureCCW(ring);
-    const door = realDoorOf(ccw, roads);
-    if (!door) return;
-
-    const p = ccw[door.wall];
-    const q = ccw[(door.wall + 1) % ccw.length];
-    const dirX = (q.x - p.x) / door.length;
-    const dirZ = (q.z - p.z) / door.length;
-    let cx = 0;
-    let cz = 0;
-    for (const v of ccw) {
-      cx += v.x;
-      cz += v.z;
-    }
-    cx /= ccw.length;
-    cz /= ccw.length;
-    // Normal that points away from the house: the court and its wall stand on
-    // the lane side whatever the ring winding.
-    let nx = dirZ;
-    let nz = -dirX;
-    if ((p.x + q.x - 2 * cx) * nx + (p.z + q.z - 2 * cz) * nz < 0) {
-      nx = -nx;
-      nz = -nz;
-    }
-
-    const along = (d: number, o: number): WorldPoint => ({
-      x: p.x + dirX * d + nx * o,
-      z: p.z + dirZ * d + nz * o,
-    });
-    const side = 1.1;
-    // Gravel on the garage side, at the east end of the house, plus a band in
-    // front of the house; the rest of the square is lawn.
-    const gravelFrom = door.length - 0.8;
-    const gravelTo = door.length + 4.2;
-    const band = 3.0;
-    const yards: WorldPoint[][] = [
-      // The bay at the garage, from the house to the road.
-      [
-        along(gravelFrom, 0),
-        along(gravelTo, 0),
-        along(gravelTo, garden.depth),
-        along(gravelFrom, garden.depth),
-      ],
-      // The band in front of the house, up to the bay.
-      [along(-side, 0), along(gravelFrom, 0), along(gravelFrom, band), along(-side, band)],
-    ];
-    for (const yard of yards) {
-      const mid = {
-        x: (yard[0].x + yard[2].x) / 2,
-        z: (yard[0].z + yard[2].z) / 2,
-      };
-      this.cellData(`${Math.floor(mid.x / CELL)},${Math.floor(mid.z / CELL)}`).yards.push(yard);
-    }
-
-    const hedge: BarrierStyle = {
-      kind: 'hedge',
-      height: garden.hedge,
-      thickness: 0.95,
-      color: [0.15, 0.27, 0.12],
+  private addRealGarden(real: RealHouse): void {
+    const site = real.site;
+    const built = this.site;
+    if (!site || !built || !this.proj) return;
+    const at = built.at;
+    const cell = (p: WorldPoint): CellData => this.cellData(`${Math.floor(p.x / CELL)},${Math.floor(p.z / CELL)}`);
+    const pouring = (pts: WorldPoint[], margin = 0): CellData[] => {
+      let minX = Infinity;
+      let maxX = -Infinity;
+      let minZ = Infinity;
+      let maxZ = -Infinity;
+      for (const p of pts) {
+        minX = Math.min(minX, p.x);
+        maxX = Math.max(maxX, p.x);
+        minZ = Math.min(minZ, p.z);
+        maxZ = Math.max(maxZ, p.z);
+      }
+      const keys = new Set<string>();
+      for (let cx = Math.floor((minX - margin) / CELL); cx <= Math.floor((maxX + margin) / CELL); cx++) {
+        for (let cz = Math.floor((minZ - margin) / CELL); cz <= Math.floor((maxZ + margin) / CELL); cz++) {
+          keys.add(`${cx},${cz}`);
+        }
+      }
+      return [...keys].map((k) => this.cellData(k));
     };
+
+    // The raised lawn of the property: the ground climbs up from the lane.
+    const pad = site.pad.map(at);
+    for (const c of pouring(pad, site.skirt)) {
+      c.yards.push({
+        ring: pad,
+        color: [0.33, 0.44, 0.2],
+        tone: 0.07,
+        raise: built.lift,
+        reach: site.skirt,
+        y: 0.04,
+      });
+    }
+    // Gravel court and the entrance lane, on top of the raised ground.
+    for (const s of site.surfaces) {
+      const pts = s.ring.map(at);
+      for (const c of pouring(pts)) {
+        c.yards.push({ ring: pts, color: s.color, tone: s.tone, raise: built.lift, y: s.y });
+      }
+    }
+
     const plant = (pts: WorldPoint[], style: BarrierStyle): void => {
       if (pts.length < 2) return;
-      const m = pts[Math.floor(pts.length / 2)];
-      this.cellData(`${Math.floor(m.x / CELL)},${Math.floor(m.z / CELL)}`).barriers.push({ pts, style });
+      cell(pts[Math.floor(pts.length / 2)]).barriers.push({ pts, style });
     };
-    // The drive stays open in front of the garage door, which stands at the
-    // east end of the wall (see addRealFront: 2.9 m wide, centre 1.75 m in).
-    const gate = door.length + 2.0;
-    const gap = 2.9 / 2 + 0.6;
-    const anchor = along(-side, garden.depth);
-    // One straight hedge in front of the house, aligned with the west wall.
-    plant([along(0, garden.depth - 1.05), along(gate - gap, garden.depth - 1.05)], hedge);
-    // A hedge runs along the east edge of the gravel, on the neighbour side.
-    plant([along(gravelTo + 0.15, 0.3), along(gravelTo + 0.15, garden.depth - 1.05)], hedge);
-    // The long hedge follows the road that leaves the junction on the left of
-    // the house, as on the photo: from the junction to the far houses. It is
-    // taken from the mapped branch way and set on the house side of it, so it
-    // keeps the real bend and stays on the verge.
-    const proj = this.proj;
-    if (!proj) return;
-    const road = roads.nearest(anchor.x, anchor.z);
-    const junction = road ?? anchor;
-    let branch: WorldPoint[] | null = null;
-    let best = 16;
-    for (const way of this.roads) {
-      if (way.tags.highway !== 'service') continue;
-      const pts = way.coords.map((c) => proj.toWorld(c.lon, c.lat));
-      if (pts.length < 2) continue;
-      const near = Math.min(...pts.map((pt) => Math.hypot(pt.x - junction.x, pt.z - junction.z)));
-      if (near < best) {
-        best = near;
-        branch = pts;
-      }
+    for (const h of site.hedges) {
+      plant(h.pts.map(at), {
+        kind: 'hedge',
+        height: h.height,
+        thickness: h.thickness,
+        color: h.color,
+      });
     }
-    if (!branch) return;
-    // Walk from the end at the junction towards the far houses.
-    const d0 = Math.hypot(branch[0].x - junction.x, branch[0].z - junction.z);
-    const d1 = Math.hypot(
-      branch[branch.length - 1].x - junction.x,
-      branch[branch.length - 1].z - junction.z,
-    );
-    const line = d1 < d0 ? branch.slice().reverse() : branch;
-    const offset: WorldPoint[] = [];
-    for (let i = 0; i < line.length; i++) {
-      const a = line[Math.max(0, i - 1)];
-      const b = line[Math.min(line.length - 1, i + 1)];
-      const len = Math.hypot(b.x - a.x, b.z - a.z) || 1;
-      let nx = (b.z - a.z) / len;
-      let nz = -(b.x - a.x) / len;
-      if ((cx - line[i].x) * nx + (cz - line[i].z) * nz < 0) {
-        nx = -nx;
-        nz = -nz;
-      }
-      const half = roads.nearest(line[i].x, line[i].z)?.half ?? 2;
-      const off = roadOffset(half);
-      offset.push({ x: line[i].x + nx * off, z: line[i].z + nz * off });
+    for (const w of site.walls) {
+      plant(w.pts.map(at), {
+        kind: 'wall',
+        height: w.height,
+        thickness: w.thickness,
+        color: w.color,
+      });
     }
-    // The long hedge runs along the left path. Its first point off the blacktop
-    // is the corner where the other hedges meet.
-    const clamped = clampToRoadside(resamplePolyline(offset, 1.6), roads, 1.5);
-    const onBlacktop = (pt: WorldPoint): boolean => {
-      const hit = roads.nearest(pt.x, pt.z);
-      return hit !== null && hit.dist < hit.half + ROAD_EDGE - 0.02;
-    };
-    let first = clamped.findIndex((pt) => !onBlacktop(pt));
-    if (first < 0) first = clamped.length - 1;
-    // The house hedge continues the façade line to the west, straight, until
-    // it meets the great hedge of the left path, like the white line.
-    const wx = -dirX;
-    const wz = -dirZ;
-    let meet: WorldPoint | null = null;
-    let bestT = Infinity;
-    for (let i = 0; i + 1 < clamped.length; i++) {
-      const a = clamped[i];
-      const b = clamped[i + 1];
-      const ex = b.x - a.x;
-      const ez = b.z - a.z;
-      const den = wx * ez - wz * ex;
-      if (Math.abs(den) < 1e-6) continue;
-      const t = ((a.x - p.x) * ez - (a.z - p.z) * ex) / den;
-      const s = ((a.x - p.x) * wz - (a.z - p.z) * wx) / den;
-      if (t > 0 && s >= 0 && s <= 1 && t < bestT) {
-        bestT = t;
-        meet = { x: p.x + wx * t, z: p.z + wz * t };
-      }
+    for (const t of site.trees) {
+      const p = at([t.x, t.y]);
+      cell(p).trees.push({ x: p.x, z: p.z, scale: t.scale, conifer: t.conifer ?? false });
     }
-    if (meet) plant([p, meet], hedge);
-    for (const piece of cutAtRoadCrossings(clamped.slice(first), roads)) {
-      plant(piece, hedge);
+    for (const pr of site.props) {
+      const p = at([pr.x, pr.y]);
+      cell(p).props.push({
+        x: p.x,
+        z: p.z,
+        w: pr.w,
+        d: pr.d,
+        h: pr.h,
+        angle: pr.angle,
+        color: pr.color,
+        bottom: pr.bottom ?? 0,
+      });
     }
   }
 
-  /** Gravel court: a fine grid of triangles that follows the terrain. */
-  private addYards(builder: Builder, yards: WorldPoint[][]): void {
-    for (const ring of yards) {
-      if (ring.length < 4) continue;
-      const [a, b, , d] = ring;
-      const ux = b.x - a.x;
-      const uz = b.z - a.z;
-      const vx = d.x - a.x;
-      const vz = d.z - a.z;
-      const across = Math.max(1, Math.ceil(Math.hypot(ux, uz) / 1.2));
-      const depth = Math.max(1, Math.ceil(Math.hypot(vx, vz) / 1.2));
-      const uLen = Math.hypot(ux, uz) || 1;
-      const vLen = Math.hypot(vx, vz) || 1;
+  /**
+   * Gravel court, lane and raised ground: a fine grid of triangles that follows
+   * the terrain, lifted where the site plan raises it above the lane.
+   */
+  private addYards(builder: Builder, yards: YardItem[]): void {
+    for (const item of yards) {
+      const ring = item.ring;
+      if (ring.length < 3) continue;
+      let minX = Infinity;
+      let maxX = -Infinity;
+      let minZ = Infinity;
+      let maxZ = -Infinity;
+      for (const p of ring) {
+        minX = Math.min(minX, p.x);
+        maxX = Math.max(maxX, p.x);
+        minZ = Math.min(minZ, p.z);
+        maxZ = Math.max(maxZ, p.z);
+      }
+      const raise = item.raise;
+      const reach = raise ? (item.reach ?? 0) : 0;
+      const base = item.color ?? [0.56, 0.41, 0.37];
+      const spread = item.tone ?? 0.26;
+      const above = item.y ?? 0.08;
+      if (raise && reach === 0) {
+        // Paved surfaces with straight edges: triangulate the outline itself,
+        // so no grid squares stick out along a diagonal border.
+        const dense: WorldPoint[] = [];
+        for (let i = 0; i < ring.length; i++) {
+          const a = ring[i];
+          const b = ring[(i + 1) % ring.length];
+          const n = Math.max(1, Math.ceil(Math.hypot(b.x - a.x, b.z - a.z) / 1.2));
+          for (let k = 0; k < n; k++) {
+            dense.push({ x: a.x + ((b.x - a.x) * k) / n, z: a.z + ((b.z - a.z) * k) / n });
+          }
+        }
+        const verts = dense.map((p) => {
+          const h = this.hf.groundAt(p.x, p.z);
+          return h === null ? null : new THREE.Vector3(p.x, h + above + raise(p.x, p.z), p.z);
+        });
+        if (verts.some((v) => !v)) continue;
+        const uvOf = (p: THREE.Vector3): [number, number] => [(p.x - minX) / 1.2, (p.z - minZ) / 1.2];
+        const faces = THREE.ShapeUtils.triangulateShape(
+          dense.map((p) => new THREE.Vector2(p.x, -p.z)),
+          [],
+        );
+        for (const [i0, i1, i2] of faces) {
+          const p0 = verts[i0] as THREE.Vector3;
+          const p1 = verts[i1] as THREE.Vector3;
+          const p2 = verts[i2] as THREE.Vector3;
+          const mx = (p0.x + p1.x + p2.x) / 3;
+          const mz = (p0.z + p1.z + p2.z) / 3;
+          const tone = 1 - spread / 2 + hash(mx, mz, 41) * spread;
+          const color: RGB = [base[0] * tone, base[1] * tone, base[2] * tone];
+          builder.tri(p0, p1, p2, [uvOf(p0), uvOf(p1), uvOf(p2)], color, 6, true);
+        }
+        continue;
+      }
+      const step = raise ? 1.1 : 1.2;
+      const spanX = maxX - minX + reach * 2;
+      const spanZ = maxZ - minZ + reach * 2;
+      const across = Math.max(1, Math.ceil(spanX / step));
+      const depth = Math.max(1, Math.ceil(spanZ / step));
+      const x0 = minX - reach;
+      const z0 = minZ - reach;
       const at = (i: number, j: number): THREE.Vector3 | null => {
-        const u = i / across;
-        const v = j / depth;
-        const x = a.x + ux * u + vx * v;
-        const z = a.z + uz * u + vz * v;
+        const x = x0 + (spanX * i) / across;
+        const z = z0 + (spanZ * j) / depth;
         const h = this.hf.groundAt(x, z);
-        return h === null ? null : new THREE.Vector3(x, h + 0.08, z);
+        return h === null ? null : new THREE.Vector3(x, h + above + (raise ? raise(x, z) : 0), z);
       };
-      const uv = (p: THREE.Vector3): [number, number] => [
-        ((p.x - a.x) * ux + (p.z - a.z) * uz) / uLen,
-        ((p.x - a.x) * vx + (p.z - a.z) * vz) / vLen,
-      ];
+      const uv = (p: THREE.Vector3): [number, number] => [(p.x - x0) / 1.2, (p.z - z0) / 1.2];
       for (let i = 0; i < across; i++) {
         for (let j = 0; j < depth; j++) {
           const p00 = at(i, j);
@@ -2773,13 +2988,62 @@ export class DetailLayer {
           const p11 = at(i + 1, j + 1);
           const p01 = at(i, j + 1);
           if (!p00 || !p10 || !p11 || !p01) continue;
-          const tone = 0.86 + hash(p00.x, p00.z, 41) * 0.26;
-          const color: RGB = [0.56 * tone, 0.41 * tone, 0.37 * tone];
+          const mx = (p00.x + p11.x) / 2;
+          const mz = (p00.z + p11.z) / 2;
+          const show =
+            raise && reach > 0 ? raise(mx, mz) > 0.004 : pointInRing(ring, mx, mz);
+          if (!show) continue;
+          const tone = 1 - spread / 2 + hash(mx, mz, 41) * spread;
+          const color: RGB = [base[0] * tone, base[1] * tone, base[2] * tone];
           builder.tri(p00, p10, p11, [uv(p00), uv(p10), uv(p11)], color, 6, true);
           builder.tri(p00, p11, p01, [uv(p00), uv(p11), uv(p01)], color, 6, true);
         }
       }
     }
+  }
+
+  /** Small solid objects of a real site: the letterbox, a gate. */
+  private addProps(builder: Builder, props: PropItem[]): void {
+    for (const it of props) {
+      const ground = this.groundAt(it.x, it.z);
+      if (ground === null) continue;
+      const y0 = ground + it.bottom;
+      const y1 = y0 + it.h;
+      const ca = Math.cos(it.angle);
+      const sa = Math.sin(it.angle);
+      // Plan axes: w along (cos, sin), d across; world z is south (-plan y).
+      const corner = (a: number, b: number): [number, number] => [
+        it.x + ca * a - sa * b,
+        it.z - (sa * a + ca * b),
+      ];
+      const hw = it.w / 2;
+      const hd = it.d / 2;
+      const c = [corner(-hw, -hd), corner(hw, -hd), corner(hw, hd), corner(-hw, hd)];
+      const v = (k: number, y: number): THREE.Vector3 => new THREE.Vector3(c[k][0], y, c[k][1]);
+      const uv: [number, number][] = [
+        [0, 0],
+        [1, 0],
+        [1, 1],
+        [0, 1],
+      ];
+      const face = (a: number, b: number): void => {
+        builder.quad(v(a, y0), v(b, y0), v(b, y1), v(a, y1), uv, it.color, 0);
+        // Both sides, so a box never shows a missing face from any heading.
+        builder.quad(v(b, y0), v(a, y0), v(a, y1), v(b, y1), uv, it.color, 0);
+      };
+      face(0, 1);
+      face(1, 2);
+      face(2, 3);
+      face(3, 0);
+      builder.quad(v(0, y1), v(1, y1), v(2, y1), v(3, y1), uv, it.color, 0, true);
+    }
+  }
+
+  /** Ground height with the raised site of a house checked on the spot. */
+  private groundAt(x: number, z: number): number | null {
+    const h = this.hf.groundAt(x, z);
+    if (h === null) return null;
+    return this.site ? h + this.site.lift(x, z) : h;
   }
 
   private addBarriers(
@@ -2793,7 +3057,7 @@ export class DetailLayer {
     const wallPositions: number[] = [];
     const wallColors: number[] = [];
     for (const item of items) {
-      const mesh = wallGeometry(item.pts, item.style, (x, z) => this.hf.groundAt(x, z));
+      const mesh = wallGeometry(item.pts, item.style, (x, z) => this.groundAt(x, z));
       const hedge = item.style.kind === 'hedge';
       const positions = hedge ? hedgePositions : wallPositions;
       const colors = hedge ? hedgeColors : wallColors;
@@ -2831,7 +3095,7 @@ export class DetailLayer {
     geometries: THREE.BufferGeometry[],
   ): void {
     if (items.length === 0) return;
-    const groundAt = (x: number, z: number) => this.hf.groundAt(x, z);
+    const groundAt = (x: number, z: number) => this.groundAt(x, z);
     const solid = furnitureGeometry(items, groundAt);
     if (solid.positions.length > 0) {
       const geometry = new THREE.BufferGeometry();
@@ -3012,7 +3276,7 @@ export class DetailLayer {
     const hedgerow: Array<{ item: TreeItem; y: number }> = [];
     const conifer: Array<{ item: TreeItem; y: number }> = [];
     for (const t of trees) {
-      const h = this.hf.groundAt(t.x, t.z);
+      const h = this.groundAt(t.x, t.z);
       if (h === null) continue;
       if (t.hedgerow) hedgerow.push({ item: t, y: h });
       else (t.conifer ? conifer : broadleaf).push({ item: t, y: h });
@@ -3100,7 +3364,7 @@ export class DetailLayer {
     const colour = new THREE.Color();
     let placed = 0;
     for (const rock of rocks) {
-      const h = this.hf.groundAt(rock.x, rock.z);
+      const h = this.groundAt(rock.x, rock.z);
       if (h === null) continue;
       const s = rock.scale;
       const yaw = hash(rock.x, rock.z, 97) * Math.PI * 2;
@@ -3645,3 +3909,76 @@ function ensureCCW(ring: WorldPoint[]): WorldPoint[] {
   return area >= 0 ? ring : [...ring].reverse();
 }
 
+
+/** True when a point lies inside a ring of world points (even-odd rule). */
+function pointInRing(ring: WorldPoint[], x: number, z: number): boolean {
+  let inside = false;
+  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+    const a = ring[i];
+    const b = ring[j];
+    if (a.z > z !== b.z > z && x < ((b.x - a.x) * (z - a.z)) / (b.z - a.z) + a.x) {
+      inside = !inside;
+    }
+  }
+  return inside;
+}
+
+/** Distance from a point to the nearest edge of a ring. */
+function ringDistance(ring: WorldPoint[], x: number, z: number): number {
+  let best = Infinity;
+  for (let i = 0; i < ring.length; i++) {
+    const a = ring[i];
+    const b = ring[(i + 1) % ring.length];
+    const vx = b.x - a.x;
+    const vz = b.z - a.z;
+    const len2 = vx * vx + vz * vz || 1;
+    const t = Math.max(0, Math.min(1, ((x - a.x) * vx + (z - a.z) * vz) / len2));
+    best = Math.min(best, Math.hypot(x - a.x - vx * t, z - a.z - vz * t));
+  }
+  return best;
+}
+
+interface BuiltSite {
+  /** The real walls of the house, in world metres. */
+  ring: WorldPoint[];
+  /** Plan point (metres east and north from the site origin) to world. */
+  at(p: [number, number]): WorldPoint;
+  /** Height of the raised ground over the terrain at a world point. */
+  lift(x: number, z: number): number;
+}
+
+/**
+ * Build a site plan in world metres. The ground of the property climbs from
+ * the lane over `ramp` metres and stands `lift` metres above it; the far side
+ * of the lane stays flat, and the raised ground blends into the field around
+ * the pad over `skirt` metres.
+ */
+function buildRealSite(site: RealSite, proj: LocalProjection, roads: RoadIndex): BuiltSite {
+  const [lat0, lon0] = site.origin;
+  const kx = 111320 * Math.cos((lat0 * Math.PI) / 180);
+  const at = (p: [number, number]): WorldPoint =>
+    proj.toWorld(lon0 + p[0] / kx, lat0 + p[1] / 110540);
+  const ring = site.footprint.map(at);
+  const pad = site.pad.map(at);
+  let cx = 0;
+  let cz = 0;
+  for (const p of ring) {
+    cx += p.x;
+    cz += p.z;
+  }
+  cx /= ring.length;
+  cz /= ring.length;
+  const lift = (x: number, z: number): number => {
+    const hit = roads.nearest(x, z);
+    if (!hit) return 0;
+    // Only the property side of the lane is raised: the far side stays flat.
+    if ((x - hit.x) * (cx - hit.x) + (z - hit.z) * (cz - hit.z) <= 0) return 0;
+    const inland = hit.dist - hit.half - ROAD_EDGE;
+    if (inland <= 0) return 0;
+    const climb = Math.min(1, inland / site.ramp);
+    const out = pointInRing(pad, x, z) ? 0 : ringDistance(pad, x, z);
+    if (out >= site.skirt) return 0;
+    return site.lift * climb * (1 - out / site.skirt);
+  };
+  return { ring, at, lift };
+}
