@@ -8,7 +8,7 @@
 // meshes. Placement is deterministic (a spatial hash, not Math.random), so a
 // rebuild as the rider moves never makes the hedge twinkle.
 
-import { BarrierStyle, barrierTop } from './barriers';
+import { BarrierStyle, RGB, barrierTop } from './barriers';
 import { WorldPoint } from './geo';
 
 export interface HedgePiece {
@@ -28,6 +28,8 @@ export interface LeafClump {
   tiltZ: number;
   /** Index into the green tones of the renderer, dark at the foot to lit on top. */
   tone: number;
+  /** Colour of the clump for a bed shrub that carries its own (`ownClumps`). */
+  rgb?: RGB;
   /** Index of the clump shape the renderer has, so neighbours do not repeat. */
   variant: number;
 }
@@ -132,6 +134,13 @@ export function buildHedgeDetail(
 
   const clip = (value: number, lo: number, hi: number) =>
     value < lo ? lo : value > hi ? hi : value;
+  // A bed shrub tints its clumps with its own colour, dark at the foot and
+  // sunlit on the crown, instead of the renderer's greens.
+  const ownColour = (style: BarrierStyle, tone: number): RGB | undefined => {
+    if (!style.ownClumps) return undefined;
+    const f = 0.62 + tone * 0.11;
+    return [style.color[0] * f, style.color[1] * f, style.color[2] * f];
+  };
 
   for (const { piece } of ordered) {
     const pts = piece.pts;
@@ -244,6 +253,7 @@ export function buildHedgeDetail(
                 });
               }
             }
+            const tone = toneAt(y, ground, height, hs);
             clumps.push({
               x: rowX + nx * side * lateral,
               y,
@@ -254,7 +264,8 @@ export function buildHedgeDetail(
               yaw: hash(x + 1.7 + row, z + 3.4) * Math.PI,
               tiltX: (hash(x + 2.9 + row, z + 5.1) - 0.5) * 0.9,
               tiltZ: (hash(x + 4.4, z + 7.2 + row) - 0.5) * 0.9,
-              tone: toneAt(y, ground, height, hs),
+              tone,
+              rgb: ownColour(style, tone),
               variant: Math.floor(hash(x + 21.7 + row, z + 5.3) * VARIANTS) % VARIANTS,
             });
           }
@@ -283,6 +294,7 @@ export function buildHedgeDetail(
           // The tuft sits a hair above the crest so it hides the flat ridge of
           // the volume between two clusters; the twig below ties it down.
           const y = top + 0.02 + ht * 0.08;
+          const tuftTone = toneAt(y, ground, height, ht);
           clumps.push({
             x: tuftX,
             y,
@@ -293,7 +305,8 @@ export function buildHedgeDetail(
             yaw: ht * Math.PI,
             tiltX: (hash(x + 11.3 + c, z + 1.4) - 0.5) * 0.8,
             tiltZ: (hash(x + 1.6, z + 12.8 + c) - 0.5) * 0.8,
-            tone: toneAt(y, ground, height, ht),
+            tone: tuftTone,
+            rgb: ownColour(style, tuftTone),
             variant: Math.floor(hash(x + 13.7, z + 14.2 + c) * VARIANTS) % VARIANTS,
           });
           // The twig: a thin woody shoot out of the crown, under its leaves.

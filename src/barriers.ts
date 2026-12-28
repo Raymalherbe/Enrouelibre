@@ -29,6 +29,11 @@ export interface BarrierStyle {
    * out on its own, and `false` keeps a hedge clipped everywhere.
    */
   branchy?: boolean;
+  /**
+   * True for a coloured bed shrub or grass clump: its leaf clumps take
+   * `color` instead of the hedge greens (see `hedgedetail.ts`).
+   */
+  ownClumps?: boolean;
   /** Wall thickness (the volume is centred on the OSM line). */
   thickness: number;
   color: RGB;
@@ -628,7 +633,13 @@ function hedgeVolume(
   const half = style.thickness / 2;
   const [cr, cg, cb] = style.color;
 
-  const sections: Array<Array<{ x: number; y: number; z: number; shade: number }>> = [];
+  const paint = (shade: number): RGB => [
+    Math.min(1, cr * shade),
+    Math.min(1, cg * shade),
+    Math.min(1, cb * shade),
+  ];
+  type Section = Array<{ x: number; y: number; z: number; shade: number }>;
+  const sections: Section[] = [];
   for (let i = 0; i < pts.length; i++) {
     const p = pts[i];
     const ground = groundAt(p.x, p.z);
@@ -663,16 +674,38 @@ function hedgeVolume(
     if (a.length === 0 || b.length === 0) continue;
     for (let k = 0; k < a.length - 1; k++) {
       const shade = (a[k].shade + b[k].shade + a[k + 1].shade + b[k + 1].shade) / 4;
-      const color: RGB = [
-        Math.min(1, cr * shade),
-        Math.min(1, cg * shade),
-        Math.min(1, cb * shade),
-      ];
       // Outward winding: the profile runs from one flank over the crown to the
       // other, so (a[k], b[k], b[k + 1], a[k + 1]) faces the road, not the pith.
-      quad(positions, colors, a[k], b[k], b[k + 1], a[k + 1], color);
+      quad(positions, colors, a[k], b[k], b[k + 1], a[k + 1], paint(shade));
     }
   }
+
+  // Close both ends of the open profile, or a short bed shrub shows its hollow
+  // inside: a fan runs from the middle of the end face to each profile edge,
+  // facing out of the volume.
+  const endCap = (s: Section | undefined, start: boolean): void => {
+    if (!s || s.length === 0) return;
+    let cx = 0;
+    let cy = 0;
+    let cz = 0;
+    let tint = 0;
+    for (const q of s) {
+      cx += q.x;
+      cy += q.y;
+      cz += q.z;
+      tint += q.shade;
+    }
+    const center = { x: cx / s.length, y: cy / s.length, z: cz / s.length, shade: tint / s.length };
+    for (let k = 0; k < s.length - 1; k++) {
+      const a = s[k];
+      const b = s[k + 1];
+      const color = paint(((center.shade + a.shade + b.shade) / 3) * 0.82);
+      if (start) tri(positions, colors, center, b, a, color);
+      else tri(positions, colors, center, a, b, color);
+    }
+  };
+  endCap(sections[0], true);
+  endCap(sections[sections.length - 1], false);
 
   return { positions, colors };
 }

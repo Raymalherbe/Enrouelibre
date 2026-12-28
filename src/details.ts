@@ -135,7 +135,13 @@ interface RealSite {
   pad: [number, number][];
   /** Gravel court, entrance lane: fill, tone spread and height over the pad. */
   surfaces: Array<{ ring: [number, number][]; color: RGB; tone: number; y: number }>;
-  hedges: Array<{ pts: [number, number][]; height: number; thickness: number; color: RGB }>;
+  hedges: Array<{
+    pts: [number, number][];
+    height: number;
+    thickness: number;
+    color: RGB;
+    ownClumps?: boolean;
+  }>;
   walls: Array<{ pts: [number, number][]; height: number; thickness: number; color: RGB }>;
   trees: Array<{ x: number; y: number; scale: number; conifer?: boolean }>;
   props: Array<{ x: number; y: number; w: number; d: number; h: number; angle: number; color: RGB; bottom?: number }>;
@@ -145,11 +151,141 @@ interface RealSite {
  * 19 route de Négreville, Le Poiré (Morville), measured on the IGN orthophoto:
  * the cadastre walls mapped in OSM are 4 m off, so the BD TOPO footprint is
  * used. The ground of the property stands 2 m above the lane; a gravel lane
- * climbs from the road to the gravel court; a short white wall stands at its
- * mouth, past the letterbox. The hedge along the road runs up to that lane; a
- * hedge runs from the house corner to the roadside hedge, parallel to the
- * house's left gable wall, on the white line shown by the owner.
+ * climbs from the road to the courtyard; a tall clipped hedge runs right
+ * along the road edge on the property side, with a gap at the entrance. The
+ * rose courtyard ground covers the court and a triangle right of the house:
+ * from the court's top edge up to the line of the old hedge (house corner to
+ * road hedge) on the west, and to a line parallel to the roadside hedge on
+ * the east. The rest of the front stays lawn: the strip between that old
+ * hedge line and the hedge on the green line, and the band along the roadside
+ * hedge down to the lane mouth. That lower hedge leaves the house's left
+ * gable corner and runs back to the west field hedge, on the green line shown
+ * by the owner. On the back gable side of the house a pale gravel yard, the
+ * same gravel as the entrance lane, fills the wedge between the gable wall,
+ * the south edge of the rose court, the lane and the lane-side hedge. That
+ * hedge goes on round the yard along the owner's green line: from its lane
+ * end on to a corner off the pad, then back along the pad's south-west edge
+ * to the back corner of the house. Where that hedge ends, a small green steel
+ * gate closes the yard against the back corner of the house (owner's photo):
+ * a welded-mesh gate between a grey wooden plank wall on each side, with a
+ * wooden upright at the hedge end and a pale concrete post at the house
+ * corner. Two cream stone walls stand at the mouth of the lane, one on
+ * each side: a pillar on each side of the lane opening at the court edge, the
+ * left wall leaving the road-side end of the lane hedge square to that hedge
+ * and running straight to its pillar, the right wall bowing along the lane
+ * edge from its pillar up to just before the roadside hedge.
+ *
+ * Flower beds stand in front of both walls (checked on the owner's photo):
+ * a dark soil bed on the lane side of each wall, planted with sage, grey-blue,
+ * mauve and yellow-green shrubs and, at the left pillar, a tall plum grass.
+ * The green letterbox stands by the roadside hedge at the mouth of the lane.
  */
+const SHRUB_YELLOW: RGB = [0.62, 0.72, 0.24];
+const SHRUB_SAGE: RGB = [0.55, 0.63, 0.52];
+const SHRUB_BLUE: RGB = [0.42, 0.52, 0.5];
+const SHRUB_MAUVE: RGB = [0.56, 0.48, 0.62];
+const SHRUB_DARK: RGB = [0.19, 0.33, 0.15];
+const GRASS_PLUM: RGB = [0.52, 0.43, 0.33];
+
+/**
+ * A shrub or grass clump of the flower beds: a short rounded hedge, centred
+ * on (x, y), whose leaf clumps take its own colour.
+ */
+function bedShrub(
+  x: number,
+  y: number,
+  angle: number,
+  length: number,
+  thickness: number,
+  height: number,
+  color: RGB,
+): RealSite['hedges'][number] {
+  const hx = (Math.cos(angle) * length) / 2;
+  const hy = (Math.sin(angle) * length) / 2;
+  return {
+    pts: [
+      [x - hx, y - hy],
+      [x + hx, y + hy],
+    ],
+    height,
+    thickness,
+    color,
+    ownClumps: true,
+  };
+}
+
+/**
+ * The green steel mesh gate between two short grey plank walls, from the
+ * owner's photo, closing the gravel yard from the end of the lane-side hedge
+ * (`from`) to the back corner of the house (`to`), in plan metres. The parts
+ * sit on top of the gravel, 0.14 m above the pad ground.
+ */
+function gardenGate(from: [number, number], to: [number, number]): RealSite['props'] {
+  const dx = to[0] - from[0];
+  const dy = to[1] - from[1];
+  const len = Math.hypot(dx, dy);
+  const ux = dx / len;
+  const uy = dy / len;
+  const angle = Math.atan2(dy, dx);
+  const GATE: RGB = [0.08, 0.33, 0.24];
+  // Weathered brown-grey planks, one tone per board.
+  const BOARDS: RGB[] = [
+    [0.56, 0.47, 0.36],
+    [0.5, 0.42, 0.32],
+    [0.6, 0.51, 0.4],
+    [0.53, 0.45, 0.34],
+  ];
+  const parts: RealSite['props'] = [];
+  /** A box from s0 to s1 along the span, `across` wide and `height` tall from `bottom`. */
+  const slab = (s0: number, s1: number, bottom: number, height: number, across: number, color: RGB): void => {
+    const mid = (s0 + s1) / 2;
+    parts.push({
+      x: from[0] + ux * mid,
+      y: from[1] + uy * mid,
+      w: s1 - s0,
+      d: across,
+      h: height,
+      angle,
+      color,
+      bottom,
+    });
+  };
+  // Four stacked boards on the gravel, top at 1.18 m over the pad.
+  const plankWall = (s0: number, s1: number): void => {
+    BOARDS.forEach((color, k) => slab(s0, s1, 0.14 + k * 0.261, 0.255, 0.05, color));
+  };
+  slab(0.05, 0.12, 0, 1.36, 0.11, [0.4, 0.33, 0.26]); // wooden upright at the hedge end
+  plankWall(0.12, 0.42);
+  slab(0.42, 0.46, 0, 1.32, 0.05, GATE); // hinge post
+  const g0 = 0.46;
+  const g1 = 1.18; // gate leaf, 0.72 m wide, from 0.17 to 1.30 m
+  const m0 = g0 + 0.05;
+  const m1 = g1 - 0.05; // frame between the stiles, 0.62 m
+  slab(g0, m0, 0.17, 1.13, 0.045, GATE); // stiles
+  slab(m1, g1, 0.17, 1.13, 0.045, GATE);
+  slab(m0, m1, 1.24, 0.06, 0.045, GATE); // top and bottom rails
+  slab(m0, m1, 0.17, 0.06, 0.045, GATE);
+  const meshH = 1.01; // welded mesh between the rails, from 0.23 m up
+  for (let k = 1; k <= 6; k++) {
+    const s = m0 + ((m1 - m0) * k) / 7;
+    slab(s - 0.009, s + 0.009, 0.23, meshH, 0.02, GATE); // mesh uprights
+    const y = 0.23 + (meshH * k) / 7;
+    slab(m0, m1, y - 0.009, 0.018, 0.018, GATE); // mesh rails
+  }
+  slab(1.18, 1.22, 0, 1.32, 0.05, GATE); // latch post
+  plankWall(1.22, 1.51);
+  slab(1.51, len, 0, 1.55, 0.12, [0.69, 0.67, 0.63]); // concrete post at the house corner
+  slab(1.502, len, 1.55, 0.05, 0.17, [0.78, 0.76, 0.72]); // its cap
+  return parts;
+}
+
+/**
+ * Where the lane-side hedge and the gravel yard stop at the gate: 0.40 m back
+ * along the hedge from the gate line ([4.6, -14.0]), so the leaf clumps that
+ * overrun the hedge end do not hide the wooden wall.
+ */
+const YARD_HEDGE_END: [number, number] = [4.206, -13.931];
+
 const SITE_19: RealSite = {
   origin: [49.47712, -1.52265],
   footprint: [
@@ -209,32 +345,113 @@ const SITE_19: RealSite = {
         [21.3, 4.4],
         [22.2, 5.3],
       ],
-      color: [0.66, 0.63, 0.58],
+      color: [0.72, 0.69, 0.63],
       tone: 0.1,
       y: 0.14,
     },
+    // Pale gravel yard on the lane side of the house, at the back gable end:
+    // the same gravel as the entrance lane, on the side of the house shown by
+    // the owner. It fills the wedge between the gable wall, the south edge of
+    // the rose court, the lane and the hedge running from the lane hedge round
+    // the yard to the back corner of the house.
+    {
+      ring: [
+        [9.3, -4.6],
+        [10.2, -8.6],
+        [13.0, -8.0],
+        [16.0, -4.9],
+        [16.9, -3.6],
+        [18.0, -4.7],
+        [20.8, -6.4],
+        [17.475, -8.165],
+        [13.2, -15.5],
+        YARD_HEDGE_END,
+        [4.9, -12.4],
+      ],
+      color: [0.72, 0.69, 0.63],
+      tone: 0.1,
+      y: 0.14,
+    },
+    // Rose courtyard ground right of the house: the triangle that reaches
+    // from the court's top edge up to the line of the old hedge, on the west
+    // side of the house corner, and to a line parallel to the roadside hedge
+    // on the east side. Everything beyond it stays lawn: the strip up to the
+    // hedge on the green line, and the band along the roadside hedge.
+    {
+      ring: [
+        [-4.3, 3.5],
+        [1.75, 13.22],
+        [16.35, 3.3],
+        [-4.4, 3.35],
+      ],
+      color: [0.58, 0.44, 0.39],
+      tone: 0.12,
+      y: 0.14,
+    },
+    // Dark soil bed in front of the left wall, on the lane side.
+    {
+      ring: [
+        [18.637, 0.17],
+        [19.132, 1.016],
+        [19.712, 1.314],
+        [20.564, 0.99],
+        [21.402, 0.442],
+        [21.974, -0.066],
+        [22.074, -0.588],
+        [21.529, -1.52],
+      ],
+      color: [0.3, 0.25, 0.21],
+      tone: 0.16,
+      y: 0.16,
+    },
+    // Dark soil bed in front of the right wall, from its pillar to the
+    // roadside hedge.
+    {
+      ring: [
+        [16.6, 3.31],
+        [16.592, 3.36],
+        [18.142, 4.35],
+        [19.542, 4.93],
+        [20.742, 5.27],
+        [20.992, 5.38],
+        [21.95, 5.6],
+        [22.12, 5.62],
+        [22.2, 5.3],
+        [21.3, 4.4],
+        [20.2, 3.8],
+        [19.0, 3.5],
+        [17.6, 3.4],
+      ],
+      color: [0.3, 0.25, 0.21],
+      tone: 0.16,
+      y: 0.16,
+    },
   ],
   hedges: [
-    // Along the road, from the junction to the lane on the right.
+    // The tall clipped hedge that runs right along the road edge on the
+    // property side, from the west field up to the entrance pillar. The axis
+    // sits 4.15 m from the road centre line: the blacktop ends at 3.3 m and
+    // the hedge is 1.4 m thick.
     {
       pts: [
-        [-1.7, 20.5],
-        [2.1, 19.4],
-        [10.0, 14.0],
-        [20.6, 6.4],
+        [-1.8, 22.44],
+        [2.0, 19.93],
+        [5.8, 17.42],
+        [9.55, 14.95],
+        [13.0, 12.54],
+        [17.5, 9.4],
+        [22.2, 6.12],
       ],
-      height: 1.55,
-      thickness: 1.15,
-      color: [0.15, 0.27, 0.12],
+      height: 2.5,
+      thickness: 1.4,
+      color: [0.12, 0.23, 0.1],
     },
-    // From the house to the roadside hedge, on the owner's white line, parallel
-    // to the house's left gable wall.
+    // From the house's left gable corner back to the west field hedge, on
+    // the green line shown by the owner: it closes the courtyard on the west.
     {
       pts: [
-        [-4.3, 3.5],
-        [-1.35, 8.24],
-        [1.6, 12.98],
-        [4.55, 17.72],
+        [-4.3, 3.45],
+        [-10.5, 7.5],
       ],
       height: 1.5,
       thickness: 0.95,
@@ -252,51 +469,95 @@ const SITE_19: RealSite = {
       thickness: 1.2,
       color: [0.14, 0.25, 0.11],
     },
-    // Dark hedge on the left of the lane, along the diagonal wall.
+    // Along the lane side, across the house's long wall (same direction as
+    // the gable hedge on the other side), clear of the house corner. On the
+    // owner's green line it goes on round the gravel yard: past the lane end
+    // to a corner off the pad, then back along the pad's south-west edge to
+    // the back corner of the house, where it stops at the wooden wall of the
+    // garden gate.
     {
       pts: [
-        [16.7, -4.4],
-        [18.3, -5.3],
-        [19.9, -6.3],
-        [21.0, -7.2],
+        YARD_HEDGE_END,
+        [13.2, -15.5],
+        [17.475, -8.165],
+        [18.315, -6.725],
+        [19.155, -5.285],
+        [19.995, -3.855],
+        [21.242, -1.723],
       ],
       height: 1.55,
       thickness: 1.3,
       color: [0.13, 0.22, 0.11],
     },
+    // Bed in front of the right wall (lane side), from the pillar to the
+    // roadside hedge: yellow-green shrubs, a big sage one, a low mauve one,
+    // and a tall dark shrub at the hedge corner.
+    bedShrub(17.25, 3.72, 0.5, 0.7, 0.9, 0.8, SHRUB_YELLOW),
+    bedShrub(17.8, 4.08, 0.25, 0.8, 0.95, 0.72, SHRUB_YELLOW),
+    bedShrub(18.5, 4.0, 0.7, 0.9, 1.0, 0.88, SHRUB_SAGE),
+    bedShrub(19.1, 4.55, 0.35, 0.8, 0.85, 0.85, SHRUB_YELLOW),
+    bedShrub(19.75, 4.25, 0.1, 0.9, 0.95, 0.58, SHRUB_MAUVE),
+    bedShrub(20.3, 4.7, 0.45, 0.75, 0.8, 0.95, SHRUB_YELLOW),
+    bedShrub(20.75, 4.95, 0.2, 0.7, 0.75, 0.7, SHRUB_SAGE),
+    bedShrub(21.5, 5.5, 0.98, 0.6, 0.95, 1.8, SHRUB_DARK),
+    // Bed in front of the left wall (lane side), from the pillar to the lane
+    // hedge: the tall plum grass at the pillar, then sage, grey-blue, mauve
+    // and yellow-green shrubs along the wall, and a small dark one at the
+    // hedge.
+    bedShrub(19.29, 0.69, -0.52, 0.95, 1.05, 1.3, GRASS_PLUM),
+    bedShrub(18.92, 0.3, -0.4, 0.85, 0.85, 0.78, SHRUB_SAGE),
+    bedShrub(19.55, 0.12, -0.65, 0.8, 0.85, 0.55, SHRUB_BLUE),
+    bedShrub(19.95, 0.45, -0.45, 0.85, 0.9, 0.85, SHRUB_YELLOW),
+    bedShrub(20.45, -0.02, -0.6, 0.85, 0.9, 0.75, SHRUB_SAGE),
+    bedShrub(20.9, 0.12, -0.45, 0.8, 0.8, 0.8, SHRUB_YELLOW),
+    bedShrub(21.1, -0.55, -0.55, 0.8, 0.85, 0.6, SHRUB_MAUVE),
+    bedShrub(21.5, -0.48, -0.45, 0.75, 0.8, 0.82, SHRUB_YELLOW),
+    bedShrub(21.3, -1.05, -0.52, 0.6, 0.8, 1.05, SHRUB_DARK),
   ],
   walls: [
-    // White retaining wall at the entrance, just past the letterbox.
+    // Low stone wall on the left of the lane as seen from the road (the south
+    // side): a short straight wall square to the lane hedge, from its pillar to
+    // the road-side end of the lane hedge, where it stops (about 3.5 m long).
+    // The pillar sits on the wall's line. Shrubs stand in front of it in real
+    // life.
     {
       pts: [
-        [22.9, 6.4],
-        [22.2, 5.3],
-        [21.4, 4.5],
+        [18.26, 0.02],
+        [21.242, -1.723],
       ],
-      height: 0.75,
-      thickness: 0.24,
-      color: [0.9, 0.89, 0.85],
+      height: 0.9,
+      thickness: 0.4,
+      color: [0.84, 0.79, 0.63],
     },
-    // Low dark wall along the right of the court.
+    // Low stone wall on the right of the lane (the north side): from the gate
+    // pillar it bows along the lane edge and stops just before the roadside
+    // hedge, clear of its face.
     {
       pts: [
-        [-1.2, 3.75],
-        [5.0, 3.55],
-        [11.0, 3.4],
-        [16.3, 3.3],
+        [16.5, 3.55],
+        [18.05, 4.55],
+        [19.45, 5.13],
+        [20.65, 5.47],
+        [20.9, 5.58],
       ],
-      height: 0.45,
-      thickness: 0.32,
-      color: [0.22, 0.23, 0.22],
+      height: 0.9,
+      thickness: 0.4,
+      color: [0.84, 0.79, 0.63],
     },
   ],
   trees: [],
   props: [
-    // The letterbox at the entrance: a green box on a post.
-    { x: 23.3, y: 5.3, w: 0.09, d: 0.09, h: 0.95, angle: 0.9, color: [0.3, 0.27, 0.24] },
-    { x: 23.3, y: 5.3, w: 0.36, d: 0.28, h: 0.3, angle: 0.9, color: [0.17, 0.36, 0.25], bottom: 0.95 },
-    // The wooden gate on the left of the entrance.
-    { x: 26.4, y: 2.4, w: 0.07, d: 1.9, h: 1.25, angle: -1.11, color: [0.45, 0.33, 0.2] },
+    // Pillars at the mouth of the court, one on each side of the entrance, at
+    // the inner end of each wall. The left pillar is turned to the wall's line.
+    { x: 16.5, y: 3.42, w: 0.42, d: 0.42, h: 1.6, angle: 0.0, color: [0.9, 0.84, 0.66] },
+    { x: 18.26, y: 0.02, w: 0.42, d: 0.42, h: 1.6, angle: -0.528, color: [0.9, 0.84, 0.66] },
+    // The letterbox by the roadside hedge, at the mouth of the lane: a green
+    // box on a dark post, turned square to the road.
+    { x: 22.66, y: 5.96, w: 0.09, d: 0.09, h: 0.95, angle: -0.6, color: [0.3, 0.27, 0.24] },
+    { x: 22.66, y: 5.96, w: 0.4, d: 0.3, h: 0.3, angle: -0.6, color: [0.17, 0.36, 0.25], bottom: 0.95 },
+    // Green steel gate with a short grey plank wall on each side, closing the
+    // gravel yard at the back corner of the house, just past the hedge end.
+    ...gardenGate([4.6, -14.0], [4.9, -12.4]),
   ],
 };
 
@@ -1863,8 +2124,8 @@ export class DetailLayer {
           scale.set(clump.sx * 1.6, clump.sy * 1.3, clump.sz * 1.6);
           matrix.compose(position, quaternion, scale);
           clumps.setMatrixAt(index, matrix);
-          const tone = HEDGE_TONES[clump.tone % HEDGE_TONES.length];
-          colour.setRGB(tone[0], tone[1], tone[2]);
+          const rgb = clump.rgb ?? HEDGE_TONES[clump.tone % HEDGE_TONES.length];
+          colour.setRGB(rgb[0], rgb[1], rgb[2]);
           clumps.setColorAt(index, colour);
         });
         clumps.instanceMatrix.needsUpdate = true;
@@ -2871,6 +3132,7 @@ export class DetailLayer {
         height: h.height,
         thickness: h.thickness,
         color: h.color,
+        ownClumps: h.ownClumps,
       });
     }
     for (const w of site.walls) {
@@ -2935,25 +3197,54 @@ export class DetailLayer {
             dense.push({ x: a.x + ((b.x - a.x) * k) / n, z: a.z + ((b.z - a.z) * k) / n });
           }
         }
-        const verts = dense.map((p) => {
-          const h = this.hf.groundAt(p.x, p.z);
-          return h === null ? null : new THREE.Vector3(p.x, h + above + raise(p.x, p.z), p.z);
-        });
-        if (verts.some((v) => !v)) continue;
+        const pointAt = (x: number, z: number): THREE.Vector3 | null => {
+          const h = this.hf.groundAt(x, z);
+          return h === null ? null : new THREE.Vector3(x, h + above + raise(x, z), z);
+        };
+        const verts: THREE.Vector3[] = [];
+        for (const p of dense) {
+          const v = pointAt(p.x, p.z);
+          if (!v) break;
+          verts.push(v);
+        }
+        if (verts.length !== dense.length) continue;
         const uvOf = (p: THREE.Vector3): [number, number] => [(p.x - minX) / 1.2, (p.z - minZ) / 1.2];
         const faces = THREE.ShapeUtils.triangulateShape(
           dense.map((p) => new THREE.Vector2(p.x, -p.z)),
           [],
         );
-        for (const [i0, i1, i2] of faces) {
-          const p0 = verts[i0] as THREE.Vector3;
-          const p1 = verts[i1] as THREE.Vector3;
-          const p2 = verts[i2] as THREE.Vector3;
+        // A face of the outline spans metres of a ramp that bends: split it
+        // until its edges are short enough to follow the ground, or the lawn
+        // grid underneath pokes through its straight chord.
+        const mid = (a: THREE.Vector3, b: THREE.Vector3): THREE.Vector3 => {
+          const x = (a.x + b.x) / 2;
+          const z = (a.z + b.z) / 2;
+          return pointAt(x, z) ?? new THREE.Vector3(x, (a.y + b.y) / 2, z);
+        };
+        const emit = (p0: THREE.Vector3, p1: THREE.Vector3, p2: THREE.Vector3, depth: number): void => {
+          const longest = Math.max(
+            Math.hypot(p0.x - p1.x, p0.z - p1.z),
+            Math.hypot(p1.x - p2.x, p1.z - p2.z),
+            Math.hypot(p2.x - p0.x, p2.z - p0.z),
+          );
+          if (longest > 1.3 && depth < 5) {
+            const m01 = mid(p0, p1);
+            const m12 = mid(p1, p2);
+            const m20 = mid(p2, p0);
+            emit(p0, m01, m20, depth + 1);
+            emit(m01, p1, m12, depth + 1);
+            emit(m20, m12, p2, depth + 1);
+            emit(m01, m12, m20, depth + 1);
+            return;
+          }
           const mx = (p0.x + p1.x + p2.x) / 3;
           const mz = (p0.z + p1.z + p2.z) / 3;
           const tone = 1 - spread / 2 + hash(mx, mz, 41) * spread;
           const color: RGB = [base[0] * tone, base[1] * tone, base[2] * tone];
           builder.tri(p0, p1, p2, [uvOf(p0), uvOf(p1), uvOf(p2)], color, 6, true);
+        };
+        for (const [i0, i1, i2] of faces) {
+          emit(verts[i0]!, verts[i1]!, verts[i2]!, 0);
         }
         continue;
       }
