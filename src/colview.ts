@@ -7,7 +7,7 @@
 
 import * as THREE from 'three';
 import { addBox, RGB } from './bridges';
-import { ColInfo, ColPoint, ColSide, nextKmGrade } from './cols';
+import { ColInfo, ColPoint, ColSide, isColSide, nextKmGrade } from './cols';
 import { LocalProjection } from './geo';
 import { ROAD_EDGE } from './graph';
 import { HeightField } from './height';
@@ -592,6 +592,8 @@ export class ColLayer {
   ): void {
     const proj = this.proj;
     if (!proj || side.points.length < 2) return;
+    // A short named pass gets no foot panel, kilometre signs, posts or rails.
+    if (!isColSide(side.length, side.gain)) return;
     const reach = this.radius + 80;
 
     // Foot panel beside the road, clear of the junction at the foot.

@@ -42,6 +42,11 @@ export interface GraphEdge {
    * destination itinerary obeys it; free choice at junctions keeps all roads.
    */
   oneway: 1 | -1 | 0;
+  /**
+   * OSM `junction=roundabout`: the ring is one-way in the way's drawn order
+   * (right-hand traffic), even when `oneway=yes` is not written.
+   */
+  roundabout: boolean;
 }
 
 export interface EdgePose {
@@ -189,6 +194,12 @@ export function parseOneway(tags: Record<string, string>): 1 | -1 | 0 {
   return 0;
 }
 
+/** OSM `junction=roundabout` (or `circular`): the way runs one way round the ring. */
+function isRoundabout(tags: Record<string, string>): boolean {
+  const value = tags.junction?.trim().toLowerCase();
+  return value === 'roundabout' || value === 'circular';
+}
+
 export class RoadGraph {
   nodes: GraphNode[] = [];
   edges: GraphEdge[] = [];
@@ -230,6 +241,11 @@ export class RoadGraph {
 
       const width = roadWidth(way.tags);
       const name = way.tags.name ?? way.tags.ref ?? labelFor(way.tags.highway ?? 'route');
+      const roundabout = isRoundabout(way.tags);
+      const parsedOneway = parseOneway(way.tags);
+      // junction=roundabout implies oneway=yes in OSM: the way order is the
+      // traffic direction when no oneway tag says otherwise.
+      const oneway: 1 | -1 | 0 = roundabout && parsedOneway === 0 ? 1 : parsedOneway;
 
       for (let s = 0; s < splitIdx.length - 1; s++) {
         const i0 = splitIdx[s];
@@ -264,7 +280,8 @@ export class RoadGraph {
           bridge: isBridge(way.tags),
           tunnel: isTunnel(way.tags),
           incline: parseIncline(way.tags),
-          oneway: parseOneway(way.tags),
+          oneway,
+          roundabout,
         });
         if (!g.nodes[a].edges.includes(id)) g.nodes[a].edges.push(id);
         if (!g.nodes[b].edges.includes(id)) g.nodes[b].edges.push(id);
@@ -345,6 +362,10 @@ export class RoadGraph {
       const edge = this.edges[edgeId];
       if (edge.length < 0.6) continue;
       const dir: 1 | -1 = edge.a === nodeId ? 1 : -1;
+      // A roundabout is one-way: only the arc leaving in the ring's own
+      // direction is offered, never the wrong way round. Every other road
+      // keeps all its directions at a junction, whatever its oneway tag.
+      if (edge.roundabout && dir !== edge.oneway) continue;
       const bearing = this.outgoingBearing(edge, nodeId);
       options.push({
         edgeId,

@@ -1,10 +1,10 @@
 // Checks for the climb panel: synthetic climbs running north from 45°N. A
 // rider on the road going up gets the climb with what is left and the grade
 // ahead; going down, off the road, at the wrong altitude or past the top gets
-// nothing. A short côte of 500 m is a climb too.
+// nothing. A côte of 500 m is a climb, and so is a shorter steep one.
 
 import { findClimb, findRoadClimb, gradeColor, gradeHue } from '../src/climb';
-import { ColInfo, ColPoint, ColSide, isClimbSide } from '../src/cols';
+import { ColInfo, ColPoint, ColSide, isClimbSide, isColSide } from '../src/cols';
 import { ElevationService } from '../src/elevation';
 import { GeoPoint, LocalProjection } from '../src/geo';
 import { RoadGraph } from '../src/graph';
@@ -158,8 +158,21 @@ export function runClimbChecks(): void {
   check(cote.name === 'Côte de Test' && Math.abs(cote.remaining - 400) < 1.5, 'côte de 500 m mal lue');
   check(Math.abs(cote.grade - 6) < 0.05 && Math.abs(cote.avgLeft - 6) < 0.05, 'pente de la côte fausse');
   check(isClimbSide(500, 30), 'côte de 500 m refusée');
-  check(!isClimbSide(500, 15), 'trop faible montée acceptée');
-  check(!isClimbSide(300, 40), 'côte trop courte acceptée');
+  check(isClimbSide(500, 15), 'côte de 500 m à 3 % refusée');
+  check(isClimbSide(350, 21), 'côte de 350 m refusée');
+  check(!isClimbSide(500, 12), 'trop faible montée acceptée');
+  check(!isClimbSide(250, 40), 'côte trop courte acceptée');
+  // Named cols keep the stricter threshold: the new côte threshold (300 m,
+  // 15 m) must not add a foot panel, posts or rails to a small named pass.
+  check(isColSide(400, 20), 'col nommé de 400 m refusé');
+  check(!isColSide(350, 21), 'petit col de 350 m accepté (panneaux et bornes parasites)');
+  check(!isColSide(500, 15), 'col nommé à 3 % accepté (panneaux parasites)');
+  const smallCol = climb(9, 'Petit col', 350, 6);
+  const smallColRide = rideAt(100, 6);
+  check(
+    findClimb([smallCol], smallColRide.at, 0, smallColRide.altitude) === null,
+    'petit col nommé : panneau de col et bornes parasites',
+  );
 
   // --- A climb read from the road itself, with no named col -----------------
   // The rider is 100 m up a 500 m côte at 6 %, heading north on the road.
@@ -208,17 +221,32 @@ export function runClimbChecks(): void {
     !summitAt || findRoadClimb(hill.graph, hill.hf, summitAt.edgeId, 1, summitAt.s) === null,
     'côte annoncée au sommet',
   );
-  const shortHill = roadHill(300, 10);
+  const shortHill = roadHill(250, 10);
   const shortAt = shortHill.graph.nearest({ x: 0, z: -100 });
   check(
     !shortAt || findRoadClimb(shortHill.graph, shortHill.hf, shortAt.edgeId, 1, shortAt.s) === null,
-    'côte de 300 m acceptée',
+    'côte de 250 m acceptée',
   );
-  const gentleHill = roadHill(500, 3);
+  const gentleHill = roadHill(500, 2);
   const gentleAt = gentleHill.graph.nearest({ x: 0, z: -100 });
   check(
     !gentleAt || findRoadClimb(gentleHill.graph, gentleHill.hf, gentleAt.edgeId, 1, gentleAt.s) === null,
     'côte trop faible acceptée',
+  );
+  // A real short côte, 350 m at 6 % (21 m of gain), is a climb from its foot.
+  const realShort = roadHill(350, 6);
+  const realShortAt = realShort.graph.nearest({ x: 0, z: -100 });
+  const realShortClimb = realShortAt
+    ? findRoadClimb(realShort.graph, realShort.hf, realShortAt.edgeId, 1, realShortAt.s)
+    : null;
+  if (!realShortClimb) throw new Error('montée routière : côte de 350 m à 6 % non reconnue');
+  check(
+    Math.abs(realShortClimb.length - 350) < 1,
+    `longueur de la côte de 350 m fausse (${realShortClimb.length})`,
+  );
+  check(
+    Math.abs(realShortClimb.gainLeft - 15) < 0.05,
+    `D+ restant de la côte de 350 m faux (${realShortClimb.gainLeft})`,
   );
   // A climb that goes on across a junction is found as one climb.
   const splitHill = roadHill(500, 6, true);
@@ -325,8 +353,51 @@ export function runClimbChecks(): void {
     );
   }
 
+  // A côte above a long gentle road: the foot must not run kilometres back
+  // along the flat. The walk used to take the far end of the road as the foot,
+  // which drove the average under 2 % and hid the côte.
+  {
+    const proj = new LocalProjection(LON0, LAT0);
+    const geoAt = (y: number): GeoPoint => proj.toGeo(0, -y);
+    const flatGraph = RoadGraph.build(
+      [
+        {
+          id: 1,
+          tags: { highway: 'tertiary', name: 'Route du Test' },
+          coords: [-2500, 0, 500, 1400].map(geoAt),
+        },
+      ],
+      proj,
+    );
+    const flatHf = new HeightField(
+      {
+        sample: (lon: number, lat: number) => {
+          const y = -proj.toWorld(lon, lat).z;
+          // Behind the côte the road goes down 0.3 % for 2.5 km; the côte is
+          // 500 m at 6 %; past its top the road falls away.
+          if (y <= 0) return 100 + 0.003 * y;
+          if (y <= 500) return 100 + 0.06 * y;
+          return 130 - 5 * (y - 500);
+        },
+      } as unknown as ElevationService,
+      proj,
+    );
+    const aboveAt = flatGraph.nearest({ x: 0, z: -100 });
+    if (!aboveAt) throw new Error('côte au-dessus du plat : point de départ introuvable');
+    const above = findRoadClimb(flatGraph, flatHf, aboveAt.edgeId, 1, aboveAt.s);
+    if (!above) throw new Error('montée au-dessus du plat : côte non reconnue');
+    check(!above.partial, 'côte au-dessus du plat annoncée partielle');
+    check(
+      Math.abs(above.remaining - 400) < 1,
+      `reste faux au-dessus du plat (${above.remaining})`,
+    );
+    check(above.length < 1800, `pied trop loin derrière le plat (${above.length} m)`);
+  }
+
   console.log(
-    'montée : OK (col ou côte de 500 m reconnu en montée, côte lue sur la route sans col, ' +
+    'montée : OK (col ou côte de 500 m reconnu en montée, côte de 350 m à 6 % reconnue, ' +
+      'petit col nommé sans panneau ni borne, ' +
+      'côte lue sur la route sans col, pied tenu près de la côte malgré un long plat derrière, ' +
       'montée coupée par le bord de la carte annoncée partielle, virage suivi sur la même route, ' +
       'point et couleur suivent le cycliste, caché sinon)',
   );

@@ -35,8 +35,9 @@ export interface RideListener {
 interface Transition {
   fromX: number;
   fromZ: number;
-  /** Heading of the road being left: the curve leaves along it. */
-  fromBearing: number;
+  /** Control point of the quadratic sweep: the junction, moved to the inside. */
+  cx: number;
+  cz: number;
   t: number;
   duration: number;
 }
@@ -77,6 +78,14 @@ const JUNCTION_APPROACH = 30; // m
 const JUNCTION_APPROACH_END = 9; // m
 /** The choice window opens this early: it is exactly the walking-pace roll-through. */
 const JUNCTION_WINDOW = JUNCTION_WALK_SPEED * AUTO_CONTINUE_SECONDS; // ≈ 5.4 m
+/**
+ * Guided ride (imported GPX track or destination itinerary): the junction is
+ * taken along the route, so the bike only eases off there instead of crawling
+ * at walking pace. It keeps this share of its cruise speed at the junction,
+ * and a sharp turn slows it a little more.
+ */
+const GUIDED_JUNCTION_FACTOR = 0.7;
+const GUIDED_TURN_SLOW = 0.25;
 
 /**
  * Lean: a bicycle banks by atan(v·ω/g), so a gentle bend leans a few degrees
@@ -144,6 +153,8 @@ export class RideController {
   private turnFactor = 1;
   /** Direction locked with the HUD arrows: followed at every junction. */
   private autoSide: 'left' | 'straight' | 'right' | null = null;
+  /** True while a route guides the ride: junctions are taken with a light ease-off. */
+  private guided = false;
   /**
    * A U-turn in progress: the bike swings left across the road and turns
    * through 180°, then heads back down the way it came. The heading is driven
@@ -349,26 +360,13 @@ export class RideController {
       const tr = this.transition;
       tr.t = Math.min(1, tr.t + dt / tr.duration);
       const u = easeInOut(tr.t);
-      // Cubic Hermite from the road being left to the one being taken: the
-      // curve starts along the old heading and ends along the new one, so the
-      // bike sweeps the junction instead of aiming at the node from the first
-      // frame and pivoting on it.
-      const p0x = tr.fromX;
-      const p0z = tr.fromZ;
-      const p2x = logical.x;
-      const p2z = logical.z;
-      const chord = Math.hypot(p2x - p0x, p2z - p0z);
-      const handle = Math.max(0.4, Math.min(6, chord * 0.5));
-      // Bearings are compass angles: 0 is north (−Z), 90 east (+X).
-      const a0 = (tr.fromBearing * Math.PI) / 180;
-      const a1 = (logical.bearing * Math.PI) / 180;
-      const c1x = p0x + Math.sin(a0) * handle;
-      const c1z = p0z - Math.cos(a0) * handle;
-      const c2x = p2x - Math.sin(a1) * handle;
-      const c2z = p2z + Math.cos(a1) * handle;
-      const v = 1 - u;
-      x = v * v * v * p0x + 3 * v * v * u * c1x + 3 * v * u * u * c2x + u * u * u * p2x;
-      z = v * v * v * p0z + 3 * v * v * u * c1z + 3 * v * u * u * c2z + u * u * u * p2z;
+      // Quadratic sweep from the road being left to the one being taken,
+      // through a control point at the junction shifted to the inside of the
+      // turn. The old cubic went past the junction and swung back from the
+      // outside: a right turn overshot across the road before turning.
+      const w = 1 - u;
+      x = w * w * tr.fromX + 2 * w * u * tr.cx + u * u * logical.x;
+      z = w * w * tr.fromZ + 2 * w * u * tr.cz + u * u * logical.z;
       if (tr.t >= 1) this.transition = null;
     }
 
@@ -480,23 +478,64 @@ export class RideController {
     }
     const fromX = this.lastX;
     const fromZ = this.lastZ;
+    const fromBearing = this.bearing;
+    const oldEdge = this.edge;
+    const node = this.graph.node(this.dir === 1 ? oldEdge.b : oldEdge.a);
+    const nextEdge = this.graph.edge(opt.edgeId);
 
-    this.edge = this.graph.edge(opt.edgeId);
+    this.edge = nextEdge;
     this.dir = opt.dir;
     this.s = Math.min(1.5, this.edge.length * 0.1);
 
+    // Control point of the turn: the junction itself, moved towards the
+    // inside of the corner so the bike cuts the apex (a right turn used to
+    // swing wide past the junction). A straight continuation keeps it on the
+    // node, which gives a plain line.
+    const a0 = (fromBearing * Math.PI) / 180;
+    const u0x = Math.sin(a0);
+    const u0z = -Math.cos(a0);
+    const a1 = (opt.bearing * Math.PI) / 180;
+    const u1x = Math.sin(a1);
+    const u1z = -Math.cos(a1);
+    const turn = angleDiffDeg(opt.bearing, fromBearing);
+    const side = turn > 0 ? 1 : -1;
+    const inside0x = side * -u0z;
+    const inside0z = side * u0x;
+    const inside1x = side * -u1z;
+    const inside1z = side * u1x;
+    const sumX = inside0x + inside1x;
+    const sumZ = inside0z + inside1z;
+    const sum = Math.hypot(sumX, sumZ);
+    const turnAmount = clamp((Math.abs(turn) - 12) / 45, 0, 1);
+    const inset =
+      sum > 0.1
+        ? Math.min(1.25, 0.22 * Math.min(oldEdge.width, nextEdge.width)) * turnAmount
+        : 0;
+    let cx = node.x + (sum > 0.1 ? (sumX / sum) * inset : 0);
+    let cz = node.z + (sum > 0.1 ? (sumZ / sum) * inset : 0);
+    // Taken on the node itself (locked arrow): give the sweep a short lead
+    // along the old heading so the bike rounds the corner from where it is.
+    if (Math.hypot(fromX - node.x, fromZ - node.z) < 1.2) {
+      cx += u0x * 0.5;
+      cz += u0z * 0.5;
+    }
+
     // Slower through sharp turns — the bike, not the displayed power/speed.
     // A locked arrow is followed at speed: no junction or turn slowdown at all.
+    // A guided ride (GPX or itinerary) eases off less: it follows the trace,
+    // but still slows a little for a sharp turn.
     const sharp = Math.min(1, Math.abs(opt.delta) / 100);
     if (!this.autoSide) {
-      this.turnFactor = Math.min(this.turnFactor, 1 - 0.55 * sharp);
-      this.travelSpeed *= 1 - 0.55 * sharp;
+      const slow = (this.guided ? GUIDED_TURN_SLOW : 0.55) * sharp;
+      this.turnFactor = Math.min(this.turnFactor, 1 - slow);
+      this.travelSpeed *= 1 - slow;
     }
 
     this.transition = {
       fromX,
       fromZ,
-      fromBearing: this.bearing,
+      cx,
+      cz,
       t: 0,
       duration: 0.45 + 0.5 * sharp,
     };
@@ -549,13 +588,18 @@ export class RideController {
     if (!this.junctionOptions) return;
 
     // Ease off over the approach, then hold walking pace through the junction.
+    // A guided ride (GPX track or itinerary) takes the junction along the
+    // route, so it only slows to a share of its cruise speed instead.
     const t = clamp(
       (remaining - JUNCTION_APPROACH_END) / (JUNCTION_APPROACH - JUNCTION_APPROACH_END),
       0,
       1,
     );
-    const cap = JUNCTION_WALK_SPEED + Math.max(0, this.cruiseSpeed - JUNCTION_WALK_SPEED) * t;
-    this.travelSpeed = Math.min(this.travelSpeed, Math.max(JUNCTION_WALK_SPEED, cap));
+    const floor = this.guided
+      ? Math.max(JUNCTION_WALK_SPEED, this.cruiseSpeed * GUIDED_JUNCTION_FACTOR)
+      : JUNCTION_WALK_SPEED;
+    const cap = floor + Math.max(0, this.cruiseSpeed - floor) * t;
+    this.travelSpeed = Math.min(this.travelSpeed, Math.max(floor, cap));
 
     if (remaining <= JUNCTION_WINDOW && !this.awaitingChoice) {
       this.openChoice(this.junctionOptions);
@@ -610,6 +654,14 @@ export class RideController {
     this.countdown = AUTO_CONTINUE_SECONDS;
     this.listener.onIntersection(options, AUTO_CONTINUE_SECONDS);
     if (this.boundaryHandler) this.boundaryHandler();
+  }
+
+  /**
+   * A route (imported GPX track or destination itinerary) guides the ride:
+   * junctions are taken along it with a light ease-off instead of walking pace.
+   */
+  setGuided(on: boolean): void {
+    this.guided = on;
   }
 
   /** Lock a direction from the HUD arrows (null = ask at every junction). */

@@ -1631,34 +1631,53 @@ export class Cyclist {
     this.drops = damp(this.drops, clamp((ratio - 1.45) / 0.6, 0, 1), 3, dt);
     this.drive = damp(this.drive, clamp((ratio - 0.65) / 1.25, 0, 1), 3, dt);
 
-    // Out of the saddle: the hips lift well clear of the saddle and come
-    // forward over the bottom bracket, the body rocks with each pedal stroke
-    // and the bike sways the other way.
+    // Out of the saddle: the hips lift clear of the saddle and come forward
+    // over the bottom bracket. The bike swings under the rider with each pedal
+    // stroke while the torso counter-rocks so the shoulders stay over the
+    // frame; the pelvis shifts slightly with the stroke and rises on every
+    // push. The legs stay solved onto the pedals and the hands on the bar.
     this.stand = damp(this.stand, clamp(standTarget, 0, 1), 3.5, dt);
     this.planted = damp(this.planted, footDown ? 1 : 0, 3.2, dt);
-    const rock = Math.sin(crankAngle) * 0.12 * this.stand;
+    const rock = Math.sin(crankAngle) * this.stand;
+    // Bike sway grows with the effort: about 4° on a climb, 6° in a sprint.
+    const sway = 0.065 + 0.035 * this.drive;
+    // The torso counter-rocks a little less than the bike, so the shoulders
+    // stay nearly upright while the frame swings beneath them.
+    const counter = 0.055 + 0.025 * this.drive;
+    // A short rise and dip twice per crank turn, one for each downstroke.
+    const bob = (0.008 + 0.006 * this.drive) * Math.cos(crankAngle * 2) * this.stand;
     // At full drive the hips rise a little less, so the shoulders come down
     // towards the drops and the elbows can bend instead of locking out.
-    const lift = (0.15 - 0.06 * this.drive) * this.stand;
+    const lift = (0.16 - 0.06 * this.drive) * this.stand + bob;
     const forward = (0.15 + 0.05 * this.drive) * this.stand;
+    // The pelvis follows the stroke slightly inside the frame.
+    const sideShift = rock * 0.03;
     // Seated and pushing hard: the torso folds low over the hoods (aero).
     // Standing: the back holds just off the seated angle and dives forward as
     // the effort grows; the shoulders come down to the bar as the effort
     // grows, the arms bent, while the hips stay clear of the saddle.
     const tilt =
       -0.34 * this.aero * (1 - this.stand) + (0.07 - 0.55 * this.drive) * this.stand;
-    this.upper.position.set(this.hip.x, this.hip.y + lift, this.hip.z - forward);
-    this.upper.rotation.set(tilt, 0, rock);
+    this.upper.position.set(
+      this.hip.x + sideShift,
+      this.hip.y + lift,
+      this.hip.z - forward,
+    );
+    this.upper.rotation.set(tilt, 0, rock * counter);
     // The face stays up towards the road while the torso folds forward.
     this.head.rotation.x = Math.max(0, -tilt) * 0.5;
-    const shape = new THREE.Quaternion().setFromEuler(new THREE.Euler(tilt, 0, rock));
-    const shift = new THREE.Vector3(0, lift, -forward);
+    const shape = new THREE.Quaternion().setFromEuler(
+      new THREE.Euler(tilt, 0, rock * counter),
+    );
+    const shift = new THREE.Vector3(sideShift, lift, -forward);
     /** A body point once the rider has stood up: the hip is the pivot. */
     const bodyPoint = (point: THREE.Vector3) =>
       point.clone().sub(this.hip).applyQuaternion(shape).add(this.hip).add(shift);
 
     this.lean = damp(this.lean, clamp(leanTarget, -0.45, 0.45), 6, dt);
-    this.leanGroup.rotation.z = -this.lean - rock * 0.35;
+    // The bike frame swings under the rider; seated, `rock` is zero and only
+    // the road lean banks the bike.
+    this.leanGroup.rotation.z = -this.lean - rock * sway;
     this.roadPitch = damp(this.roadPitch, pitch, 5, dt);
     this.pitchGroup.rotation.x = this.roadPitch;
 

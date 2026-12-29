@@ -365,6 +365,163 @@ function runLockedDirectionCheck(): void {
 }
 
 /**
+ * Right turns take the inside line: the bike cuts the apex of the corner
+ * instead of sweeping past the junction and swinging back from the outside
+ * (it used to cross the incoming road before turning).
+ */
+function runApexCheck(): void {
+  const graph = RoadGraph.build(
+    ways([
+      { id: 200, pts: [[-80, 0], [0, 0], [80, 0]], tags: { highway: 'tertiary' } },
+      { id: 201, pts: [[0, 0], [0, 80]], tags: { highway: 'tertiary' } },
+    ]),
+    PROJ,
+  );
+  const hf = new HeightField(
+    { sample: () => GROUND } as unknown as ConstructorParameters<typeof HeightField>[0],
+    PROJ,
+  );
+  const physics = new RidePhysics();
+  physics.running = true;
+  physics.targetMode = true;
+  physics.targetSpeedKmh = 24;
+  physics.speed = 6;
+  const ride = new RideController(graph, hf, physics, {
+    onIntersection: () => {},
+    onIntersectionCleared: () => {},
+    onRoadChanged: () => {},
+  });
+  const near = graph.nearest({ x: -50, z: 0 });
+  if (!near) throw new Error('corde : aucune route au départ');
+  const dir: 1 | -1 = Math.abs(angleDiffDeg(near.pose.bearing, 90)) < 90 ? 1 : -1;
+  ride.startAt(near.edgeId, near.s, dir);
+
+  let took = false;
+  let minZ = Infinity;
+  let inside = false;
+  let endZ = 0;
+  let previous = ride.position;
+  for (let i = 0; i < Math.round(16 / DT); i++) {
+    if (ride.awaitingChoice && !took) {
+      const index = ride.options.findIndex((option) =>
+        graph.edge(option.edgeId).pts.some((point) => point.z > 40),
+      );
+      if (index < 0) throw new Error('corde : la branche à droite n’est pas offerte');
+      ride.take(index);
+      took = true;
+    }
+    physics.update(DT, 0, GROUND);
+    const pose = ride.update(DT);
+    if (took) {
+      if (Math.hypot(pose.x - previous.x, pose.z - previous.z) > 1e-4) {
+        minZ = Math.min(minZ, pose.z);
+        // Before the junction axis and already on the right side: the apex.
+        if (pose.x < -0.4 && pose.z > 0.15) inside = true;
+      }
+      endZ = pose.z;
+      if (pose.z > 25) break;
+    }
+    previous = { x: pose.x, z: pose.z };
+  }
+  if (!took) throw new Error('corde : le virage à droite n’a jamais été pris');
+  if (minZ < -0.05) {
+    throw new Error(
+      `corde : le vélo sort du virage par l’extérieur (z=${minZ.toFixed(2)} m avant la branche)`,
+    );
+  }
+  if (!inside) throw new Error('corde : le virage à droite ne coupe pas l’intérieur');
+  if (endZ < 20) {
+    throw new Error(`corde : la branche à droite n’est pas suivie (z=${endZ.toFixed(1)} m)`);
+  }
+  console.log(
+    `virage à la corde : OK (aucun débordement extérieur, z mini ${minZ.toFixed(2)} m, branche suivie)`,
+  );
+}
+
+/**
+ * A GPX-guided ride still slows at a junction, but only eases off: it follows
+ * its trace, so it must not crawl at walking pace. The free ride keeps the
+ * walking-pace roll-through checked above.
+ */
+function runGuidedJunctionCheck(): void {
+  const graph = RoadGraph.build(
+    ways([
+      { id: 210, pts: [[-120, 0], [0, 0], [120, 0]], tags: { highway: 'tertiary' } },
+      { id: 211, pts: [[0, -80], [0, 0], [0, 80]], tags: { highway: 'tertiary' } },
+    ]),
+    PROJ,
+  );
+  const hf = new HeightField(
+    { sample: () => GROUND } as unknown as ConstructorParameters<typeof HeightField>[0],
+    PROJ,
+  );
+  const physics = new RidePhysics();
+  physics.running = true;
+  physics.targetMode = true;
+  physics.targetSpeedKmh = 24;
+  physics.speed = 6;
+  let taken = 0;
+  let frame = 0;
+  let changedAt = -999;
+  const ride = new RideController(graph, hf, physics, {
+    onIntersection: (options) => {
+      const index = options.findIndex((option) => Math.abs(option.delta) < 30);
+      ride.take(index >= 0 ? index : 0);
+      taken++;
+      changedAt = frame;
+    },
+    onIntersectionCleared: () => {},
+    onRoadChanged: () => {},
+  });
+  const near = graph.nearest({ x: -100, z: 0 });
+  if (!near) throw new Error('carrefour guidé : aucune route au départ');
+  const dir: 1 | -1 = Math.abs(angleDiffDeg(near.pose.bearing, 90)) < 90 ? 1 : -1;
+  ride.startAt(near.edgeId, near.s, dir);
+  ride.setGuided(true);
+
+  let minTravel = Infinity;
+  let minPhysics = Infinity;
+  let previous = ride.position;
+  let endX = ride.position.x;
+  for (let i = 0; i < Math.round(24 / DT); i++) {
+    frame = i;
+    physics.update(DT, 0, GROUND);
+    const pose = ride.update(DT);
+    const step = Math.hypot(pose.x - previous.x, pose.z - previous.z);
+    // The curved sweep itself eases in and out; the junction approach is
+    // measured outside it, like the locked-arrow check above.
+    const inTurn = i - changedAt < Math.round(1.2 / DT);
+    if (i > 60 && !inTurn && step > 0.02) minTravel = Math.min(minTravel, step / DT);
+    minPhysics = Math.min(minPhysics, physics.speed);
+    previous = { x: pose.x, z: pose.z };
+    endX = pose.x;
+    if (endX > 25) break;
+  }
+  if (taken === 0) throw new Error('carrefour guidé : le carrefour n’a pas été pris');
+  if (endX < 20) {
+    throw new Error(`carrefour guidé : carrefour non franchi (x=${endX.toFixed(1)} m)`);
+  }
+  if (minTravel < 3.5) {
+    throw new Error(
+      `carrefour guidé : ralenti à ${(minTravel * 3.6).toFixed(1)} km/h, attendu plus de 12,6 km/h`,
+    );
+  }
+  if (minTravel > 5.5) {
+    throw new Error(
+      `carrefour guidé : aucun ralentissement (${(minTravel * 3.6).toFixed(1)} km/h mini)`,
+    );
+  }
+  if (minPhysics < 5) {
+    throw new Error(
+      `carrefour guidé : vitesse simulée tombée à ${(minPhysics * 3.6).toFixed(1)} km/h`,
+    );
+  }
+  console.log(
+    `carrefour guidé : OK (${(minTravel * 3.6).toFixed(0)} km/h mini au lieu du pas, simulation à ${(minPhysics * 3.6).toFixed(0)} km/h)`,
+  );
+}
+
+/**
  * The 3D direction signs must stand well before the junction. They used to be
  * raised with the choice window, about 5 m from the node: too late to be read.
  */
@@ -1780,6 +1937,8 @@ for (const r of results) {
 runOcclusionChecks();
 await runBocageChecks();
 runLockedDirectionCheck();
+runApexCheck();
+runGuidedJunctionCheck();
 runResumeCheck();
 runSignDistanceCheck();
 runSignChoiceCheck();

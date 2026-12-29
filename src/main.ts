@@ -1617,6 +1617,9 @@ function loop(): void {
     ergMode ? (workoutRunner?.targetPower ?? null) : null,
   );
 
+  // A GPX track or an itinerary guides the ride: the junctions are taken
+  // along the route, so the bike only eases off there instead of walking pace.
+  ride.setGuided(guide !== null && !guide.offRoute);
   const pose = ride.update(dt);
   const telemetry = physics.update(dt, pose.grade, pose.altitude);
   telemetry.altitude = pose.altitude;
@@ -1735,7 +1738,7 @@ function loop(): void {
 
   // The climb under the rider: its panel follows a col profile twice a second.
   // A known col comes first; without one, the road's own altitudes say
-  // whether the rider is on a climb of at least 500 m.
+  // whether the rider is on a côte (500 m, or 300 m with 15 m of gain).
   if (started && now - lastClimbCheck > 500) {
     lastClimbCheck = now;
     const geo = proj.toGeo(pose.x, pose.z);
@@ -1990,23 +1993,34 @@ async function loadBocage(cx: number, cz: number): Promise<void> {
     return;
   }
   const radius = Math.min(BOCAGE_RADIUS, Math.max(400, region.radius));
-  // A small disc first, so the hedges right next to the rider appear within a
-  // few seconds instead of after the whole zone. The second pass covers the
-  // rest: its tiles near the centre are already downloaded, and a hedge it
-  // finds again is not added twice.
-  const passes = radius > 400 ? [Math.min(250, radius), radius] : [radius];
+  // Three concentric reads at most: a very small disc first, so the hedges
+  // beside the rider appear within a second or two, then a middle disc and
+  // the full zone. In each disc the road hedges are added as soon as they are
+  // read, before the field pass: the rider sees the first hedge without
+  // waiting for the whole scan. The tiles of an inner disc stay cached for the
+  // next one, and a hedge found again is not added twice.
+  const passes: number[] = [];
+  for (const inner of [140, 280]) {
+    if (inner < radius) passes.push(inner);
+  }
+  passes.push(radius);
+  const shares =
+    passes.length === 3 ? [0.15, 0.25, 0.6] : passes.length === 2 ? [0.3, 0.7] : [1];
   ui.setRegionLoading('Bocage photo · lecture des photos aériennes');
   ui.setRegionProgress(0);
   let last: HedgeScanResult | null = null;
   /** Hedges already on screen from an earlier circle, in metres. */
   let injected = 0;
+  let passBase = 0;
   try {
-    for (const pass of passes) {
-      const inner = pass !== radius;
-      const span = inner ? 0.35 : 0.65;
-      const base = inner ? 0 : 0.35;
-      // Once the first hedges stand, keep that message: the second circle reads
-      // in the background and its own text would hide the good news.
+    for (let p = 0; p < passes.length; p++) {
+      const pass = passes[p];
+      const inner = p < passes.length - 1;
+      const span = shares[p];
+      const base = passBase;
+      passBase += span;
+      // Once the first hedges stand, keep that message: the next circles read
+      // in the background and their own text would hide the good news.
       if (injected === 0) {
         ui.setBocageStatus(
           inner
@@ -2025,14 +2039,25 @@ async function loadBocage(cx: number, cz: number): Promise<void> {
           loadHedgeTile(source, tx, ty, signal),
       };
       // First the hedges along the roads, then the hedges that close fields
-      // and gardens: both read the same tiles.
+      // and gardens: both read the same tiles. The roadside hedges go on
+      // screen before the field pass starts.
       const roadside = await scanHedges({
         ...scanOptions,
         onProgress: (done, total) => {
           const fraction = total > 0 ? done / total : 0;
-          ui.setRegionProgress(base + fraction * span * 0.55);
+          ui.setRegionProgress(base + fraction * span * 0.6);
         },
       });
+      // A new world was built while the tiles were downloading: these hedges
+      // belong to the previous projection and must not be added.
+      if (!started || generation !== worldGeneration) return;
+      let cells = 0;
+      if (roadside.ways.length > 0) {
+        cells += scene.setPhotoHedges(roadside.ways, proj);
+        ui.setBocageStatus(
+          `${Math.round(roadside.metres)} m de haies le long des routes autour de toi · lecture des parcelles…`,
+        );
+      }
       const tilesDown = roadside.failedTiles > Math.max(3, roadside.tiles * 0.4);
       const fields =
         roadside.aborted || tilesDown
@@ -2041,9 +2066,13 @@ async function loadBocage(cx: number, cz: number): Promise<void> {
               ...scanOptions,
               onProgress: (done, total) => {
                 const fraction = total > 0 ? done / total : 0;
-                ui.setRegionProgress(base + span * (0.55 + fraction * 0.45));
+                ui.setRegionProgress(base + span * (0.6 + fraction * 0.4));
               },
             });
+      if (!started || generation !== worldGeneration) return;
+      if (fields && fields.ways.length > 0) {
+        cells += scene.setPhotoHedges(fields.ways, proj);
+      }
       const ways = fields ? [...roadside.ways, ...fields.ways] : roadside.ways;
       const result: HedgeScanResult = {
         ways,
@@ -2060,9 +2089,6 @@ async function loadBocage(cx: number, cz: number): Promise<void> {
           `${result.missingTiles} sans image, ${result.failedTiles} en échec` +
           (fields ? `, parcelles ${Math.round(fields.metres)} m` : ''),
       );
-      // A new world was built while the tiles were downloading: these hedges
-      // belong to the previous projection and must not be added.
-      if (!started || generation !== worldGeneration) return;
       last = result;
       // The ground was read, even when it holds no hedge: do not scan it again
       // on every loop tick.
@@ -2070,7 +2096,6 @@ async function loadBocage(cx: number, cz: number): Promise<void> {
       bocageAnchor.z = cz;
       bocageAnchor.set = true;
       if (result.ways.length === 0) continue;
-      const cells = scene.setPhotoHedges(result.ways, proj);
       injected = Math.max(injected, result.metres);
       ui.setBocageStatus(
         inner

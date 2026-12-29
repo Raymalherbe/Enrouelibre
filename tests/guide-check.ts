@@ -422,8 +422,94 @@ export function runRouteChecks(): void {
     throw new Error('guide : le parcours est annoncé terminé à mi-chemin');
   }
 
+  // --- Roundabout direction -------------------------------------------------
+  // A roundabout drawn in the right-hand-traffic direction (south -> east ->
+  // north -> west on the map, the OSM way order) with four arms. `oneway` is
+  // not tagged: junction=roundabout implies it.
+  const rb = (x: number, z: number) => PROJ.toGeo(x, z);
+  const rbGraph = RoadGraph.build(
+    [
+      {
+        id: 50,
+        tags: { highway: 'secondary', junction: 'roundabout' },
+        coords: [
+          [0, 15],
+          [15, 0],
+          [0, -15],
+          [-15, 0],
+          [0, 15],
+        ].map(([x, z]) => rb(x, z)),
+      },
+      { id: 51, tags: { highway: 'secondary' }, coords: [rb(-60, 0), rb(-15, 0)] },
+      { id: 52, tags: { highway: 'secondary' }, coords: [rb(0, 60), rb(0, 15)] },
+      { id: 53, tags: { highway: 'secondary' }, coords: [rb(15, 0), rb(60, 0)] },
+      { id: 54, tags: { highway: 'secondary' }, coords: [rb(0, -15), rb(0, -60)] },
+    ],
+    PROJ,
+  );
+  const ring = rbGraph.edges.filter((edge) => edge.roundabout);
+  if (ring.length !== 4) throw new Error(`rond-point : ${ring.length} arc(s) au lieu de 4`);
+  for (const arc of ring) {
+    if (arc.oneway !== 1) throw new Error(`rond-point : arc sans sens unique (${arc.oneway})`);
+  }
+  const rbWest = rbGraph.nodes.find((n) => Math.abs(n.x + 15) < 0.5 && Math.abs(n.z) < 0.5);
+  const rbSouth = rbGraph.nodes.find((n) => Math.abs(n.x) < 0.5 && Math.abs(n.z - 15) < 0.5);
+  const westArm = rbGraph.edges.find((edge) => Math.abs(edge.pts[0].x + 60) < 1);
+  const southArm = rbGraph.edges.find((edge) => edge.pts[0].z > 50);
+  if (!rbWest || !rbSouth || !westArm || !southArm) {
+    throw new Error('rond-point : carrefour de test introuvable');
+  }
+  // Entering from the west arm, only the ring arc leaving towards the south
+  // is offered; the arc coming the other way is hidden.
+  const enter = rbGraph.optionsAt(rbWest.id, westArm.id, 90);
+  if (enter.length !== 1 || !enter[0] || enter[0].dir !== 1) {
+    throw new Error(
+      `rond-point : ${enter.length} entrée(s) offerte(s), attendu le seul sens du rond-point`,
+    );
+  }
+  const enteredEdge = rbGraph.edge(enter[0].edgeId);
+  if (
+    !enteredEdge.roundabout ||
+    enteredEdge.pts[enteredEdge.pts.length - 1].z < 10
+  ) {
+    throw new Error('rond-point : l’entrée part à contresens');
+  }
+  // Entering from the south arm, the ring must offer only its own direction
+  // (towards the east): both arcs are within the turn tolerance, so without
+  // the one-way rule the wrong-way arc would be offered too.
+  const fromSouth = rbGraph.optionsAt(rbSouth.id, southArm.id, 0);
+  if (
+    fromSouth.length !== 1 ||
+    fromSouth[0].dir !== 1 ||
+    !rbGraph.edge(fromSouth[0].edgeId).pts.some((p) => p.x > 10)
+  ) {
+    throw new Error(
+      `rond-point : ${fromSouth.length} arc(s) offert(s) depuis le sud, attendu le seul sens du rond-point`,
+    );
+  }
+  // On the ring at the south node (arriving along the arc), the exit road and
+  // the next legal arc are offered; the arc going back the wrong way round
+  // is not.
+  const lastPts = enteredEdge.pts;
+  const p1 = lastPts[lastPts.length - 2];
+  const p2 = lastPts[lastPts.length - 1];
+  const inBearing =
+    ((Math.atan2(p2.x - p1.x, -(p2.z - p1.z)) * 180) / Math.PI + 360) % 360;
+  const after = rbGraph.optionsAt(rbSouth.id, enteredEdge.id, inBearing);
+  if (!after.some((o) => o.edgeId === southArm.id)) {
+    throw new Error('rond-point : la sortie n’est pas offerte');
+  }
+  const ringOut = after.filter((o) => rbGraph.edge(o.edgeId).roundabout);
+  if (ringOut.length !== 1 || ringOut[0].dir !== 1) {
+    throw new Error('rond-point : l’arc à contresens est offert');
+  }
+  if (!rbGraph.edge(ringOut[0].edgeId).pts.some((p) => p.x > 10)) {
+    throw new Error('rond-point : le rond-point repart à contresens');
+  }
+
   console.log(
     'parcours GPX : OK (nom, doublons, rtept, altitudes, fichier vide refusé, carrefour nord/sud, ' +
-      'départ sur la route de la trace dans le bon sens, hors trace, détour puis retour sur la trace, fin)',
+      'départ sur la route de la trace dans le bon sens, hors trace, détour puis retour sur la trace, fin, ' +
+      'rond-point dans le bon sens)',
   );
 }

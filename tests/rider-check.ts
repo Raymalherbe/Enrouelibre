@@ -353,6 +353,69 @@ export function runRiderChecks(): void {
     }
   }
 
+  // Danseuse : le vélo se balance sous le coureur, le buste contre-bascule
+  // pour rester au-dessus du cadre, les hanches suivent le coup de pédale et
+  // le corps monte à chaque poussée.
+  {
+    const dancer = new Cyclist(DEFAULT_RIDER);
+    const parts = dancer as unknown as {
+      leanGroup: THREE.Group;
+      upper: THREE.Group;
+    };
+    for (let i = 0; i < 180; i++) {
+      dancer.update(1 / 60, 8, i * 0.1, 0, 0, 1, true, false, 90);
+    }
+    let rollMin = Infinity;
+    let rollMax = -Infinity;
+    let netMin = Infinity;
+    let netMax = -Infinity;
+    let sideMin = Infinity;
+    let sideMax = -Infinity;
+    let riseMin = Infinity;
+    let riseMax = -Infinity;
+    for (let i = 0; i < 80; i++) {
+      dancer.update(1 / 60, 8, (180 + i) * 0.1, 0, 0, 1, true, false, 90);
+      const roll = parts.leanGroup.rotation.z;
+      const net = roll + parts.upper.rotation.z;
+      rollMin = Math.min(rollMin, roll);
+      rollMax = Math.max(rollMax, roll);
+      netMin = Math.min(netMin, net);
+      netMax = Math.max(netMax, net);
+      sideMin = Math.min(sideMin, parts.upper.position.x);
+      sideMax = Math.max(sideMax, parts.upper.position.x);
+      riseMin = Math.min(riseMin, parts.upper.position.y);
+      riseMax = Math.max(riseMax, parts.upper.position.y);
+    }
+    const rollSwing = rollMax - rollMin;
+    const netSwing = netMax - netMin;
+    if (rollSwing < 0.1) {
+      throw new Error(
+        `cycliste : le vélo ne se balance pas assez en danseuse (${rollSwing.toFixed(3)} rad)`,
+      );
+    }
+    if (rollSwing > 0.2) {
+      throw new Error(
+        `cycliste : le vélo se balance trop en danseuse (${rollSwing.toFixed(3)} rad)`,
+      );
+    }
+    if (netSwing > rollSwing * 0.35) {
+      throw new Error(
+        `cycliste : le buste suit trop la selle au lieu de rester sur le cadre (${netSwing.toFixed(3)} rad)`,
+      );
+    }
+    if (sideMax - sideMin < 0.03) {
+      throw new Error(
+        `cycliste : les hanches ne suivent pas le coup de pédale (${(sideMax - sideMin).toFixed(3)} m)`,
+      );
+    }
+    if (riseMax - riseMin < 0.008) {
+      throw new Error(
+        `cycliste : le corps ne monte pas à chaque poussée (${(riseMax - riseMin).toFixed(3)} m)`,
+      );
+    }
+    dancer.dispose();
+  }
+
   // The handlebar camera reads the frame's roll and pitch from the cyclist:
   // in a bend the handlebar leans, on a slope it pitches.
   const leaned = new Cyclist(DEFAULT_RIDER);

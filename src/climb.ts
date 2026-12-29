@@ -7,6 +7,7 @@ import {
   ColPoint,
   ElevationPoint,
   isClimbSide,
+  isColSide,
   nextKmGrade,
 } from './cols';
 import { angleDiffDeg, bearing, clamp, GeoPoint } from './geo';
@@ -158,7 +159,9 @@ export function findClimb(
     for (let si = 0; si < col.sides.length; si++) {
       const side = col.sides[si];
       const pts = side.points;
-      if (pts.length < 2 || !isClimbSide(side.length, side.gain)) continue;
+      // Named cols keep their own, stricter threshold: the lowered côte
+      // threshold must not turn a small pass into a panel with col furniture.
+      if (pts.length < 2 || !isColSide(side.length, side.gain)) continue;
       const summit = pts[pts.length - 1].ele;
       for (let i = 0; i + 1 < pts.length; i++) {
         const a = pts[i];
@@ -342,7 +345,8 @@ function walkRoad(
 /**
  * The climb of the road under the rider, read from the road's own altitudes
  * when no named col covers it: the foot, the summit and the profile come from
- * the roads and the terrain. A côte of 500 m makes a climb, as a pass does.
+ * the roads and the terrain. A côte of 500 m makes a climb, as a pass does,
+ * and so does a shorter steep one.
  */
 export function findRoadClimb(
   graph: RoadGraph,
@@ -387,8 +391,13 @@ export function findRoadClimb(
   const gainLeft = summit.ele - rider.ele;
   if (remaining < MIN_LEFT || gainLeft < 1) return null;
 
-  // Foot: the lowest point behind before the road climbs again.
+  // Foot: the lowest point behind before the road climbs again. The walk also
+  // stops once the climb averaged from behind to the summit falls under
+  // ROAD_MIN_AVG: a flat road or a town 4 km behind must not become the foot,
+  // which drove the average under 2 % and hid the whole côte. The sample that
+  // broke the grade is not kept as the foot.
   let lowest = Infinity;
+  let flatBehind = false;
   const backward = walkRoad(
     graph,
     hf,
@@ -397,15 +406,21 @@ export function findRoadClimb(
     edge.length - s,
     ROAD_WALK,
     (samples) => {
-      const ele = samples[samples.length - 1].ele;
-      if (ele < lowest) lowest = ele;
-      return ele - lowest >= ROAD_FOOT_RISE;
+      const last = samples[samples.length - 1];
+      if (last.ele < lowest) lowest = last.ele;
+      if (last.ele - lowest >= ROAD_FOOT_RISE) return true;
+      if ((summit.ele - last.ele) * 100 < ROAD_MIN_AVG * (last.d + remaining)) {
+        flatBehind = true;
+        return true;
+      }
+      return false;
     },
   );
   if (backward.length < 2) return null;
+  const footEnd = flatBehind ? backward.length - 1 : backward.length;
   let footIndex = 0;
   let low = backward[0].ele;
-  for (let i = 1; i < backward.length; i++) {
+  for (let i = 1; i < footEnd; i++) {
     const ele = backward[i].ele;
     if (ele < low) {
       low = ele;
@@ -415,15 +430,16 @@ export function findRoadClimb(
     }
   }
   const foot = backward[footIndex];
-  // No real summit, or the road was still going down at the edge of the
-  // loaded map: part of the climb is outside the map. The panel says so
-  // instead of showing a made-up summit or foot.
+  // No real summit, or the road was still climbing at the edge of the loaded
+  // map when the walk ran out: part of the climb is outside the map. The panel
+  // says so instead of showing a made-up summit or foot. A foot cut short
+  // because the road behind was too flat is complete: the climb starts there.
   const partial = !summitFound || footIndex === backward.length - 1;
   const done = foot.d;
   const length = done + remaining;
   const gain = summit.ele - foot.ele;
   if (!isClimbSide(length, gain)) return null;
-  if ((100 * gain) / length < ROAD_MIN_AVG) return null;
+  if (gain * 100 < ROAD_MIN_AVG * length) return null;
 
   // Foot to summit: the way behind the rider in reverse, then the way ahead.
   const points: ElevationPoint[] = [];

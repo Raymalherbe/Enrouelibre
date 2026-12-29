@@ -172,13 +172,26 @@ export function climbRoad(tags: Record<string, string>): boolean {
   return RIDEABLE.test(tags.highway ?? '');
 }
 
-/** Shortest climb kept, in metres, and its smallest height gain. */
-const MIN_CLIMB_LENGTH = 400;
-const MIN_CLIMB_GAIN = 20;
+/** Shortest côte read from the road, in metres, and its smallest height gain. */
+const MIN_CLIMB_LENGTH = 300;
+const MIN_CLIMB_GAIN = 15;
 
-/** True for a rise kept as a climb: a côte of 500 m and its 20 m of gain. */
+/** True for a rise kept as a côte read from the road: 500 m at 3 %, or 350 m at 6 %. */
 export function isClimbSide(length: number, gain: number): boolean {
   return length >= MIN_CLIMB_LENGTH && gain >= MIN_CLIMB_GAIN;
+}
+
+/**
+ * Named cols keep the stricter threshold. A small pass that only reaches 300 m
+ * or 15 m of gain must not raise a foot panel, kilometre signs, posts and
+ * rails: those belong to real climbs, not to a bump with a name.
+ */
+const MIN_COL_LENGTH = 400;
+const MIN_COL_GAIN = 20;
+
+/** True for a side of a named col that gets its panels and markers. */
+export function isColSide(length: number, gain: number): boolean {
+  return length >= MIN_COL_LENGTH && gain >= MIN_COL_GAIN;
 }
 
 /** Box average over `half` samples on each side. */
@@ -559,7 +572,7 @@ export function colFromRoute(route: GpxRoute, id = -1): ColInfo | null {
   }
   const length = d;
   const gain = points[points.length - 1].ele - points[0].ele;
-  if (!isClimbSide(length, gain)) return null;
+  if (!isColSide(length, gain)) return null;
   const avg = (100 * gain) / length;
   const side: ColSide = {
     footName: null,
@@ -918,7 +931,7 @@ export class ColService {
     const sides: ColSide[] = [];
     for (const side of walked) {
       const prof = climbProfile(side, eleAt, summitEle);
-      if (!prof || !isClimbSide(prof.length, prof.gain)) continue;
+      if (!prof || !isColSide(prof.length, prof.gain)) continue;
       const points: ColPoint[] = prof.points.map((p) => ({
         lat: p.lat,
         lon: p.lon,
