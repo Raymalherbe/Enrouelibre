@@ -168,6 +168,15 @@ export function climbRoad(tags: Record<string, string>): boolean {
   return RIDEABLE.test(tags.highway ?? '');
 }
 
+/** Shortest climb kept, in metres, and its smallest height gain. */
+const MIN_CLIMB_LENGTH = 400;
+const MIN_CLIMB_GAIN = 20;
+
+/** True for a rise kept as a climb: a côte of 500 m and its 20 m of gain. */
+export function isClimbSide(length: number, gain: number): boolean {
+  return length >= MIN_CLIMB_LENGTH && gain >= MIN_CLIMB_GAIN;
+}
+
 /** Box average over `half` samples on each side. */
 function smooth(values: number[], half: number): number[] {
   const out: number[] = [];
@@ -228,7 +237,7 @@ function climbProfile(
   if (length < 250) return null;
 
   const STEP = 10;
-  const count = Math.max(2, Math.floor(length / STEP) + 1);
+  const count = Math.max(2, Math.ceil(length / STEP) + 1);
   const ds: number[] = [];
   const es: number[] = [];
   const geo: GeoPoint[] = [];
@@ -245,8 +254,25 @@ function climbProfile(
     es.push(raw[seg - 1] + (raw[seg] - raw[seg - 1]) * t);
     ds.push(target);
   }
-  // A 500 m box keeps the DEM noise out of the grades the signs show.
-  const esm = smooth(es, 25);
+  // A 500 m box keeps the DEM noise out of the grades the signs show. Its
+  // width follows the climb: such a box on a 500 m côte would flatten it.
+  const half = Math.min(25, Math.max(2, Math.round(count / 8)));
+  const esm = smooth(es, half);
+  // The one-sided box lags behind the real altitude at both ends of the
+  // profile. Bring the curve back to the pass altitude and to the foot DEM
+  // over that box: snapping the last point alone drew a false wall at the top.
+  const anchor = (index: number, target: number): void => {
+    const delta = target - esm[index];
+    const step = index === 0 ? 1 : -1;
+    for (let k = 1; k <= half; k++) {
+      const j = index + step * k;
+      if (j < 0 || j >= esm.length) break;
+      esm[j] += (delta * (half + 1 - k)) / (half + 1);
+    }
+    esm[index] = target;
+  };
+  anchor(0, summitEle);
+  anchor(esm.length - 1, es[es.length - 1]);
   const footEle = esm[esm.length - 1];
   const gain = summitEle - footEle;
   const avg = (100 * gain) / length;
@@ -264,7 +290,6 @@ function climbProfile(
   for (let k = geo.length - 1; k >= 0; k--) {
     points.push({ lat: geo[k].lat, lon: geo[k].lon, d: length - ds[k], ele: esm[k] });
   }
-  points[points.length - 1].ele = summitEle;
   return { length, gain, avg, max, points };
 }
 
@@ -530,7 +555,7 @@ export function colFromRoute(route: GpxRoute, id = -1): ColInfo | null {
   }
   const length = d;
   const gain = points[points.length - 1].ele - points[0].ele;
-  if (length < 400 || gain < 60) return null;
+  if (!isClimbSide(length, gain)) return null;
   const avg = (100 * gain) / length;
   const side: ColSide = {
     footName: null,
@@ -889,7 +914,7 @@ export class ColService {
     const sides: ColSide[] = [];
     for (const side of walked) {
       const prof = climbProfile(side, eleAt, summitEle);
-      if (!prof || prof.length < 400 || prof.gain < 60) continue;
+      if (!prof || !isClimbSide(prof.length, prof.gain)) continue;
       const points: ColPoint[] = prof.points.map((p) => ({
         lat: p.lat,
         lon: p.lon,

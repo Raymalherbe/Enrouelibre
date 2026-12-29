@@ -119,9 +119,12 @@ export class TerrainLayer {
     const cz0 = Math.floor(pz / CHUNK_SIZE);
     const needed = new Set<string>();
 
+    // A full square of chunks: cutting the four corners left holes in the
+    // ground right beside the rider in the diagonal directions, where the sky
+    // showed through. A square gives a covered disc of at least r × CHUNK_SIZE
+    // around the rider, the reach the far relief relies on.
     for (let dz = -r; dz <= r; dz++) {
       for (let dx = -r; dx <= r; dx++) {
-        if (Math.hypot(dx, dz) > r + 0.35) continue;
         const cx = cx0 + dx;
         const cz = cz0 + dz;
         const key = `${cx},${cz}`;
@@ -549,5 +552,14 @@ export class TerrainLayer {
 
   get loadedChunks(): number {
     return this.chunks.size;
+  }
+
+  /**
+   * Ground radius the near terrain always covers around the rider, wherever the
+   * rider stands in its chunk, in metres: the far relief hides inside this
+   * reach.
+   */
+  get coverageRadius(): number {
+    return this.quality.viewRadius * CHUNK_SIZE;
   }
 }

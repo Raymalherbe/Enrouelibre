@@ -20,10 +20,11 @@ const OUTER = 5600;
 /** Sampling step of the far mesh, in metres. */
 const STEP = 30;
 /**
- * The near terrain covers at least 960 m around the rider. The far mesh is
- * hidden inside this radius, so its seam never shows.
+ * How far the far mesh runs under the near terrain. The hole is cut from the
+ * near reach, less this overlap, so the two meshes always meet instead of
+ * leaving a ring of sky between them.
  */
-const HOLE = 900;
+const HOLE_OVERLAP = 60;
 /** Near heights take over from 1.2 km to this distance, so the two meshes meet. */
 const NEAR_BLEND = 3000;
 /** Far tiles are fetched over this radius; the mesh stays inside. */
@@ -73,7 +74,8 @@ export class DistantRelief {
   private elev = new ElevationService(FAR_ZOOM);
   private uniforms = {
     hole: { value: new THREE.Vector2(0, 0) },
-    holeRadius: { value: HOLE },
+    /** Replaced every frame by `update` from the near ground reach. */
+    holeRadius: { value: 900 },
     snow: { value: 0 },
     tint: { value: new THREE.Vector3(1, 1, 1) },
   };
@@ -125,9 +127,15 @@ export class DistantRelief {
     this.uniforms.tint.value.set(tint[0], tint[1], tint[2]);
   }
 
-  /** The rider's position: the near terrain disc that hides the seam. */
-  update(x: number, z: number): void {
+  /**
+   * The rider's position and the ground reach `nearReach` the near terrain
+   * always covers around it. The far mesh is cut inside that reach, less a
+   * small overlap, so the seam stays hidden whatever the quality. The reduced
+   * quality shrinks that reach, and the old fixed hole let the sky show.
+   */
+  update(x: number, z: number, nearReach: number): void {
     this.uniforms.hole.value.set(x, z);
+    this.uniforms.holeRadius.value = Math.max(1, nearReach - HOLE_OVERLAP);
   }
 
   /**

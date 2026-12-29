@@ -9,6 +9,8 @@ import { defaultDemStorage, DemStorage } from './offline';
 const TILE_SIZE = 256;
 const TILE_URL = (z: number, x: number, y: number) =>
   `https://s3.amazonaws.com/elevation-tiles-prod/terrarium/${z}/${x}/${y}.png`;
+/** A relief tile must not hang a load: its download gives up after this delay, in ms. */
+const DEM_TIMEOUT_MS = 12_000;
 
 interface DemTile {
   data: Float32Array;
@@ -92,26 +94,37 @@ export class ElevationService {
 
   /** Fetch and decode one DEM tile from the network, without any cache. */
   protected async downloadTile(z: number, x: number, y: number): Promise<Float32Array> {
-    const res = await fetch(TILE_URL(z, x, y), { mode: 'cors', cache: 'force-cache' });
-    if (!res.ok) throw new Error(`DEM tile ${z}/${x}/${y} -> HTTP ${res.status}`);
-    const blob = await res.blob();
-    const bitmap = await createImageBitmap(blob);
-    const canvas = document.createElement('canvas');
-    canvas.width = TILE_SIZE;
-    canvas.height = TILE_SIZE;
-    const ctx = canvas.getContext('2d', { willReadFrequently: true });
-    if (!ctx) throw new Error('2D context unavailable');
-    ctx.drawImage(bitmap, 0, 0);
-    bitmap.close();
-    const img = ctx.getImageData(0, 0, TILE_SIZE, TILE_SIZE).data;
-    const data = new Float32Array(TILE_SIZE * TILE_SIZE);
-    for (let i = 0; i < data.length; i++) {
-      const r = img[i * 4];
-      const g = img[i * 4 + 1];
-      const b = img[i * 4 + 2];
-      data[i] = r * 256 + g + b / 256 - 32768;
+    // A stalled tile server must not keep the whole load waiting.
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), DEM_TIMEOUT_MS);
+    try {
+      const res = await fetch(TILE_URL(z, x, y), {
+        mode: 'cors',
+        cache: 'force-cache',
+        signal: controller.signal,
+      });
+      if (!res.ok) throw new Error(`DEM tile ${z}/${x}/${y} -> HTTP ${res.status}`);
+      const blob = await res.blob();
+      const bitmap = await createImageBitmap(blob);
+      const canvas = document.createElement('canvas');
+      canvas.width = TILE_SIZE;
+      canvas.height = TILE_SIZE;
+      const ctx = canvas.getContext('2d', { willReadFrequently: true });
+      if (!ctx) throw new Error('2D context unavailable');
+      ctx.drawImage(bitmap, 0, 0);
+      bitmap.close();
+      const img = ctx.getImageData(0, 0, TILE_SIZE, TILE_SIZE).data;
+      const data = new Float32Array(TILE_SIZE * TILE_SIZE);
+      for (let i = 0; i < data.length; i++) {
+        const r = img[i * 4];
+        const g = img[i * 4 + 1];
+        const b = img[i * 4 + 2];
+        data[i] = r * 256 + g + b / 256 - 32768;
+      }
+      return data;
+    } finally {
+      clearTimeout(timer);
     }
-    return data;
   }
 
   private evict() {

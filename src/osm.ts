@@ -58,6 +58,9 @@ const MIRRORS = [
 
 const MIRROR_TIMEOUT_MS = 40_000;
 const OSM_API_MAX_RADIUS = 1500;
+/** A tile must not hang a load: its two sources get shorter limits than a disc. */
+const TILE_API_TIMEOUT_MS = 25_000;
+const TILE_MIRROR_TIMEOUT_MS = 15_000;
 
 const RIDEABLE_SKIP = new Set([
   'motorway',
@@ -351,11 +354,12 @@ async function fetchFromOsmApiBBox(
   signal?: AbortSignal,
   onProgress?: DownloadProgress,
   allowEmpty = false,
+  timeoutMs = 60_000,
 ): Promise<WorldData> {
   const bbox = roundedBBox(bounds);
   onStatus?.('Routes OSM · API OSM');
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 60_000);
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
   const onAbort = () => controller.abort();
   signal?.addEventListener('abort', onAbort);
 
@@ -447,6 +451,7 @@ async function fetchOverpassQuery(
   signal?: AbortSignal,
   onProgress?: DownloadProgress,
   allowEmpty = false,
+  mirrorTimeoutMs = MIRROR_TIMEOUT_MS,
 ): Promise<WorldData> {
   const errors: string[] = [];
 
@@ -455,7 +460,7 @@ async function fetchOverpassQuery(
     const host = new URL(mirror).hostname;
     onStatus?.(`Routes OSM · ${host}`);
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), MIRROR_TIMEOUT_MS);
+    const timer = setTimeout(() => controller.abort(), mirrorTimeoutMs);
     const onAbort = () => controller.abort();
     signal?.addEventListener('abort', onAbort);
     try {
@@ -538,7 +543,16 @@ export async function fetchBboxWorldData(
   const errors: string[] = [];
 
   try {
-    return await fetchFromOsmApiBBox(bounds, center, radius, onStatus, signal, onProgress, true);
+    return await fetchFromOsmApiBBox(
+      bounds,
+      center,
+      radius,
+      onStatus,
+      signal,
+      onProgress,
+      true,
+      TILE_API_TIMEOUT_MS,
+    );
   } catch (error) {
     errors.push(error instanceof Error ? error.message : String(error));
     onStatus?.('API OSM indisponible · essai Overpass…');
@@ -553,6 +567,7 @@ export async function fetchBboxWorldData(
       signal,
       onProgress,
       true,
+      TILE_MIRROR_TIMEOUT_MS,
     );
   } catch (error) {
     errors.push(error instanceof Error ? error.message : String(error));

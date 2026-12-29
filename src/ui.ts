@@ -1,6 +1,7 @@
 // All DOM wiring: start screen, HUD stats, simulation bar, junction choice,
 // settings panel. The engine talks to the UI only through this class.
 
+import { ClimbState, gradeColor } from './climb';
 import { COL_ROUTES } from './colroutes';
 import { QualityPreset } from './config';
 import { MAX_SAVED_TRACKS } from './gpxelev';
@@ -65,6 +66,17 @@ export interface SummaryWorkout {
 export interface SummaryData {
   stats: SummaryStat[];
   workout: SummaryWorkout | null;
+}
+
+/** One finished ride of the start screen list, already written. */
+export interface HistoryItemView {
+  id: string;
+  /** Day and hour of the ride. */
+  title: string;
+  /** Distance, duration and climb. */
+  line: string;
+  /** Average power and workout name, when there was one. */
+  detail: string;
 }
 
 /** One jersey of the dressing, as the rail draws it. */
@@ -236,6 +248,12 @@ export interface UiHandlers {
   onSummaryDownload(): void;
   /** Télécharger la sortie en fichier Garmin (.fit), en vélo virtuel. */
   onSummaryDownloadFit(): void;
+  /** Télécharger la trace résumée au format GPX. */
+  onSummaryDownloadGpx(): void;
+  /** Relancer le chargement qui vient d'échouer. */
+  onRetryStart(): void;
+  /** Ouvrir le résumé d'une sortie de l'historique. */
+  onHistoryOpen(id: string): void;
   onPowerDelta(delta: number): void;
   onPower(value: number): void;
   /** Change de braquet virtuel : +1 plus dur, -1 plus souple. */
@@ -314,10 +332,15 @@ export interface UiHandlers {
   onWorkoutErg(on: boolean): void;
 }
 
-function must<T extends HTMLElement>(id: string): T {
+function must<T extends Element = HTMLElement>(id: string): T {
   const el = document.getElementById(id);
   if (!el) throw new Error(`Élément #${id} manquant dans index.html`);
-  return el as T;
+  return el as unknown as T;
+}
+
+/** `12,4` for 12.4: the French decimal comma of the HUD. */
+function fixedFr(value: number, digits: number): string {
+  return value.toFixed(digits).replace('.', ',');
 }
 
 const SIDE_LABEL: Record<ChoiceSide, string> = {
@@ -371,6 +394,23 @@ export class Ui {
   private summaryWorkoutName = must('summary-workout-name');
   private summaryWorkoutHead = must('summary-workout-head');
   private summaryWorkoutRows = must('summary-workout-rows');
+  private btnRetryStart = must<HTMLButtonElement>('btn-retry-start');
+  private startError = must('start-error');
+  private historyBlock = must('history-block');
+  private historyList = must('history-list');
+  private climbPanel = must('climb');
+  private climbName = must('cl-name');
+  private climbRemaining = must('cl-remaining');
+  private climbAvg = must('cl-avg');
+  private climbGain = must('cl-gain');
+  private climbNext = must('cl-next');
+  private climbLine = must<SVGPolylineElement>('cl-line');
+  private climbArea = must<SVGPolygonElement>('cl-area');
+  private climbDot = must('cl-dot');
+  /** Climb drawn in the panel; empty until one is shown. */
+  private climbKey = '';
+  private climbMin = 0;
+  private climbSpan = 1;
   private stDist = must('st-dist');
   private stTime = must('st-time');
   private stGain = must('st-gain');
@@ -604,6 +644,14 @@ export class Ui {
       if (this.pick) this.openPreride();
     });
     this.btnResumeRide.addEventListener('click', () => this.handlers.onResumeRide());
+    this.btnRetryStart.addEventListener('click', () => this.handlers.onRetryStart());
+    this.historyList.addEventListener('click', (event) => {
+      const button = (event.target as HTMLElement).closest<HTMLButtonElement>(
+        'button[data-history]',
+      );
+      const id = button?.dataset.history;
+      if (id) this.handlers.onHistoryOpen(id);
+    });
 
     const submitSearch = () => {
       const q = this.searchInput.value.trim();
@@ -807,9 +855,38 @@ export class Ui {
   }
 
   setStartBusy(message: string | null): void {
+    if (message !== null) this.setStartError(null);
     this.btnStart.disabled = message !== null || !this.pick;
     this.bootStatus.textContent = message ?? '';
     if (message === null) this.setStartProgress(null);
+  }
+
+  /** Load failure of the start screen: its message and the « Réessayer » button. */
+  setStartError(message: string | null): void {
+    this.startError.classList.toggle('hidden', message === null);
+    this.startError.textContent = message ?? '';
+    this.btnRetryStart.classList.toggle('hidden', message === null);
+  }
+
+  /** Finished rides of the start screen, newest first. */
+  setRideHistory(items: HistoryItemView[]): void {
+    this.historyBlock.classList.toggle('hidden', items.length === 0);
+    this.historyList.replaceChildren(
+      ...items.map((item) => {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'history-item';
+        button.dataset.history = item.id;
+        const title = document.createElement('b');
+        title.textContent = item.title;
+        const line = document.createElement('span');
+        line.textContent = item.line;
+        const detail = document.createElement('span');
+        detail.textContent = item.detail;
+        button.append(title, line, detail);
+        return button;
+      }),
+    );
   }
 
   /**
@@ -861,6 +938,9 @@ export class Ui {
     must('summary-download-fit').addEventListener('click', () =>
       this.handlers.onSummaryDownloadFit(),
     );
+    must('summary-download-gpx').addEventListener('click', () =>
+      this.handlers.onSummaryDownloadGpx(),
+    );
   }
 
   /** Pause : la feuille dit où en est la balade, et propose reprendre ou sortir. */
@@ -905,6 +985,49 @@ export class Ui {
       }
     }
     this.summarySheet.classList.toggle('hidden', !data);
+  }
+
+  /**
+   * The climb under the rider: its name, what is left, and the profile with a
+   * dot at the rider's place, coloured by the grade ahead. The chart is drawn
+   * again only when the climb changes; the figures and the dot follow the
+   * rider. Null hides the panel.
+   */
+  showClimb(climb: ClimbState | null): void {
+    if (!climb) {
+      this.climbPanel.classList.add('hidden');
+      this.climbKey = '';
+      return;
+    }
+    // Chart box: 240 units wide, 26 high; the profile spans x 6..234, y 5..20.
+    const x = (d: number) => 6 + (228 * d) / Math.max(1, climb.length);
+    const y = (ele: number) => 20 - (15 * (ele - this.climbMin)) / this.climbSpan;
+    if (climb.key !== this.climbKey) {
+      this.climbKey = climb.key;
+      this.climbName.textContent = climb.name;
+      const elevations = climb.profile.map((point) => point.ele);
+      this.climbMin = Math.min(...elevations);
+      this.climbSpan = Math.max(1, Math.max(...elevations) - this.climbMin);
+      const points = climb.profile.map(
+        (point) => `${x(point.d).toFixed(1)},${y(point.ele).toFixed(1)}`,
+      );
+      this.climbLine.setAttribute('points', points.join(' '));
+      this.climbArea.setAttribute(
+        'points',
+        `6,22 ${points.join(' ')} ${x(climb.length).toFixed(1)},22`,
+      );
+    }
+    this.climbRemaining.textContent =
+      climb.remaining >= 1000
+        ? `${fixedFr(climb.remaining / 1000, 1)} km`
+        : `${Math.round(climb.remaining)} m`;
+    this.climbAvg.textContent = `${fixedFr(climb.avgLeft, 1)} %`;
+    this.climbGain.textContent = `${Math.round(climb.gainLeft)} m`;
+    this.climbNext.textContent = `prochain km ${climb.nextKm >= 0 ? '+' : ''}${fixedFr(climb.nextKm, 1)} %`;
+    this.climbDot.style.left = `${((x(climb.done) / 240) * 100).toFixed(2)}%`;
+    this.climbDot.style.top = `${((y(climb.ele) / 26) * 100).toFixed(2)}%`;
+    this.climbDot.style.background = gradeColor(climb.grade);
+    this.climbPanel.classList.remove('hidden');
   }
 
   private bindSimBar(): void {

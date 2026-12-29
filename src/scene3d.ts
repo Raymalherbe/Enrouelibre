@@ -846,7 +846,9 @@ export class Scene3D {
       this.terrain.update(pose.x, pose.z);
       this.details.update(pose.x, pose.z, dt);
       this.sea.update(dt);
-      this.distant.update(pose.x, pose.z);
+      // The far relief starts where the near ground really stops: reduced
+      // quality shrinks the terrain reach, and the fixed hole let the sky show.
+      this.distant.update(pose.x, pose.z, this.terrain.coverageRadius);
     }
     this.cols.update(pose.x, pose.z, dt);
 

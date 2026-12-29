@@ -438,8 +438,8 @@ export class TileWorldLoader {
       }
     }
     if (samples.length === 0) {
-      const detail = firstError ? ` Détail : ${firstError}` : '';
-      throw new Error(`Impossible de charger les tuiles OSM.${detail}`);
+      // The tile error already says what failed (HTTP 429, timeout, cut link).
+      throw new Error(firstError || 'Impossible de charger les tuiles OSM.');
     }
 
     this.evict(protect);
@@ -516,6 +516,9 @@ export class TileWorldLoader {
     if (running) return running;
     let task: Promise<TileOutcome>;
     task = this.schedule(async (): Promise<TileOutcome> => {
+      // The load was abandoned while this tile waited in the queue: do not
+      // spend a request on it.
+      if (signal?.aborted) return { ok: false, error: 'Requête annulée' };
       try {
         // A tile kept on the device from an earlier visit needs no network.
         const stored = this.storage
@@ -525,13 +528,14 @@ export class TileWorldLoader {
           this.cache.set(tile.key, { data: stored, used: ++this.tick });
           return { ok: true, data: stored };
         }
+        // A failed tile is not kept: trying again fetches only this one.
         const data = await this.fetchTile(tile.bbox, onStatus, undefined, signal);
         this.fetches++;
         this.cache.set(tile.key, { data, used: ++this.tick });
         if (this.storage) void this.storage.put(tile.key, data).catch(() => {});
         return { ok: true, data };
       } catch (error) {
-        this.failures++;
+        if (!signal?.aborted) this.failures++;
         return { ok: false, error: error instanceof Error ? error.message : String(error) };
       }
     }).finally(() => {

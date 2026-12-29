@@ -19,7 +19,7 @@ import {
 import { DEFAULT_START, DEM_ZOOM, QUALITY_PRESETS, QualityPreset } from './config';
 import { ElevationService } from './elevation';
 import { haversine, LocalProjection } from './geo';
-import { GpxRoute, RideTrack, gpxFileName, parseGpx, routeLength, toGpx } from './gpx';
+import { GpxRoute, RideTrack, gpxFileName, parseGpx, routeLength, toGpx, TrackPoint } from './gpx';
 import {
   elevationPoints,
   GpxElevation,
@@ -98,7 +98,15 @@ import {
 import { searchPlace, WorldData } from './osm';
 import { TILE_PREFETCH_MARGIN, TileWorldLoader, WorldAccumulator } from './tiles';
 import { climbRoad, colFromRoute, ColInfo, ColService, roadKey } from './cols';
+import { findClimb } from './climb';
+import {
+  addRideHistory,
+  loadRideHistory,
+  RideHistoryEntry,
+  RideHistoryMetrics,
+} from './history';
 import { BUILTIN_COL_TRACKS, isBuiltinTrack } from './coltracks';
+import { COL_ROUTES } from './colroutes';
 import { AutoQuality, reducedQuality } from './perf';
 import {
   cadenceDrivesRide,
@@ -122,7 +130,15 @@ import {
   WEATHER_LABELS,
   WeatherKind,
 } from './environment';
-import { SensorKind, SummaryData, SummaryStat, SummaryWorkout, Ui, sideOf } from './ui';
+import {
+  HistoryItemView,
+  SensorKind,
+  SummaryData,
+  SummaryStat,
+  SummaryWorkout,
+  Ui,
+  sideOf,
+} from './ui';
 import {
   buildWorkout,
   estimatedHeart,
@@ -293,6 +309,9 @@ const rideTrack = new RideTrack();
 let route: GpxRoute | null = null;
 /** Panels and kilometre signs of a built-in col route, read from its GPX trace. */
 let routeCols: ColInfo[] | null = null;
+/** Cols found around the rider: the HUD climb panel follows their profiles. */
+let nearbyCols: ColInfo[] = [];
+let lastClimbCheck = 0;
 /** Set when the rider forgot the GPX slopes: the game relief comes back. */
 const GPX_OFF_STORAGE = 'enrouelibre.gpxoff';
 
@@ -430,6 +449,18 @@ let summaryMap: MapView | null = null;
 /** The ride left aside, kept on the phone so the home screen can resume it. */
 let savedRide: SavedRide | null = null;
 let lastRideSave = 0;
+/** Finished rides kept on the phone, and the one open in the summary sheet. */
+let rideHistory: RideHistoryEntry[] = [];
+let viewedHistory: RideHistoryEntry | null = null;
+/** The last start request, kept to offer « Réessayer » when its load fails. */
+let lastStartAttempt: {
+  center: { lon: number; lat: number };
+  radius: number;
+  inverted: boolean;
+  restore: SavedRide | null;
+} | null = null;
+/** Longest a start load may take before the rider is offered to retry. */
+const START_TIMEOUT_MS = 180_000;
 
 // Bocage read from aerial photos: opt-in, off by default, kept once chosen.
 let bocageEnabled = savedSettings.bocage === true;
@@ -520,10 +551,14 @@ async function boot(): Promise<void> {
     onRideQuit: () => quitToSummary(),
     onSummaryClose: () => {
       ui.showSummary(null);
-      quitRide();
+      if (started) quitRide();
+      else closeHistorySummary();
     },
     onSummaryDownload: () => downloadTcx(),
     onSummaryDownloadFit: () => downloadFit(),
+    onSummaryDownloadGpx: () => downloadSummaryGpx(),
+    onRetryStart: () => retryStart(),
+    onHistoryOpen: (id) => openHistoryEntry(id),
     onPowerDelta: (delta) => {
       physics.adjustPower(delta);
       ui.setPower(physics.power);
@@ -659,6 +694,8 @@ async function boot(): Promise<void> {
   // A ride left in the middle comes back as a « Reprendre la balade » button.
   savedRide = await readSavedRide();
   ui.setResumeRide(savedRide ? resumeLabel(savedRide) : null);
+  // Finished rides of the device fill the list under the start button.
+  void refreshRideHistory();
 
   registerOfflineShell();
   ui.showHud(false);
@@ -1016,10 +1053,20 @@ async function startRide(
 ): Promise<void> {
   if (loading) return;
   loading = true;
+  lastStartAttempt = { center, radius, inverted, restore };
   // Each ride starts on the quality the rider chose; the automatic reduction
   // measures the new ride from zero.
   autoQuality.reset();
   applyEffectiveQuality();
+  // A public OSM server can be slow or saturated: the load gives up after
+  // three minutes and the start screen offers to try again.
+  const controller = new AbortController();
+  const watchdog = window.setTimeout(() => controller.abort(), START_TIMEOUT_MS);
+  const timeoutMessage =
+    'Le réseau a mis trop de temps à répondre (OpenStreetMap ou relief). Vérifie la connexion, puis réessaie.';
+  const checkAbort = (): void => {
+    if (controller.signal.aborted) throw new Error(timeoutMessage);
+  };
   try {
     await savedGpxReady;
     ui.setStartBusy('Routes OpenStreetMap…');
@@ -1031,7 +1078,9 @@ async function startRide(
       (message) => ui.setStartBusy(message),
       (fraction) =>
         ui.setStartProgress(fraction === 'unknown' ? 'unknown' : 0.02 + fraction * 0.55),
+      controller.signal,
     );
+    checkAbort();
     accumulator = new WorldAccumulator(center, radius);
     accumulator.addSamples(center, radius, claim.samples);
     const data = accumulator.world;
@@ -1049,6 +1098,10 @@ async function startRide(
     await elevation.loadArea(center.lon, center.lat, radius + 300, (done, total) =>
       ui.setStartProgress(0.58 + 0.34 * (done / total)),
     );
+    checkAbort();
+    // The network part is over: building the 3D world on a phone can take a
+    // while, and it must not be cut short by the network watchdog.
+    window.clearTimeout(watchdog);
 
     ui.setStartBusy('Assemblage du décor 3D…');
     ui.setStartProgress(0.94);
@@ -1080,11 +1133,17 @@ async function startRide(
       if (destination) clearDestination(true);
       dropGpxRoute();
       if (restore.route) {
-        route = {
+        const savedRoute: GpxRoute = {
           name: restore.route.name,
           points: restore.route.points.map((point) => ({ ...point })),
         };
+        route = savedRoute;
         guideEnded = false;
+        // A built-in col route keeps its col panels and live climb when resumed.
+        if (COL_ROUTES.some((col) => col.name === savedRoute.name)) {
+          const col = colFromRoute(savedRoute);
+          if (col) setRouteCols([col]);
+        }
         const km = formatKm(routeLength(route.points));
         ui.setRouteInfo(
           `« ${route.name} » · ${km} km · ${route.points.length} points. Reprise du parcours ; ` +
@@ -1130,6 +1189,7 @@ async function startRide(
     if (envChoice.mode === 'live') void applyLiveEnvironment();
     else applyChosenEnvironment(envChoice);
     started = true;
+    lastStartAttempt = null;
     ui.showStart(false);
     ui.showHud(true);
     ui.setRoadName(ride?.roadLabel ?? '');
@@ -1179,10 +1239,19 @@ async function startRide(
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     ui.setStartBusy(null);
+    ui.setStartError(`Échec du chargement : ${message}`);
     ui.toast(`Échec du chargement : ${message}`, 7000);
   } finally {
+    window.clearTimeout(watchdog);
     loading = false;
   }
+}
+
+/** « Réessayer le chargement »: the same start request runs again. */
+function retryStart(): void {
+  const attempt = lastStartAttempt;
+  if (!attempt || loading) return;
+  void startRide(attempt.center, attempt.radius, attempt.inverted, attempt.restore);
 }
 
 async function buildWorld(
@@ -1234,6 +1303,7 @@ async function refreshCols(center: { lon: number; lat: number }, roads?: Set<str
   // and a kilometre sign per remaining kilometre, even when no OSM pass is
   // found near the road.
   if (routeCols) {
+    nearbyCols = routeCols;
     scene.setCols(routeCols);
     return;
   }
@@ -1241,11 +1311,17 @@ async function refreshCols(center: { lon: number; lat: number }, roads?: Set<str
     const cols = await colService.near(
       center,
       (partial) => {
-        if (token === colsToken) scene.setCols(partial);
+        if (token === colsToken) {
+          nearbyCols = partial;
+          scene.setCols(partial);
+        }
       },
       roads,
     );
-    if (token === colsToken) scene.setCols(cols);
+    if (token === colsToken) {
+      nearbyCols = cols;
+      scene.setCols(cols);
+    }
   } catch {
     // The signs are a bonus: a network failure leaves the road as it was.
   }
@@ -1635,6 +1711,13 @@ function loop(): void {
     lastMapPaint = now;
     const geo = proj.toGeo(pose.x, pose.z);
     hudMap?.setRider(geo.lon, geo.lat, pose.bearing);
+  }
+
+  // The climb under the rider: its panel follows a col profile twice a second.
+  if (started && now - lastClimbCheck > 500) {
+    lastClimbCheck = now;
+    const geo = proj.toGeo(pose.x, pose.z);
+    ui.showClimb(findClimb(nearbyCols, geo, pose.bearing, pose.altitude));
   }
 
   // Send the real grade to a connected trainer.
@@ -2060,8 +2143,13 @@ function toggleFullscreen(): void {
 
 /** Panels of a built-in col route; null removes them from the scene. */
 function setRouteCols(cols: ColInfo[] | null): void {
+  // A col search still running must not replace the route's own cols.
+  colsToken++;
   routeCols = cols;
+  nearbyCols = cols ?? [];
   scene.setCols(cols ?? []);
+  lastClimbCheck = 0;
+  if (!cols) ui.showClimb(null);
 }
 
 /** Read a GPX file chosen on the start screen: it becomes the track to follow. */
@@ -3191,13 +3279,14 @@ function resumeRide(): void {
   ui.setRunning(true);
 }
 
-/** The track of the ride, drawn on the map of the summary. */
-function showSummaryMap(): void {
+/** The track of a ride, drawn on the map of the summary. */
+function showSummaryMap(points: readonly TrackPoint[]): void {
   const container = document.getElementById('summary-map');
   if (!container) return;
   summaryMap?.destroy();
   summaryMap = null;
-  const first = rideTrack.points[0];
+  const first = points[0];
+  const pairs = points.map((point): [number, number] => [point.lon, point.lat]);
   // The sheet is open by now: the map needs its size to frame the track.
   window.setTimeout(() => {
     summaryMap = new MapView(container, {
@@ -3205,9 +3294,54 @@ function showSummaryMap(): void {
       lat: first?.lat ?? DEFAULT_START.lat,
       zoom: 15,
     });
-    summaryMap.showRoute(rideTrack.pairs(), true);
+    summaryMap.showRoute(pairs, true);
     summaryMap.resize();
   }, 90);
+}
+
+/** One line of the finished-rides list on the start screen. */
+function historyView(entry: RideHistoryEntry): HistoryItemView {
+  const date = new Date(entry.metrics.start);
+  const day = date.toLocaleDateString('fr-FR', {
+    weekday: 'short',
+    day: 'numeric',
+    month: 'short',
+  });
+  const hour = `${String(date.getHours()).padStart(2, '0')} h ${String(date.getMinutes()).padStart(2, '0')}`;
+  const m = entry.metrics;
+  const power = `moy. ${Math.round(m.avgPower)} W`;
+  return {
+    id: entry.id,
+    title: `${day} · ${hour}`,
+    line: `${formatKm(m.distance)} km · ${clock(m.duration)} · D+ ${Math.round(m.elevationGain)} m`,
+    detail: entry.workout ? `${power} · ${entry.workout.name}` : power,
+  };
+}
+
+/** Read the finished rides of the phone and show them under the start button. */
+async function refreshRideHistory(): Promise<void> {
+  rideHistory = await loadRideHistory();
+  ui.setRideHistory(rideHistory.map(historyView));
+}
+
+/** Open the summary of a finished ride, with its map, workout and downloads. */
+function openHistoryEntry(id: string): void {
+  const entry = rideHistory.find((item) => item.id === id);
+  if (!entry) {
+    ui.toast('Cette sortie n’est plus dans l’historique.');
+    void refreshRideHistory();
+    return;
+  }
+  viewedHistory = entry;
+  ui.showSummary({ stats: entry.stats, workout: entry.workout });
+  showSummaryMap(entry.track);
+}
+
+/** Close the summary of a finished ride: the rider stays on the start screen. */
+function closeHistorySummary(): void {
+  viewedHistory = null;
+  summaryMap?.destroy();
+  summaryMap = null;
 }
 
 /** Leaving the ride: the summary of what was done, then the home screen. */
@@ -3233,42 +3367,44 @@ function quitToSummary(): void {
     { label: 'Altitude moy.', value: `${Math.round(t.avgAltitude)} m` },
   ];
   const data: SummaryData = { stats, workout: workoutSummary() };
+  viewedHistory = null;
+  // The finished ride joins the history of the phone: its summary, its track
+  // and the raw figures the GPX, TCX and FIT downloads need later.
+  const track = rideTrack.points.map((point) => ({ ...point }));
+  if (t.time > 0 && track.length > 0) {
+    const entry: RideHistoryEntry = {
+      version: 1,
+      id: String(Date.now()),
+      stats,
+      workout: data.workout,
+      metrics: {
+        start: track[0].time,
+        duration: t.time,
+        distance: t.distance,
+        elevationGain: t.elevationGain,
+        avgPower: t.avgPower,
+        maxPower: physics.maxPower,
+        avgCadence: t.avgCadence,
+        maxCadence: physics.maxCadence,
+        maxSpeed: physics.maxSpeed,
+      },
+      track,
+    };
+    void addRideHistory(entry).then(() => refreshRideHistory());
+  }
   ui.showSummary(data);
   ui.showHud(false);
-  showSummaryMap();
+  showSummaryMap(track);
 }
 
-/** The ride as a Garmin activity: a virtual ride signed « En roue libre ». */
-function downloadTcx(): void {
+/** The figures and trace of the ride open in the summary: the live ride, or one of the history. */
+function summaryRide(): (RideHistoryMetrics & { points: readonly TrackPoint[] }) | null {
+  if (viewedHistory) return { points: viewedHistory.track, ...viewedHistory.metrics };
+  if (!started || rideTrack.points.length === 0) return null;
   const t = physics.telemetry();
-  const start = rideTrack.points[0]?.time ?? Date.now();
-  const tcx = toTcx({
-    name: GARMIN_TITLE,
+  return {
     points: rideTrack.points,
-    start,
-    duration: t.time,
-    distance: t.distance,
-    elevationGain: t.elevationGain,
-    avgPower: t.avgPower,
-    maxSpeed: physics.maxSpeed,
-  });
-  const blob = new Blob([tcx], { type: 'application/vnd.garmin.tcx+xml' });
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement('a');
-  link.href = url;
-  link.download = tcxFileName(start);
-  link.click();
-  window.setTimeout(() => URL.revokeObjectURL(url), 4000);
-  ui.toast(`Séance « ${GARMIN_TITLE} » téléchargée (.tcx).`, 4000);
-}
-
-/** The same ride as a FIT: the only file Garmin files under « Vélo virtuel ». */
-function downloadFit(): void {
-  const t = physics.telemetry();
-  const start = rideTrack.points[0]?.time ?? Date.now();
-  const bytes = toFit({
-    points: rideTrack.points,
-    start,
+    start: rideTrack.points[0].time,
     duration: t.time,
     distance: t.distance,
     elevationGain: t.elevationGain,
@@ -3277,15 +3413,83 @@ function downloadFit(): void {
     avgCadence: t.avgCadence,
     maxCadence: physics.maxCadence,
     maxSpeed: physics.maxSpeed,
-  });
-  const blob = new Blob([bytes.buffer as ArrayBuffer], { type: 'application/vnd.garmin.fit' });
+  };
+}
+
+/** Hand a generated file to the browser under the given name. */
+function saveBlob(blob: Blob, name: string): void {
   const url = URL.createObjectURL(blob);
   const link = document.createElement('a');
   link.href = url;
-  link.download = fitFileName(start);
+  link.download = name;
+  document.body.append(link);
   link.click();
+  link.remove();
   window.setTimeout(() => URL.revokeObjectURL(url), 4000);
+}
+
+/** The ride as a Garmin activity: a virtual ride signed « En roue libre ». */
+function downloadTcx(): void {
+  const ride = summaryRide();
+  if (!ride) {
+    ui.toast('Aucune sortie à télécharger.');
+    return;
+  }
+  const tcx = toTcx({
+    name: GARMIN_TITLE,
+    points: ride.points,
+    start: ride.start,
+    duration: ride.duration,
+    distance: ride.distance,
+    elevationGain: ride.elevationGain,
+    avgPower: ride.avgPower,
+    maxSpeed: ride.maxSpeed,
+  });
+  saveBlob(new Blob([tcx], { type: 'application/vnd.garmin.tcx+xml' }), tcxFileName(ride.start));
+  ui.toast(`Séance « ${GARMIN_TITLE} » téléchargée (.tcx).`, 4000);
+}
+
+/** The same ride as a FIT: the only file Garmin files under « Vélo virtuel ». */
+function downloadFit(): void {
+  const ride = summaryRide();
+  if (!ride) {
+    ui.toast('Aucune sortie à télécharger.');
+    return;
+  }
+  const bytes = toFit({
+    points: ride.points,
+    start: ride.start,
+    duration: ride.duration,
+    distance: ride.distance,
+    elevationGain: ride.elevationGain,
+    avgPower: ride.avgPower,
+    maxPower: ride.maxPower,
+    avgCadence: ride.avgCadence,
+    maxCadence: ride.maxCadence,
+    maxSpeed: ride.maxSpeed,
+  });
+  saveBlob(
+    new Blob([bytes.buffer as ArrayBuffer], { type: 'application/vnd.garmin.fit' }),
+    fitFileName(ride.start),
+  );
   ui.toast(`Séance « ${GARMIN_TITLE} » téléchargée (.fit, vélo virtuel).`, 4000);
+}
+
+/** The trace of the ride open in the summary, as a GPX 1.1 file. */
+function downloadSummaryGpx(): void {
+  const ride = summaryRide();
+  if (!ride || ride.points.length < 2) {
+    ui.toast('Roule un peu avant de télécharger la sortie.');
+    return;
+  }
+  const name = `Enrouelibre — ${new Date(ride.start).toLocaleDateString('fr-FR')}`;
+  saveBlob(
+    new Blob([toGpx(ride.points, { name, time: ride.start })], { type: 'application/gpx+xml' }),
+    gpxFileName(ride.start),
+  );
+  ui.toast(
+    `Trace téléchargée : ${ride.points.length} points, ${formatKm(ride.distance)} km.`,
+  );
 }
 
 function quitRide(): void {
@@ -3302,6 +3506,8 @@ function quitRide(): void {
   ui.showSummary(null);
   summaryMap?.destroy();
   summaryMap = null;
+  viewedHistory = null;
+  ui.showClimb(null);
   workoutLog = [];
   workoutLogName = null;
   workoutLogDuration = 0;
