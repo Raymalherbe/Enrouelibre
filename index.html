@@ -13,8 +13,8 @@
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <link rel="manifest" href="/Enrouelibre/manifest.webmanifest" />
     <link rel="icon" href="/Enrouelibre/icon.svg" type="image/svg+xml" />
-    <script type="module" crossorigin src="/Enrouelibre/assets/index-BSuSxB_x.js"></script>
-    <link rel="stylesheet" crossorigin href="/Enrouelibre/assets/index-Bl7ZPEP8.css">
+    <script type="module" crossorigin src="/Enrouelibre/assets/index-BfknkS7F.js"></script>
+    <link rel="stylesheet" crossorigin href="/Enrouelibre/assets/index-CbS_qtO8.css">
   </head>
   <body>
     <div id="app">
@@ -89,7 +89,7 @@
              profil et un point coloré à la place du cycliste. -->
         <div id="climb" class="panel hidden">
           <div class="cl-head">
-            <span class="cl-tag">Montée</span>
+            <span id="cl-tag" class="cl-tag">Montée</span>
             <b id="cl-name">—</b>
             <b id="cl-remaining">—</b>
           </div>
@@ -644,6 +644,10 @@
               <span class="sensor-state" id="sensor-state-cadence">Non connecté</span>
               <button class="sensor-btn" id="sensor-btn-cadence">Connecter</button>
             </div>
+            <p class="hint sensor-bt-note hidden" id="sensor-bt-note">
+              Le Bluetooth n'est pas disponible dans cette application. Ouvre le site dans
+              Chrome sur Android pour chercher un capteur.
+            </p>
             <p class="hint">
               Bluetooth allumé, depuis Chrome sur Android. Sans capteur, la simulation continue
               seule ; un capteur branché en cours de route reste actif.
