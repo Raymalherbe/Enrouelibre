@@ -1,14 +1,19 @@
 // The climb the rider is on: which side of a nearby col he is riding up, how
 // much is left, the profile ahead and the grade under his wheels.
 
-import { altitudeAtDistance, ColInfo, ColPoint, isClimbSide, nextKmGrade } from './cols';
+import {
+  altitudeAtDistance,
+  ColInfo,
+  ColPoint,
+  ElevationPoint,
+  isClimbSide,
+  nextKmGrade,
+} from './cols';
 import { angleDiffDeg, bearing, clamp, GeoPoint } from './geo';
+import { GraphEdge, labelFor, RoadGraph } from './graph';
+import { HeightField } from './height';
 
-export interface ClimbProfilePoint {
-  /** Distance from the foot, in metres. */
-  d: number;
-  ele: number;
-}
+export interface ClimbProfilePoint extends ElevationPoint {}
 
 /** The climb under the rider, ready for the HUD. */
 export interface ClimbState {
@@ -33,6 +38,12 @@ export interface ClimbState {
   ele: number;
   /** Sampled profile from foot to summit. */
   profile: ClimbProfilePoint[];
+  /**
+   * True when the walk stopped before a real summit: the road still climbs at
+   * the edge of the loaded map, or ran out of loaded roads. What is left is
+   * then a minimum, never a distance to a summit that was not seen.
+   */
+  partial: boolean;
 }
 
 const METRES_PER_DEG = 111_320;
@@ -53,6 +64,31 @@ const GRADE_SPAN = 100;
 /** Grade range of the colour scale: green up to GRADE_GREEN, red from GRADE_RED. */
 const GRADE_GREEN = 2;
 const GRADE_RED = 11;
+/** Station spacing of a climb read from the road, in metres. */
+const ROAD_STEP = 10;
+/** Longest road walked each way to find the foot and the summit, in metres. */
+const ROAD_WALK = 20_000;
+/** Most stations read each way: a dense town cannot stall the ride. */
+const ROAD_MAX_STATIONS = 3000;
+/** Drop under the highest point ahead that marks the summit, in metres. */
+const ROAD_SUMMIT_DROP = 20;
+/** Rise over the lowest point behind that marks the foot, in metres. */
+const ROAD_FOOT_RISE = 20;
+/** Average grade under which a road is not called a climb, in percent. */
+const ROAD_MIN_AVG = 2;
+/** Flat or downhill road walked ahead that proves the rider is not on a climb, in metres. */
+const ROAD_FLAT_LOOK = 500;
+
+/** One station of the road profile picked along the way. */
+interface RoadSample {
+  /** Distance from the rider, in metres; 0 is the rider. */
+  d: number;
+  ele: number;
+  x: number;
+  z: number;
+  edgeId: number;
+  name: string;
+}
 
 /** Direction of the climb ahead of profile point `i`, or null when unknown. */
 function uphillHeading(points: readonly ColPoint[], i: number): number | null {
@@ -69,7 +105,7 @@ function uphillHeading(points: readonly ColPoint[], i: number): number | null {
 }
 
 /** Evenly spaced foot-to-summit sample of the profile, for the chart. */
-function sampleProfile(points: readonly ColPoint[], length: number): ClimbProfilePoint[] {
+function sampleProfile(points: readonly ElevationPoint[], length: number): ClimbProfilePoint[] {
   const count = Math.min(PROFILE_SAMPLE, Math.max(2, points.length));
   const profile: ClimbProfilePoint[] = [];
   for (let k = 0; k < count; k++) {
@@ -80,7 +116,7 @@ function sampleProfile(points: readonly ColPoint[], length: number): ClimbProfil
 }
 
 /** Grade of the next hundred metres (or what is left) at `d`, in percent. */
-function gradeAhead(points: readonly ColPoint[], d: number, length: number): number {
+function gradeAhead(points: readonly ElevationPoint[], d: number, length: number): number {
   const from = clamp(d, 0, length);
   const to = Math.min(length, from + GRADE_SPAN);
   const span = to - from;
@@ -165,9 +201,278 @@ export function findClimb(
           grade: gradeAhead(pts, d, side.length),
           ele,
           profile: sampleProfile(pts, side.length),
+          partial: false,
         };
       }
     }
   }
   return best;
+}
+
+/** Road classes from the widest to the smallest, to follow the main road. */
+const ROAD_RANK: Record<string, number> = {
+  motorway: 9,
+  motorway_link: 8,
+  trunk: 8,
+  trunk_link: 7,
+  primary: 7,
+  primary_link: 6,
+  secondary: 6,
+  secondary_link: 5,
+  tertiary: 5,
+  tertiary_link: 4,
+  unclassified: 4,
+  residential: 3,
+  living_street: 2,
+  service: 1,
+};
+
+function roadRank(highway: string): number {
+  return ROAD_RANK[highway] ?? 0;
+}
+
+/** Edge and direction to take at a junction when reading a road. */
+interface RoadStep {
+  edgeId: number;
+  dir: 1 | -1;
+}
+
+/**
+ * The road to follow at the end of an edge: the same named road first, then
+ * the same numbered road (the D 211 stays the D 211 when its name changes),
+ * then the widest road, and the straightest of those. A plain "straightest"
+ * rule left the D 211 at an Alpe d'Huez junction for a side lane and cut the
+ * climb at 4.7 km.
+ */
+function nextOnRoad(
+  graph: RoadGraph,
+  edge: GraphEdge,
+  endNode: number,
+  incoming: number,
+): RoadStep | null {
+  const node = graph.node(endNode);
+  if (!node) return null;
+  const candidates: Array<{ edge: GraphEdge; dir: 1 | -1; delta: number; rank: number }> = [];
+  for (const id of node.edges) {
+    if (id === edge.id) continue;
+    const cand = graph.edge(id);
+    if (!cand || cand.length < 0.6 || cand.a === cand.b) continue;
+    const dir: 1 | -1 = cand.a === endNode ? 1 : -1;
+    const delta = Math.abs(angleDiffDeg(graph.outgoingBearing(cand, endNode), incoming));
+    candidates.push({ edge: cand, dir, delta, rank: roadRank(cand.highway) });
+  }
+  if (candidates.length === 0) return null;
+  const straightest = (list: typeof candidates): RoadStep => {
+    let best = list[0];
+    for (const cand of list) if (cand.delta < best.delta) best = cand;
+    return { edgeId: best.edge.id, dir: best.dir };
+  };
+  // Only a real name counts: unnamed roads all share the same generic label.
+  if (edge.name !== labelFor(edge.highway)) {
+    const sameName = candidates.filter((cand) => cand.edge.name === edge.name);
+    if (sameName.length > 0) return straightest(sameName);
+  }
+  if (edge.ref) {
+    const sameRef = candidates.filter((cand) => cand.edge.ref === edge.ref);
+    if (sameRef.length > 0) return straightest(sameRef);
+  }
+  const top = Math.max(...candidates.map((cand) => cand.rank));
+  return straightest(candidates.filter((cand) => cand.rank === top));
+}
+
+/**
+ * Stations of the road from (edge, dir, s), walking on across junctions along
+ * the same road. The rider's point comes first at d = 0, then fixed stations
+ * every ROAD_STEP along each edge, so the foot and the summit stay the same
+ * points while the rider moves.
+ */
+function walkRoad(
+  graph: RoadGraph,
+  hf: HeightField,
+  edgeId: number,
+  dir: 1 | -1,
+  s: number,
+  maxMetres: number,
+  stop?: (samples: RoadSample[]) => boolean,
+): RoadSample[] {
+  const out: RoadSample[] = [];
+  let edge = graph.edge(edgeId);
+  let curDir = dir;
+  let base = 0;
+  let first = true;
+  let stationsRead = 0;
+  const seen = new Set<string>([`${edgeId}:${dir}`]);
+  while (base < maxMetres && stationsRead < ROAD_MAX_STATIONS) {
+    const startS = first ? s : 0;
+    const stations: number[] = [];
+    if (first) stations.push(startS);
+    for (let g = Math.floor(startS / ROAD_STEP + 1e-9) * ROAD_STEP + ROAD_STEP; g < edge.length - 0.5; g += ROAD_STEP) {
+      stations.push(g);
+    }
+    stations.push(edge.length);
+    for (const t of stations) {
+      if (t < startS - 1e-6) continue;
+      const lastT = out.length > 0 ? out[out.length - 1].d - base + startS : -Infinity;
+      if (t <= lastT + 0.5) continue;
+      const pose = graph.pose(edge, t, curDir);
+      const ele = hf.at(pose.x, pose.z, edge.id);
+      if (ele === null) return out;
+      const d = base + (t - startS);
+      out.push({ d, ele, x: pose.x, z: pose.z, edgeId: edge.id, name: edge.name });
+      stationsRead++;
+      if (stop?.(out)) return out;
+      if (d >= maxMetres) return out;
+    }
+    base += edge.length - startS;
+    if (base >= maxMetres) break;
+    const endNode = curDir === 1 ? edge.b : edge.a;
+    const endPose = graph.pose(edge, edge.length, curDir);
+    const next = nextOnRoad(graph, edge, endNode, endPose.bearing);
+    if (!next) break;
+    const key = `${next.edgeId}:${next.dir}`;
+    if (seen.has(key)) break;
+    seen.add(key);
+    edge = graph.edge(next.edgeId);
+    curDir = next.dir;
+    first = false;
+  }
+  return out;
+}
+
+/**
+ * The climb of the road under the rider, read from the road's own altitudes
+ * when no named col covers it: the foot, the summit and the profile come from
+ * the roads and the terrain. A côte of 500 m makes a climb, as a pass does.
+ */
+export function findRoadClimb(
+  graph: RoadGraph,
+  hf: HeightField,
+  edgeId: number,
+  dir: 1 | -1,
+  s: number,
+): ClimbState | null {
+  const edge = graph.edge(edgeId);
+  if (!edge || s < 0 || s > edge.length) return null;
+  // Walk ahead until the summit is passed, or until a long flat shows the
+  // rider is not climbing: a flat ride must not read twenty kilometres of road
+  // twice a second on a phone.
+  let highest = -Infinity;
+  const forward = walkRoad(graph, hf, edgeId, dir, s, ROAD_WALK, (samples) => {
+    const first = samples[0];
+    const last = samples[samples.length - 1];
+    if (last.ele > highest) highest = last.ele;
+    if (highest - last.ele >= ROAD_SUMMIT_DROP) return true;
+    return last.d >= ROAD_FLAT_LOOK && highest - first.ele < 1;
+  });
+  if (forward.length < 2) return null;
+  const rider = forward[0];
+  // Summit: the highest point ahead before the road drops again. Without a
+  // drop of ROAD_SUMMIT_DROP the walk stopped at the edge of the loaded map
+  // (or ran out): the highest point seen is no summit, only what is known.
+  let top = 0;
+  let high = rider.ele;
+  let summitFound = false;
+  for (let i = 1; i < forward.length; i++) {
+    const ele = forward[i].ele;
+    if (ele > high) {
+      high = ele;
+      top = i;
+    } else if (high - ele >= ROAD_SUMMIT_DROP) {
+      summitFound = true;
+      break;
+    }
+  }
+  const summit = forward[top];
+  const remaining = summit.d;
+  const gainLeft = summit.ele - rider.ele;
+  if (remaining < MIN_LEFT || gainLeft < 1) return null;
+
+  // Foot: the lowest point behind before the road climbs again.
+  let lowest = Infinity;
+  const backward = walkRoad(
+    graph,
+    hf,
+    edgeId,
+    dir === 1 ? -1 : 1,
+    edge.length - s,
+    ROAD_WALK,
+    (samples) => {
+      const ele = samples[samples.length - 1].ele;
+      if (ele < lowest) lowest = ele;
+      return ele - lowest >= ROAD_FOOT_RISE;
+    },
+  );
+  if (backward.length < 2) return null;
+  let footIndex = 0;
+  let low = backward[0].ele;
+  for (let i = 1; i < backward.length; i++) {
+    const ele = backward[i].ele;
+    if (ele < low) {
+      low = ele;
+      footIndex = i;
+    } else if (ele - low >= ROAD_FOOT_RISE) {
+      break;
+    }
+  }
+  const foot = backward[footIndex];
+  // No real summit, or the road was still going down at the edge of the
+  // loaded map: part of the climb is outside the map. The panel says so
+  // instead of showing a made-up summit or foot.
+  const partial = !summitFound || footIndex === backward.length - 1;
+  const done = foot.d;
+  const length = done + remaining;
+  const gain = summit.ele - foot.ele;
+  if (!isClimbSide(length, gain)) return null;
+  if ((100 * gain) / length < ROAD_MIN_AVG) return null;
+
+  // Foot to summit: the way behind the rider in reverse, then the way ahead.
+  const points: ElevationPoint[] = [];
+  for (let i = footIndex; i >= 0; i--) {
+    points.push({ d: done - backward[i].d, ele: backward[i].ele });
+  }
+  for (let i = 1; i <= top; i++) {
+    points.push({ d: done + forward[i].d, ele: forward[i].ele });
+  }
+  if (points.length < 2) return null;
+
+  const nextTo = Math.min(length, done + 1000);
+  const nextSpan = nextTo - done;
+  const nextKm =
+    nextSpan < 50
+      ? 0
+      : (100 * (altitudeAtDistance(points, nextTo) - altitudeAtDistance(points, done))) / nextSpan;
+
+  // The road the climb mostly follows gives its name.
+  const names = new Map<string, number>();
+  const addName = (name: string, metres: number): void => {
+    if (metres > 0) names.set(name, (names.get(name) ?? 0) + metres);
+  };
+  for (let i = footIndex; i > 0; i--) addName(backward[i].name, backward[i - 1].d - backward[i].d);
+  for (let i = 0; i < top; i++) addName(forward[i].name, forward[i + 1].d - forward[i].d);
+  let name = rider.name;
+  let most = 0;
+  for (const [candidate, metres] of names) {
+    if (metres > most) {
+      most = metres;
+      name = candidate;
+    }
+  }
+
+  return {
+    key:
+      `road:${foot.edgeId}@${Math.round(foot.x)},${Math.round(foot.z)}:` +
+      `${summit.edgeId}@${Math.round(summit.x)},${Math.round(summit.z)}` +
+      (partial ? ':p' : ''),
+    name,
+    length,
+    done,
+    remaining,
+    gainLeft,
+    avgLeft: (100 * gainLeft) / Math.max(1, remaining),
+    nextKm,
+    grade: gradeAhead(points, done, length),
+    ele: rider.ele,
+    profile: sampleProfile(points, length),
+    partial,
+  };
 }

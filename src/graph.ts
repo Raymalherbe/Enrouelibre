@@ -21,6 +21,8 @@ export interface GraphEdge {
   b: number;
   wayId: number;
   name: string;
+  /** OSM `ref` of the way (D 211, N 7…), empty when untagged. */
+  ref: string;
   highway: string;
   width: number;
   pts: WorldPoint[];
@@ -253,6 +255,7 @@ export class RoadGraph {
           b,
           wayId: way.id,
           name,
+          ref: way.tags.ref ?? '',
           highway: way.tags.highway ?? 'road',
           width,
           pts,
@@ -321,8 +324,8 @@ export class RoadGraph {
     return { x, z, bearing };
   }
 
-  /** Heading near one end of the edge, used for junction geometry. */
-  private outgoingBearing(edge: GraphEdge, fromNode: number): number {
+  /** Heading near one end of the edge, used for junction geometry and signs. */
+  outgoingBearing(edge: GraphEdge, fromNode: number): number {
     const look = Math.min(edge.length, JUNCTION_LOOK);
     const dir: 1 | -1 = fromNode === edge.a ? 1 : -1;
     const far = this.pose(edge, look, dir);
@@ -423,7 +426,7 @@ export class RoadGraph {
   }
 }
 
-function labelFor(highway: string): string {
+export function labelFor(highway: string): string {
   const labels: Record<string, string> = {
     primary: 'Route principale',
     secondary: 'Route secondaire',

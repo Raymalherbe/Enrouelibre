@@ -14,7 +14,7 @@ import {
 } from '../src/gpxelev';
 import { LocalProjection } from '../src/geo';
 import { RoadGraph } from '../src/graph';
-import { RouteGuide } from '../src/guide';
+import { RouteGuide, routeStart, routeStartDir } from '../src/guide';
 import type { RawWay } from '../src/osm';
 
 const PROJ = new LocalProjection(6.0303, 45.0553);
@@ -41,6 +41,10 @@ function tJunction(): RoadGraph {
 
 function optionLeadsNorth(edge: { pts: Array<{ x: number; z: number }> }): boolean {
   return edge.pts.some((point) => point.z < -50);
+}
+
+function check(condition: boolean, message: string): void {
+  if (!condition) throw new Error(message);
 }
 
 export function runRouteChecks(): void {
@@ -242,6 +246,69 @@ export function runRouteChecks(): void {
     );
   }
 
+  // A guided ride faces the way its trace goes, even when the OSM way was
+  // drawn the other way: the col route must never start down the hill.
+  const drawnBack = RoadGraph.build(ways([{ id: 1, pts: [[100, 0], [0, 0]] }]), PROJ);
+  const backEdge = drawnBack.edges[0];
+  // The trace leaves the west end heading east (bearing 90°), while the way
+  // runs from east to west: dir -1 is the right way to start.
+  const eastTrack = Array.from({ length: 11 }, (_, i) => ({ x: i * 10, z: 0 }));
+  check(
+    routeStartDir(drawnBack, backEdge.id, 100, eastTrack) === -1,
+    'guide : départ à contre-sens de la trace vers l’est',
+  );
+  // At the east end, the same trace going west follows the way as drawn.
+  const westTrack = Array.from({ length: 11 }, (_, i) => ({ x: 100 - i * 10, z: 0 }));
+  check(
+    routeStartDir(drawnBack, backEdge.id, 0, westTrack) === 1,
+    'guide : départ à contre-sens de la trace vers l’ouest',
+  );
+
+  // Start of a guided ride: a footpath runs closer to the first track point
+  // than the road the trace follows (the first point drifted toward it). The
+  // ride starts on the road, facing the way the trace goes, not on the path.
+  const startGraph = RoadGraph.build(
+    ways([
+      { id: 1, pts: [[0, 5], [200, 5]] },
+      { id: 2, pts: [[0, 0], [200, 0]] },
+    ]).map((way, index) => ({
+      ...way,
+      tags: { highway: index === 0 ? 'secondary' : 'path', name: index === 0 ? 'Route du Col' : 'Sentier' },
+    })),
+    PROJ,
+  );
+  // First point 1.5 m from the path and 3.5 m from the road, then the trace
+  // joins the road (z = 5) and follows it east.
+  const eastAlongRoad = [
+    { x: 0, z: 1.5 },
+    ...Array.from({ length: 40 }, (_, i) => ({ x: (i + 1) * 5, z: 5 })),
+  ];
+  const picked = routeStart(startGraph, eastAlongRoad, 0, 1.5);
+  if (!picked) throw new Error('guide : départ de parcours introuvable');
+  check(
+    startGraph.edge(picked.edgeId).name === 'Route du Col',
+    'guide : départ sur le sentier au lieu de la route suivie',
+  );
+  check(picked.dir === 1, 'guide : départ à contre-sens de la trace vers l’est');
+  check(Math.abs(picked.s) < 0.01, `guide : départ mal placé (${picked.s})`);
+  // Same trace read from its east end, going west: the way is drawn eastwards.
+  const westAlongRoad = [
+    { x: 200, z: 1.5 },
+    ...Array.from({ length: 40 }, (_, i) => ({ x: 200 - (i + 1) * 5, z: 5 })),
+  ];
+  const pickedWest = routeStart(startGraph, westAlongRoad, 200, 1.5);
+  if (!pickedWest) throw new Error('guide : départ vers l’ouest introuvable');
+  check(pickedWest.dir === -1, 'guide : départ vers l’ouest à contre-sens de la trace');
+  check(Math.abs(pickedWest.s) < 0.01, `guide : départ vers l’ouest mal placé (${pickedWest.s})`);
+  // A trace that really runs on the footpath starts on the footpath.
+  const alongPath = Array.from({ length: 41 }, (_, i) => ({ x: i * 5, z: 0 }));
+  const pickedPath = routeStart(startGraph, alongPath, 0, 0);
+  if (!pickedPath) throw new Error('guide : départ sur le sentier introuvable');
+  check(
+    startGraph.edge(pickedPath.edgeId).name === 'Sentier',
+    'guide : trace sur le sentier placée sur la route',
+  );
+
   // Track arriving from the west then turning north.
   const north = new RouteGuide([
     { x: 0, z: 0 },
@@ -357,6 +424,6 @@ export function runRouteChecks(): void {
 
   console.log(
     'parcours GPX : OK (nom, doublons, rtept, altitudes, fichier vide refusé, carrefour nord/sud, ' +
-      'hors trace, détour puis retour sur la trace, fin)',
+      'départ sur la route de la trace dans le bon sens, hors trace, détour puis retour sur la trace, fin)',
   );
 }

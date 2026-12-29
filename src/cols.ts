@@ -14,13 +14,17 @@ import { clamp, GeoPoint, haversine } from './geo';
 import { GpxRoute } from './gpx';
 import { roadWidth } from './graph';
 
-export interface ColPoint {
-  lat: number;
-  lon: number;
+/** One point of an elevation profile: distance along it and altitude. */
+export interface ElevationPoint {
   /** Distance from the foot, in metres. */
   d: number;
   /** Altitude of the road, in metres. */
   ele: number;
+}
+
+export interface ColPoint extends ElevationPoint {
+  lat: number;
+  lon: number;
   /** Depth of the ground below the road 12 m beyond the outer edge (0 = none). */
   drop: number;
   /** +1 when the drop is on the right of the climb, -1 on the left. */
@@ -507,7 +511,7 @@ function sideNear(side: ColSide, at: GeoPoint): boolean {
 }
 
 /** Altitude of a climb profile at a distance from its foot, in metres. */
-export function altitudeAtDistance(points: readonly ColPoint[], d: number): number {
+export function altitudeAtDistance(points: readonly ElevationPoint[], d: number): number {
   if (points.length === 0) return 0;
   if (d <= points[0].d) return points[0].ele;
   const last = points[points.length - 1];

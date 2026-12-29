@@ -2,8 +2,8 @@
 // the branch whose road stays closest to the track for the next few hundred
 // metres, instead of asking the rider. Pure geometry, no Three.js.
 
-import { GeoPoint, LocalProjection } from './geo';
-import { DirectionOption, RoadGraph } from './graph';
+import { angleDiffDeg, bearingXZ, GeoPoint, LocalProjection } from './geo';
+import { DirectionOption, GraphEdge, RoadGraph } from './graph';
 
 export interface RoutePoint {
   x: number;
@@ -21,9 +21,185 @@ export const ROUTE_END = 30;
 
 const SAMPLE_STEP = 10;
 const SEEK_AHEAD = 250;
+/** Length of trace read to know which way the route goes at its start, in metres. */
+const START_HEADING_LOOK = 25;
+/** Widest gap between the first track point and a road the ride may start on, in metres. */
+const START_RADIUS = 25;
+/** Road compared with the start of the track, in metres. */
+const START_LOOKAHEAD = 120;
+/** Heading gap allowed between the start road and the start of the track, in degrees. */
+const START_ALIGN_DEG = 60;
+/** Gap allowed between a road's gap to the trace and the best gap, in metres. */
+const START_GAP_SLACK = 3;
+/**
+ * Road classes from the widest to the smallest for the start of a route: when
+ * a road and a footpath both follow the first metres of the trace, the road is
+ * the one a bicycle belongs on.
+ */
+const START_RANK: Record<string, number> = {
+  motorway: 10,
+  trunk: 9,
+  primary: 8,
+  secondary: 7,
+  tertiary: 6,
+  unclassified: 5,
+  residential: 5,
+  road: 5,
+  living_street: 4,
+  service: 3,
+  cycleway: 3,
+  track: 2,
+  path: 1,
+  footway: 1,
+};
+
+function startRoadRank(highway: string): number {
+  return START_RANK[highway] ?? 0;
+}
 
 export function routeToWorld(points: readonly GeoPoint[], proj: LocalProjection): RoutePoint[] {
   return points.map((point) => proj.toWorld(point.lon, point.lat));
+}
+
+/** Heading of the trace at its start, read a few metres further on, or null. */
+function startHeading(route: readonly RoutePoint[]): number | null {
+  if (route.length < 2) return null;
+  let ahead = 0;
+  let metres = 0;
+  while (ahead < route.length - 1 && metres < START_HEADING_LOOK) {
+    metres += Math.hypot(route[ahead + 1].x - route[ahead].x, route[ahead + 1].z - route[ahead].z);
+    ahead++;
+  }
+  if (ahead === 0) return null;
+  return bearingXZ(route[ahead].x - route[0].x, route[ahead].z - route[0].z);
+}
+
+/**
+ * Direction to leave from on a loaded route: the rider faces the way the trace
+ * goes from its start, whatever the OSM way's own direction. Without it a col
+ * route whose road is drawn downhill started at the foot going down.
+ */
+export function routeStartDir(
+  graph: RoadGraph,
+  edgeId: number,
+  sFromA: number,
+  route: readonly RoutePoint[],
+): 1 | -1 | null {
+  const target = startHeading(route);
+  if (target === null) return null;
+  const edge = graph.edge(edgeId);
+  let chosen: 1 | -1 | null = null;
+  let bestDelta = 180;
+  for (const dir of [1, -1] as const) {
+    if (edge.oneway !== 0 && edge.oneway !== dir) continue;
+    const s = dir === 1 ? sFromA : edge.length - sFromA;
+    const delta = Math.abs(angleDiffDeg(graph.pose(edge, s, dir).bearing, target));
+    if (delta < bestDelta) {
+      bestDelta = delta;
+      chosen = dir;
+    }
+  }
+  return chosen;
+}
+
+/** Closest point of one edge to (x, z): arc length from its start and gap. */
+function nearestOnEdge(edge: GraphEdge, x: number, z: number): { s: number; dist: number } | null {
+  let best: { s: number; dist: number } | null = null;
+  const pts = edge.pts;
+  for (let i = 0; i < pts.length - 1; i++) {
+    const p0 = pts[i];
+    const p1 = pts[i + 1];
+    const vx = p1.x - p0.x;
+    const vz = p1.z - p0.z;
+    const len2 = vx * vx + vz * vz;
+    if (len2 < 1e-6) continue;
+    let t = ((x - p0.x) * vx + (z - p0.z) * vz) / len2;
+    t = t < 0 ? 0 : t > 1 ? 1 : t;
+    const dist = Math.hypot(x - (p0.x + vx * t), z - (p0.z + vz * t));
+    if (!best || dist < best.dist) best = { s: edge.cum[i] + t * Math.sqrt(len2), dist };
+  }
+  return best;
+}
+
+/**
+ * Where a guided ride starts on a loaded route: among the roads near the first
+ * track point, the one that follows the trace best, facing the way the trace
+ * goes. The nearest road alone is not enough: a footpath runs a couple of
+ * metres from the road and took the rider off the trace at the first junction.
+ * `s` is measured from the departure point along `dir`, ready for the ride.
+ */
+export function routeStart(
+  graph: RoadGraph,
+  route: readonly RoutePoint[],
+  x: number,
+  z: number,
+): { edgeId: number; s: number; dir: 1 | -1 } | null {
+  const heading = startHeading(route);
+  if (heading === null) return null;
+  // Track window the start road is compared with: the first ROUTE_WINDOW metres.
+  let to = 0;
+  let metres = 0;
+  while (to < route.length - 1 && metres < ROUTE_WINDOW) {
+    metres += Math.hypot(route[to + 1].x - route[to].x, route[to + 1].z - route[to].z);
+    to++;
+  }
+  type StartCandidate = {
+    edgeId: number;
+    s: number;
+    dir: 1 | -1;
+    /** Mean gap between the road and the start of the track, in metres. */
+    gap: number;
+    /** Gap between the first track point and the road, in metres. */
+    dist: number;
+    rank: number;
+  };
+  const candidates: StartCandidate[] = [];
+  let fallback: StartCandidate | null = null;
+  for (const edge of graph.edges) {
+    if (edge.length < 0.6) continue;
+    const near = nearestOnEdge(edge, x, z);
+    if (!near || near.dist > START_RADIUS) continue;
+    const dir = routeStartDir(graph, edge.id, near.s, route);
+    if (dir === null) continue;
+    const s = dir === 1 ? near.s : edge.length - near.s;
+    if (!fallback || near.dist < fallback.dist) {
+      fallback = { edgeId: edge.id, s, dir, gap: Infinity, dist: near.dist, rank: 0 };
+    }
+    // A road that leaves against the trace cannot be the start of the route.
+    if (Math.abs(angleDiffDeg(graph.pose(edge, s, dir).bearing, heading)) > START_ALIGN_DEG) {
+      continue;
+    }
+    // Mean gap between the road and the start of the track, over the next
+    // START_LOOKAHEAD metres (or the whole road when shorter).
+    let total = 0;
+    let samples = 0;
+    const span = Math.min(START_LOOKAHEAD, edge.length - s);
+    for (let d = 0; d <= span + 1e-6; d += SAMPLE_STEP) {
+      const pose = graph.pose(edge, s + d, dir);
+      total += distanceToRoute(route, pose.x, pose.z, 0, to);
+      samples++;
+    }
+    if (samples === 0) continue;
+    candidates.push({
+      edgeId: edge.id,
+      s,
+      dir,
+      gap: total / samples,
+      dist: near.dist,
+      rank: startRoadRank(edge.highway),
+    });
+  }
+  if (candidates.length === 0) {
+    return fallback ? { edgeId: fallback.edgeId, s: fallback.s, dir: fallback.dir } : null;
+  }
+  // Only roads that follow the trace about as well as the best one compete:
+  // then the widest road wins (a footpath beside the road is not the route),
+  // then the closest to the first track point.
+  const bestGap = Math.min(...candidates.map((cand) => cand.gap));
+  const close = candidates.filter((cand) => cand.gap <= bestGap + START_GAP_SLACK);
+  close.sort((a, b) => b.rank - a.rank || a.dist - b.dist || a.gap - b.gap);
+  const best = close[0];
+  return { edgeId: best.edgeId, s: best.s, dir: best.dir };
 }
 
 /** Distance from (x, z) to the track between two point indices, in metres. */

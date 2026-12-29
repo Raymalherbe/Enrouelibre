@@ -348,6 +348,12 @@ body.bar-view #road-badge {
   backdrop-filter: blur(14px);
 }
 
+/* Une montée partielle porte un tag plus long : le panneau s'élargit pour
+   laisser le nom de la route lisible. */
+#climb.partial {
+  width: min(340px, 90vw);
+}
+
 /* Une séance chargée occupe le haut à gauche : la montée passe dessous. */
 #workout:not(.hidden) ~ #climb {
   top: calc(210px + var(--safe-t));
@@ -1313,7 +1319,8 @@ code {
   max-width: 80vw;
   text-align: center;
   pointer-events: none;
-  z-index: 40;
+  /* Au-dessus de l'accueil (60) et des feuilles pause, résumé, avant de partir (70). */
+  z-index: 80;
 }
 
 #toast.show {
@@ -2539,6 +2546,11 @@ code {
   padding: 7px 12px;
   min-height: 34px;
   min-width: 96px;
+}
+
+.sensor-bt-note {
+  color: #ffd27a;
+  margin: 6px 0;
 }
 
 .field {

@@ -3,9 +3,13 @@
 // ahead; going down, off the road, at the wrong altitude or past the top gets
 // nothing. A short côte of 500 m is a climb too.
 
-import { findClimb, gradeColor, gradeHue } from '../src/climb';
+import { findClimb, findRoadClimb, gradeColor, gradeHue } from '../src/climb';
 import { ColInfo, ColPoint, ColSide, isClimbSide } from '../src/cols';
-import { GeoPoint } from '../src/geo';
+import { ElevationService } from '../src/elevation';
+import { GeoPoint, LocalProjection } from '../src/geo';
+import { RoadGraph } from '../src/graph';
+import { HeightField } from '../src/height';
+import type { RawWay } from '../src/osm';
 
 function check(condition: boolean, message: string): void {
   if (!condition) throw new Error(`montée : ${message}`);
@@ -59,6 +63,44 @@ function rideAt(d: number, gradePct: number, east = 0): { at: GeoPoint; altitude
     at: { lat: LAT0 + d / M_PER_DEG, lon: LON0 + east / KX },
     altitude: 500 + (d * gradePct) / 100,
   };
+}
+
+/**
+ * A road climbing north from y = 0 at `gradePct` percent over `length`
+ * metres, flat in the valley before and downhill after the summit. Returns
+ * the graph, the height field and the station of the foot on the road.
+ */
+function roadHill(length: number, gradePct: number, split = false): {
+  graph: RoadGraph;
+  hf: HeightField;
+  edgeId: number;
+  footS: number;
+} {
+  const proj = new LocalProjection(LON0, LAT0);
+  const top = (length * gradePct) / 100;
+  const heightAt = (y: number): number => {
+    if (y <= 0) return 100;
+    if (y <= length) return 100 + (y * gradePct) / 100;
+    return Math.max(60, 100 + top - 5 * (y - length));
+  };
+  const geoAt = (y: number): GeoPoint => proj.toGeo(0, -y);
+  const tags = { highway: 'tertiary', name: 'Route du Test' };
+  const ways: RawWay[] = split && length > 250
+    ? [
+        { id: 1, tags, coords: [-200, -100, 0, 250].map(geoAt) },
+        { id: 2, tags, coords: [250, length, length + 600, length + 900].map(geoAt) },
+      ]
+    : [{ id: 1, tags, coords: [-200, 0, length, length + 900].map(geoAt) }];
+  const graph = RoadGraph.build(ways, proj);
+  const hf = new HeightField(
+    {
+      sample: (lon: number, lat: number) => heightAt(-proj.toWorld(lon, lat).z),
+    } as unknown as ElevationService,
+    proj,
+  );
+  const near = graph.nearest({ x: 0, z: 0 });
+  if (!near) throw new Error('montée routière : route de test introuvable');
+  return { graph, hf, edgeId: near.edgeId, footS: near.s };
 }
 
 export function runClimbChecks(): void {
@@ -119,7 +161,173 @@ export function runClimbChecks(): void {
   check(!isClimbSide(500, 15), 'trop faible montée acceptée');
   check(!isClimbSide(300, 40), 'côte trop courte acceptée');
 
+  // --- A climb read from the road itself, with no named col -----------------
+  // The rider is 100 m up a 500 m côte at 6 %, heading north on the road.
+  const hill = roadHill(500, 6);
+  const located = hill.graph.nearest({ x: 0, z: -100 });
+  if (!located) throw new Error('montée routière : point de départ introuvable');
+  const roadUp = findRoadClimb(hill.graph, hill.hf, located.edgeId, 1, located.s);
+  if (!roadUp) throw new Error('montée routière : côte de 500 m non reconnue sans col');
+  check(roadUp.name === 'Route du Test', `nom de la route faux (${roadUp.name})`);
+  check(!roadUp.partial, 'côte complète annoncée comme partielle');
+  check(Math.abs(roadUp.length - 500) < 1, `longueur de la côte fausse (${roadUp.length})`);
+  check(Math.abs(roadUp.done - 100) < 1, `pied de la côte faux (${roadUp.done})`);
+  check(Math.abs(roadUp.remaining - 400) < 1, `distance restante fausse (${roadUp.remaining})`);
+  check(Math.abs(roadUp.gainLeft - 24) < 0.01, `D+ restant faux (${roadUp.gainLeft})`);
+  check(Math.abs(roadUp.avgLeft - 6) < 0.01, `pente restante fausse (${roadUp.avgLeft})`);
+  check(Math.abs(roadUp.grade - 6) < 0.01, `pente devant le cycliste fausse (${roadUp.grade})`);
+  check(Math.abs(roadUp.nextKm - 6) < 0.01, `pente du kilomètre fausse (${roadUp.nextKm})`);
+  check(
+    roadUp.profile.length >= 2 &&
+      Math.abs(roadUp.profile[0].ele - 100) < 0.01 &&
+      Math.abs(roadUp.profile[roadUp.profile.length - 1].ele - 130) < 0.01,
+    'profil de la route faux',
+  );
+  // The climb stays the same while the rider goes up it.
+  const higherAt = hill.graph.nearest({ x: 0, z: -300 });
+  const roadHigher = higherAt
+    ? findRoadClimb(hill.graph, hill.hf, higherAt.edgeId, 1, higherAt.s)
+    : null;
+  if (!roadHigher) throw new Error('montée routière : côte perdue plus haut');
+  check(roadHigher.key === roadUp.key, 'la côte change de clé en montant');
+  check(
+    Math.abs(roadHigher.remaining - 200) < 1 && roadHigher.remaining < roadUp.remaining,
+    `distance restante fausse plus haut (${roadHigher.remaining})`,
+  );
+  // At the foot, the whole côte is announced.
+  const roadFoot = findRoadClimb(hill.graph, hill.hf, hill.edgeId, 1, hill.footS + 5);
+  if (!roadFoot) throw new Error('montée routière : pied de la côte non reconnu');
+  check(Math.abs(roadFoot.remaining - 495) < 1, `côte mal annoncée au pied (${roadFoot.remaining})`);
+  // Going down, at the summit, on a côte too short or too gentle: nothing.
+  check(
+    findRoadClimb(hill.graph, hill.hf, located.edgeId, -1, hill.graph.edge(located.edgeId).length - located.s) === null,
+    'descente prise pour une montée',
+  );
+  const summitAt = hill.graph.nearest({ x: 0, z: -500 });
+  check(
+    !summitAt || findRoadClimb(hill.graph, hill.hf, summitAt.edgeId, 1, summitAt.s) === null,
+    'côte annoncée au sommet',
+  );
+  const shortHill = roadHill(300, 10);
+  const shortAt = shortHill.graph.nearest({ x: 0, z: -100 });
+  check(
+    !shortAt || findRoadClimb(shortHill.graph, shortHill.hf, shortAt.edgeId, 1, shortAt.s) === null,
+    'côte de 300 m acceptée',
+  );
+  const gentleHill = roadHill(500, 3);
+  const gentleAt = gentleHill.graph.nearest({ x: 0, z: -100 });
+  check(
+    !gentleAt || findRoadClimb(gentleHill.graph, gentleHill.hf, gentleAt.edgeId, 1, gentleAt.s) === null,
+    'côte trop faible acceptée',
+  );
+  // A climb that goes on across a junction is found as one climb.
+  const splitHill = roadHill(500, 6, true);
+  const splitAt = splitHill.graph.nearest({ x: 0, z: -100 });
+  const splitClimb = splitAt
+    ? findRoadClimb(splitHill.graph, splitHill.hf, splitAt.edgeId, 1, splitAt.s)
+    : null;
+  if (!splitClimb) throw new Error('montée routière : côte coupée par un carrefour non reconnue');
+  check(
+    Math.abs(splitClimb.length - 500) < 1 && Math.abs(splitClimb.remaining - 400) < 1,
+    `côte en deux routes mal lue (${splitClimb.length} m, reste ${splitClimb.remaining})`,
+  );
+
+  // At a bend where a lane goes straight and the road turns, the walk keeps to
+  // the same numbered road even when its name changes, as on the D 211.
+  {
+    const proj = new LocalProjection(LON0, LAT0);
+    const geo = (x: number, z: number): GeoPoint => proj.toGeo(x, z);
+    const bendGraph = RoadGraph.build(
+      [
+        {
+          id: 1,
+          tags: { highway: 'secondary', ref: 'D 1', name: 'Route du Test' },
+          coords: [geo(0, 200), geo(0, 100), geo(0, 0)],
+        },
+        {
+          id: 2,
+          tags: { highway: 'secondary', ref: 'D 1', name: 'Route du Col' },
+          coords: [geo(0, 0), geo(-150, 0), geo(-500, 0)],
+        },
+        {
+          id: 3,
+          tags: { highway: 'residential', name: 'Chemin du Pré' },
+          coords: [geo(0, 0), geo(0, -300)],
+        },
+        {
+          id: 4,
+          tags: { highway: 'secondary', ref: 'D 1', name: 'Route du Col' },
+          coords: [geo(-500, 0), geo(-500, -400)],
+        },
+      ],
+      proj,
+    );
+    const bendHf = new HeightField(
+      {
+        sample: (lon: number, lat: number) => {
+          const w = proj.toWorld(lon, lat);
+          // South of the junction: the first road climbs north. West of it:
+          // the second road climbs west (flat further north, where the lane goes).
+          if (w.z > 0.5) return 100 + 0.06 * (200 - w.z);
+          if (w.x < -0.5) return 112 - 0.06 * w.x;
+          return 112;
+        },
+      } as unknown as ElevationService,
+      proj,
+    );
+    const nearBend = bendGraph.nearest({ x: 0, z: 100 });
+    const bent = nearBend ? findRoadClimb(bendGraph, bendHf, nearBend.edgeId, 1, nearBend.s) : null;
+    if (!bent) throw new Error('montée routière : virage quitté pour une ruelle, côte perdue');
+    check(Math.abs(bent.length - 700) < 1, `longueur fausse au virage (${bent.length})`);
+    check(Math.abs(bent.remaining - 600) < 1, `reste faux au virage (${bent.remaining})`);
+    check(Math.abs(bent.gainLeft - 36) < 0.01, `D+ faux au virage (${bent.gainLeft})`);
+    check(bent.name === 'Route du Col', `nom de la route du virage faux (${bent.name})`);
+  }
+
+  // A climb still rising at the edge of the loaded map: no summit was seen,
+  // so it is announced as partial and its figures are minimums.
+  {
+    const proj = new LocalProjection(LON0, LAT0);
+    const geoAt = (y: number): GeoPoint => proj.toGeo(0, -y);
+    const openGraph = RoadGraph.build(
+      [
+        {
+          id: 1,
+          tags: { highway: 'tertiary', name: 'Route du Test' },
+          coords: [-100, 0, 900].map(geoAt),
+        },
+      ],
+      proj,
+    );
+    const openHf = new HeightField(
+      {
+        sample: (lon: number, lat: number) => {
+          const w = proj.toWorld(lon, lat);
+          // Relief loaded up to about 700 m north; the road climbs on past it.
+          if (-w.z > 705) return null;
+          return 100 + 0.06 * Math.max(0, -w.z);
+        },
+      } as unknown as ElevationService,
+      proj,
+    );
+    const upOpen = openGraph.nearest({ x: 0, z: -100 });
+    if (!upOpen) throw new Error('montée coupée : point de départ introuvable');
+    const cut = findRoadClimb(openGraph, openHf, upOpen.edgeId, 1, upOpen.s);
+    if (!cut) throw new Error('montée coupée : montée partielle non reconnue');
+    check(cut.partial, 'montée coupée au bord de la carte annoncée comme complète');
+    check(Math.abs(cut.done - 100) < 2, `pied de la montée coupée faux (${cut.done})`);
+    check(Math.abs(cut.remaining - 600) < 2, `reste de la montée coupée faux (${cut.remaining})`);
+    check(Math.abs(cut.gainLeft - 36) < 0.1, `D+ de la montée coupée faux (${cut.gainLeft})`);
+    check(Math.abs(cut.length - 700) < 2, `longueur de la montée coupée fausse (${cut.length})`);
+    check(
+      cut.profile.length >= 2 && Math.abs(cut.profile[cut.profile.length - 1].ele - 142) < 0.1,
+      'profil de la montée coupée faux',
+    );
+  }
+
   console.log(
-    'montée : OK (col ou côte de 500 m reconnu en montée, point et couleur suivent le cycliste, caché sinon)',
+    'montée : OK (col ou côte de 500 m reconnu en montée, côte lue sur la route sans col, ' +
+      'montée coupée par le bord de la carte annoncée partielle, virage suivi sur la même route, ' +
+      'point et couleur suivent le cycliste, caché sinon)',
   );
 }

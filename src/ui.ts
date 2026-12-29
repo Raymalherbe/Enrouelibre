@@ -19,6 +19,7 @@ import {
 } from './intervals';
 import { JerseyRecord, paintJerseyBoard, SHIFT_LIMIT } from './jersey';
 import { DEFAULT_RIDER, hrZones, RiderProfile } from './rider';
+import { hasWebBluetooth } from './sensors';
 import { buildWorkout, formatStepDuration, formatStepHeart, formatStepPower } from './workout';
 import {
   deviceHour,
@@ -399,6 +400,7 @@ export class Ui {
   private historyBlock = must('history-block');
   private historyList = must('history-list');
   private climbPanel = must('climb');
+  private climbTag = must('cl-tag');
   private climbName = must('cl-name');
   private climbRemaining = must('cl-remaining');
   private climbAvg = must('cl-avg');
@@ -477,6 +479,9 @@ export class Ui {
       button: must<HTMLButtonElement>('sensor-btn-cadence'),
     },
   };
+  /** Message affiché quand Web Bluetooth manque (WebView d'une application Android). */
+  private sensorsNote = must('sensor-bt-note');
+  private bluetoothAvailable = true;
 
   private sim = must('sim');
   private simMore = must<HTMLButtonElement>('sim-more');
@@ -1017,12 +1022,21 @@ export class Ui {
         `6,22 ${points.join(' ')} ${x(climb.length).toFixed(1)},22`,
       );
     }
+    // A climb cut by the edge of the loaded map has no known summit yet: its
+    // remaining distance and gain are minimums, and the tag says so.
+    this.climbTag.textContent = climb.partial ? 'Montée partielle' : 'Montée';
+    this.climbTag.title = climb.partial
+      ? 'Le sommet n’est pas encore connu : la route monte encore au bord de la carte chargée.'
+      : '';
+    this.climbPanel.classList.toggle('partial', climb.partial);
+    const atLeast = climb.partial ? '≥ ' : '';
     this.climbRemaining.textContent =
-      climb.remaining >= 1000
+      atLeast +
+      (climb.remaining >= 1000
         ? `${fixedFr(climb.remaining / 1000, 1)} km`
-        : `${Math.round(climb.remaining)} m`;
+        : `${Math.round(climb.remaining)} m`);
     this.climbAvg.textContent = `${fixedFr(climb.avgLeft, 1)} %`;
-    this.climbGain.textContent = `${Math.round(climb.gainLeft)} m`;
+    this.climbGain.textContent = `${atLeast}${Math.round(climb.gainLeft)} m`;
     this.climbNext.textContent = `prochain km ${climb.nextKm >= 0 ? '+' : ''}${fixedFr(climb.nextKm, 1)} %`;
     this.climbDot.style.left = `${((x(climb.done) / 240) * 100).toFixed(2)}%`;
     this.climbDot.style.top = `${((y(climb.ele) / 26) * 100).toFixed(2)}%`;
@@ -1529,6 +1543,7 @@ export class Ui {
     for (const kind of ['trainer', 'hr', 'cadence'] as const) {
       this.sensors[kind].button.addEventListener('click', () => this.handlers.onSensor(kind));
     }
+    this.setBluetoothAvailable(hasWebBluetooth());
     this.renderEnv();
   }
 
@@ -1560,13 +1575,22 @@ export class Ui {
     this.envIcon.title = WEATHER_LABELS[weather];
   }
 
+  /** Web Bluetooth absent (WebView d'une application Android) : message et boutons coupés. */
+  setBluetoothAvailable(available: boolean): void {
+    this.bluetoothAvailable = available;
+    this.sensorsNote.classList.toggle('hidden', available);
+    for (const kind of ['trainer', 'hr', 'cadence'] as const) {
+      this.sensors[kind].button.disabled = !available;
+    }
+  }
+
   setSensorState(kind: SensorKind, state: 'off' | 'busy' | 'on', label: string): void {
     const row = this.sensors[kind];
     row.state.textContent = label;
     row.state.classList.toggle('on', state === 'on');
     row.button.textContent =
       state === 'on' ? 'Déconnecter' : state === 'busy' ? 'Connexion…' : 'Connecter';
-    row.button.disabled = state === 'busy';
+    row.button.disabled = state === 'busy' || !this.bluetoothAvailable;
   }
 
   /** Heart rate of the connected belt; null hides the figure again. */

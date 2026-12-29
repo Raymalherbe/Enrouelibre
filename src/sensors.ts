@@ -34,6 +34,11 @@ function bluetooth(): BluetoothLike | null {
   return nav.bluetooth ?? null;
 }
 
+/** True in Chrome on Android; false in an Android WebView (URL-to-APK apps). */
+export function hasWebBluetooth(): boolean {
+  return bluetooth() !== null;
+}
+
 const HEART_RATE_SERVICE = 0x180d;
 const HEART_RATE_MEASUREMENT = 0x2a37;
 const CSC_SERVICE = 0x1816;

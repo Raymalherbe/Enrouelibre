@@ -40,7 +40,7 @@ import {
   writeSavedRide,
 } from './ridestore';
 import { directionSignSpots, DirectionOption, GraphEdge, GraphNode, RoadGraph } from './graph';
-import { RouteGuide, routeToWorld } from './guide';
+import { RouteGuide, routeStart, routeStartDir, routeToWorld } from './guide';
 import { DESTINATION_ARRIVAL, planRoute, RoutePlan } from './itinerary';
 import { FreewheelSound } from './freewheel';
 import { HeightField } from './height';
@@ -98,7 +98,7 @@ import {
 import { searchPlace, WorldData } from './osm';
 import { TILE_PREFETCH_MARGIN, TileWorldLoader, WorldAccumulator } from './tiles';
 import { climbRoad, colFromRoute, ColInfo, ColService, roadKey } from './cols';
-import { findClimb } from './climb';
+import { findClimb, findRoadClimb } from './climb';
 import {
   addRideHistory,
   loadRideHistory,
@@ -151,6 +151,7 @@ import {
 
 const canvas = document.getElementById('gl') as HTMLCanvasElement | null;
 if (!canvas) throw new Error('#gl canvas manquant');
+const glCanvas: HTMLCanvasElement = canvas;
 
 const quality0 = QUALITY_PRESETS.medium;
 const scene = new Scene3D(canvas, quality0);
@@ -748,6 +749,17 @@ async function boot(): Promise<void> {
   void restoreGlasses();
   void restoreJersey();
 
+  // A lost WebGL context leaves a blank canvas: watch the 3D view and every
+  // map, so the page reloads by itself instead of staying white.
+  watchGraphics(glCanvas);
+  document.addEventListener('visibilitychange', () => {
+    // Some phones take the GPU away while the app is in the background without
+    // telling the page: check again when the rider comes back.
+    if (document.visibilityState === 'visible' && scene.renderer.getContext().isContextLost()) {
+      loseGraphics(glCanvas);
+    }
+  });
+
   pickerMap = new MapView(document.getElementById('pick-map')!, {
     lon: DEFAULT_START.lon,
     lat: DEFAULT_START.lat,
@@ -758,6 +770,7 @@ async function boot(): Promise<void> {
       else pickPlace(lon, lat, label);
     },
   });
+  watchGraphics(pickerMap.map.getCanvas());
 
   pickerMap.onReady(() => {
     ui.setStartBusy(null);
@@ -1163,6 +1176,7 @@ async function startRide(
       attachRide(where.edgeId, where.s, where.dir);
     } else {
       const edge = graph!.edge(nearest.edgeId);
+      let startEdgeId = nearest.edgeId;
       let startDir: 1 | -1 = inverted ? -1 : 1;
       let startS = inverted ? edge.length - nearest.s : nearest.s;
       if (destination) {
@@ -1173,10 +1187,29 @@ async function startRide(
           startDir = best.dir;
           startS = best.dir === 1 ? best.sFromA : edge.length - best.sFromA;
         }
+      } else if (route) {
+        // A guided ride starts on the road that follows the trace, facing the
+        // way the trace goes: never a footpath beside it nor the road drawn the
+        // other way (a col route that started down the hill).
+        const startWorld = routeToWorld(route.points, proj!);
+        const start = routeStart(graph!, startWorld, 0, 0);
+        if (start) {
+          startEdgeId = start.edgeId;
+          startDir = start.dir;
+          startS = start.s;
+        } else {
+          // No road close enough to choose from: keep the nearest road, but
+          // still face the way the trace goes.
+          const dir = routeStartDir(graph!, nearest.edgeId, nearest.s, startWorld);
+          if (dir !== null) {
+            startDir = dir;
+            startS = dir === 1 ? nearest.s : edge.length - nearest.s;
+          }
+        }
       }
       destinationArrived = false;
       ui.setGuideRemaining(null);
-      attachRide(nearest.edgeId, startS, startDir);
+      attachRide(startEdgeId, startS, startDir);
     }
     // The rider chosen on the start screen takes his bike now, not while the
     // sliders were moving behind the start panel.
@@ -1500,6 +1533,7 @@ function setupHudMap(center: { lon: number; lat: number }): void {
       lat: center.lat,
       zoom: 15,
     });
+    watchGraphics(hudMap.map.getCanvas());
   }
   hudMap.setRoads(graph, proj);
   hudMap.setTrack(rideTrack.pairs());
@@ -1550,22 +1584,8 @@ function loop(): void {
   }
 
   if (!started || !ride || !hf || !proj || !graph) {
-    scene.update(
-      dt,
-      {
-        x: 0,
-        z: 0,
-        bearing: 0,
-        altitude: 0,
-        grade: 0,
-        lean: 0,
-        power: 0,
-        cadence: 0,
-        coasting: false,
-      },
-      false,
-    );
-    scene.render();
+    // The home screen covers the 3D view. Drawing the old ride's world behind
+    // it kept the GPU busy for nothing and warmed the phone up between rides.
     return;
   }
 
@@ -1714,10 +1734,15 @@ function loop(): void {
   }
 
   // The climb under the rider: its panel follows a col profile twice a second.
+  // A known col comes first; without one, the road's own altitudes say
+  // whether the rider is on a climb of at least 500 m.
   if (started && now - lastClimbCheck > 500) {
     lastClimbCheck = now;
     const geo = proj.toGeo(pose.x, pose.z);
-    ui.showClimb(findClimb(nearbyCols, geo, pose.bearing, pose.altitude));
+    const climb =
+      findClimb(nearbyCols, geo, pose.bearing, pose.altitude) ??
+      findRoadClimb(graph, hf, ride.edge.id, ride.dir, ride.s);
+    ui.showClimb(climb);
   }
 
   // Send the real grade to a connected trainer.
@@ -2587,6 +2612,7 @@ function showRiderPreview(): void {
   const canvas = document.getElementById('rider-preview') as HTMLCanvasElement | null;
   if (!canvas) return;
   riderPreview = new RiderPreview(canvas, riderProfile);
+  watchGraphics(canvas);
   riderPreview.setHelmet(helmetModel);
   riderPreview.setGlasses(glassesModel);
   riderPreview.setJersey(jerseyMap);
@@ -3221,6 +3247,44 @@ function persistRideNow(): void {
   void writeSavedRide(snapshot);
 }
 
+// ---------------------------------------------------------------------------
+// Graphics loss
+// ---------------------------------------------------------------------------
+
+const lostGraphics = new Set<HTMLCanvasElement>();
+let graphicsReload = 0;
+
+/**
+ * A lost WebGL context leaves a blank canvas: the 3D view and the maps stay
+ * white, even when the browser never gives the context back. The ride is saved
+ * right away, then the page reloads on its own if nothing comes back in time.
+ */
+function loseGraphics(canvas: HTMLCanvasElement): void {
+  // A map being closed loses its context on purpose.
+  if (!canvas.isConnected || lostGraphics.has(canvas)) return;
+  lostGraphics.add(canvas);
+  persistRideNow();
+  if (graphicsReload !== 0) return;
+  ui.toast('Affichage interrompu par le téléphone. Rechargement automatique…', 10000);
+  graphicsReload = window.setTimeout(() => {
+    graphicsReload = 0;
+    window.location.reload();
+  }, 4000);
+}
+
+/** Follow a canvas: a lost context starts the recovery, a restored one cancels it. */
+function watchGraphics(canvas: HTMLCanvasElement | null): void {
+  if (!canvas) return;
+  canvas.addEventListener('webglcontextlost', () => loseGraphics(canvas));
+  canvas.addEventListener('webglcontextrestored', () => {
+    if (!lostGraphics.delete(canvas)) return;
+    if (lostGraphics.size > 0 || graphicsReload === 0) return;
+    window.clearTimeout(graphicsReload);
+    graphicsReload = 0;
+    ui.toast('Affichage rétabli.');
+  });
+}
+
 /** The home button « Reprendre la balade »: load the saved ride again. */
 async function resumeSavedRide(): Promise<void> {
   if (loading || started) return;
@@ -3294,6 +3358,7 @@ function showSummaryMap(points: readonly TrackPoint[]): void {
       lat: first?.lat ?? DEFAULT_START.lat,
       zoom: 15,
     });
+    watchGraphics(summaryMap.map.getCanvas());
     summaryMap.showRoute(pairs, true);
     summaryMap.resize();
   }, 90);
@@ -3506,6 +3571,10 @@ function quitRide(): void {
   ui.showSummary(null);
   summaryMap?.destroy();
   summaryMap = null;
+  // The ride map closes with the ride and frees its WebGL context for the
+  // next maps instead of staying alive behind the home screen.
+  hudMap?.destroy();
+  hudMap = null;
   viewedHistory = null;
   ui.showClimb(null);
   workoutLog = [];
