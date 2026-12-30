@@ -4,7 +4,7 @@
 // dense bocage cannot blow the mobile frame budget.
 
 import { BarrierStyle } from '../src/barriers';
-import { buildHedgeDetail } from '../src/hedgedetail';
+import { buildHedgeDetail, hedgeDetailJob, type HedgeDetail } from '../src/hedgedetail';
 
 export function runHedgeChecks(): void {
   // The clipped form is checked first; the untrimmed form has its own case.
@@ -110,9 +110,51 @@ export function runHedgeChecks(): void {
     }
   }
 
+  // Sliced rebuild: the foliage is generated a station at a time, and the
+  // slices give exactly the same result as one full build. A capped build
+  // stops as soon as both budgets are full.
+  const slicedPieces = [
+    { pts, style },
+    { pts: pts.map((p) => ({ x: p.x, z: 24 })), style },
+    { pts: pts.map((p) => ({ x: p.x, z: -24 })), style },
+  ];
+  const slicedJob = hedgeDetailJob(slicedPieces, around, 80, 1, ground, 4000, 1200);
+  let sliced: HedgeDetail | null = null;
+  let slices = 0;
+  while (!sliced) {
+    sliced = slicedJob.step(0);
+    slices++;
+    if (slices > 100000) throw new Error('haies : découpage sans fin');
+  }
+  if (!slicedJob.done) throw new Error('haies : travail par morceaux annoncé inachevé');
+  const whole = buildHedgeDetail(slicedPieces, around, 80, 1, ground, 4000, 1200);
+  if (JSON.stringify(sliced) !== JSON.stringify(whole)) {
+    throw new Error('haies : le calcul par morceaux diffère du calcul complet');
+  }
+  if (slices < 2) throw new Error('haies : tout le feuillage tient dans un seul morceau');
+  const fullBudget = buildHedgeDetail(
+    [
+      { pts: pts.map((p) => ({ x: p.x, z: -4 })), style },
+      { pts: pts.map((p) => ({ x: p.x, z: 4 })), style },
+      { pts: pts.map((p) => ({ x: p.x, z: -8 })), style },
+      { pts: pts.map((p) => ({ x: p.x, z: 8 })), style },
+    ],
+    around,
+    80,
+    0.6,
+    ground,
+    60,
+    20,
+  );
+  if (fullBudget.clumps.length !== 60 || fullBudget.stems.length > 20 || !fullBudget.capped) {
+    throw new Error(
+      `haies : plafond mal rempli (${fullBudget.clumps.length} grappes, ${fullBudget.stems.length} tiges)`,
+    );
+  }
+
   console.log(
     `haies : OK (${near.clumps.length} grappes et ${near.stems.length} tiges sur 99 m, ` +
       `LOD au-delà du rayon, rayon couvert devant en ${road.length} tronçons et en bocage, ` +
-      'plafond respecté, placement déterministe)',
+      `plafond respecté, placement déterministe, calcul par morceaux identique en ${slices} étapes)`,
   );
 }

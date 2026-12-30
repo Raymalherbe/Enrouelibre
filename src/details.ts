@@ -41,7 +41,14 @@ import { isOutbuilding, WindowPane, windowPlan } from './facade';
 import { gableEnds, gablePlan, hipPlan, RoofPlan, RoofRidge } from './roof';
 import { AreaPoly, LandCover, SURFACE } from './landcover';
 import { LocalProjection, WorldPoint } from './geo';
-import { buildHedgeDetail, HedgePiece, LeafClump } from './hedgedetail';
+import {
+  hedgeDetailJob,
+  HedgeDetail,
+  HedgeDetailJob,
+  HedgePiece,
+  HedgeStem,
+  LeafClump,
+} from './hedgedetail';
 import { RawWay, WorldData } from './osm';
 import { resamplePolyline } from './polyline';
 import { BuildingBox, cameraPoint, CAMERA_MARGIN, Point3 } from './occluders';
@@ -68,6 +75,8 @@ const STREET_NAME_HIGHWAYS = new Set([
 ]);
 /** Detail cells built per frame, so a region change never stalls the ride. */
 const CELLS_PER_FRAME = 2;
+/** Milliseconds of foliage rebuild work per frame: one slice, never a freeze. */
+const HEDGE_BUILD_MS = 3;
 
 /** Hand the frame back so the ride keeps rendering between two slices. */
 function yieldToPage(): Promise<void> {
@@ -90,6 +99,22 @@ const HEDGE_TONES: RGB[] = [
   [0.35, 0.53, 0.21],
   [0.43, 0.62, 0.26],
 ];
+
+/** One frame slice of a foliage rebuild (see DetailLayer.updateHedgeDetail). */
+interface HedgeFillTask {
+  mesh: THREE.InstancedMesh;
+  stems: boolean;
+  items: LeafClump[] | HedgeStem[];
+  done: number;
+}
+
+interface PendingHedgeBuild {
+  job: HedgeDetailJob;
+  detail: HedgeDetail | null;
+  group: THREE.Group | null;
+  fills: HedgeFillTask[];
+  nextFill: number;
+}
 
 interface BuildingItem {
   ring: WorldPoint[];
@@ -1062,12 +1087,12 @@ export class DetailLayer {
   /**
    * Leaf tufts and woody stems, only around the rider (see hedgeLod). The
    * tufts are thin leaf blades, so the material renders both faces and takes
-   * the per-leaf tint baked into the geometry.
+   * the per-leaf tint baked into the geometry. Lambert shading: a hedge that
+   * fills the view is plain diffuse foliage, and the cheaper shader keeps the
+   * frame rate when the camera looks across a row of hedges.
    */
-  private hedgeLeafMaterial = new THREE.MeshStandardMaterial({
+  private hedgeLeafMaterial = new THREE.MeshLambertMaterial({
     color: 0xffffff,
-    roughness: 0.94,
-    metalness: 0,
     vertexColors: true,
     side: THREE.DoubleSide,
   });
@@ -1090,6 +1115,8 @@ export class DetailLayer {
   private hedgeDetailStep = 0;
   /** Time of the last leaf-tuft rebuild; successive hedge batches are spaced. */
   private hedgeDetailBuiltAt = 0;
+  /** Foliage rebuild in progress, spread over frames. */
+  private hedgeBuild: PendingHedgeBuild | null = null;
   /** Cells waiting for a photo-hedge refresh, spread over the next frames. */
   private photoRefreshQueue: string[] = [];
   private photoRefreshQueued = new Set<string>();
@@ -1287,6 +1314,7 @@ export class DetailLayer {
       this.data.clear();
       this.boxesByCell.clear();
       this.boxCache = null;
+      this.cancelHedgeBuild();
       this.clearHedgeDetail();
       this.photoCells.clear();
       this.seenStreetWays.clear();
@@ -2095,6 +2123,15 @@ export class DetailLayer {
     const lod = this.hedgeLod();
     const step = lod.radius * 0.4;
     const move = this.hedgeDetailStep > 0 ? this.hedgeDetailStep : step;
+
+    // A rebuild is spread over several frames: each frame does a few
+    // milliseconds of work, so the foliage never freezes the ride. The old
+    // foliage stays on screen until the new one is ready.
+    if (this.hedgeBuild) {
+      if (this.advanceHedgeBuild(this.hedgeBuild, HEDGE_BUILD_MS)) this.hedgeBuild = null;
+      return;
+    }
+
     if (
       !this.hedgeDetailDirty &&
       Math.hypot(px - this.hedgeDetailX, pz - this.hedgeDetailZ) < move
@@ -2102,18 +2139,16 @@ export class DetailLayer {
       return;
     }
     // Hedge batches land one after another (roadside, then fields, then a
-    // wider circle): rebuilding every leaf tuft each time made the ride
-    // stutter. The first batch is shown at once, then rebuilds wait a little.
+    // wider circle): wait a little after a completed build so a stream of
+    // photo batches does not restart it over and over.
     if (this.hedgeDetailDirty && this.hedgeDetailGroup) {
       const now = performance.now();
       if (now - this.hedgeDetailBuiltAt < 1500) return;
     }
     this.hedgeDetailDirty = false;
-    this.hedgeDetailBuiltAt = performance.now();
     this.hedgeDetailStep = 0;
     this.hedgeDetailX = px;
     this.hedgeDetailZ = pz;
-    this.clearHedgeDetail();
 
     const pieces: HedgePiece[] = [];
     for (const data of this.data.values()) {
@@ -2124,35 +2159,58 @@ export class DetailLayer {
         pieces.push(item);
       }
     }
-    if (pieces.length === 0) return;
+    if (pieces.length === 0) {
+      this.clearHedgeDetail();
+      this.hedgeDetailBuiltAt = performance.now();
+      return;
+    }
 
-    const detail = buildHedgeDetail(
-      pieces,
-      { x: px, z: pz },
-      lod.radius,
-      lod.spacing,
-      (x, z) => this.groundAt(x, z),
-      lod.maxClumps,
-      Math.round(lod.maxClumps / 3),
-    );
-    if (detail.clumps.length === 0 && detail.stems.length === 0) return;
-    // Budget spent before the edge of the radius: rebuild sooner next time so
-    // the far hedges get their leaves before the rider reaches them.
-    if (detail.capped) this.hedgeDetailStep = Math.max(60, step * 0.4);
+    const pending: PendingHedgeBuild = {
+      job: hedgeDetailJob(
+        pieces,
+        { x: px, z: pz },
+        lod.radius,
+        lod.spacing,
+        (x, z) => this.groundAt(x, z),
+        lod.maxClumps,
+        Math.round(lod.maxClumps / 3),
+      ),
+      detail: null,
+      group: null,
+      fills: [],
+      nextFill: 0,
+    };
+    this.hedgeBuild = pending;
+    if (this.advanceHedgeBuild(pending, HEDGE_BUILD_MS)) this.hedgeBuild = null;
+  }
 
-    const group = new THREE.Group();
-    group.name = 'hedge-detail';
+  /**
+   * One frame slice of a foliage rebuild: generate the clumps within the time
+   * budget, then fill the instanced meshes piece by piece. Returns true once
+   * the new foliage is in place (or when there is none to show).
+   */
+  private advanceHedgeBuild(pending: PendingHedgeBuild, budgetMs: number): boolean {
+    const deadline = performance.now() + budgetMs;
+    if (!pending.detail) {
+      const detail = pending.job.step(budgetMs);
+      if (!detail) return false;
+      if (detail.clumps.length === 0 && detail.stems.length === 0) {
+        this.clearHedgeDetail();
+        this.hedgeDetailBuiltAt = performance.now();
+        return true;
+      }
+      // Budget spent before the edge of the radius: rebuild sooner next time so
+      // the far hedges get their leaves before the rider reaches them.
+      if (detail.capped) this.hedgeDetailStep = Math.max(60, this.hedgeLod().radius * 0.4 * 0.4);
+      pending.detail = detail;
+      const group = new THREE.Group();
+      group.name = 'hedge-detail';
+      pending.group = group;
 
-    if (detail.clumps.length > 0) {
       const groups: LeafClump[][] = this.clumpGeometries.map(() => []);
       for (const clump of detail.clumps) {
         groups[clump.variant % groups.length].push(clump);
       }
-      const matrix = new THREE.Matrix4();
-      const quaternion = new THREE.Quaternion();
-      const position = new THREE.Vector3();
-      const scale = new THREE.Vector3();
-      const colour = new THREE.Color();
       groups.forEach((items, variant) => {
         if (items.length === 0) return;
         const clumps = new THREE.InstancedMesh(
@@ -2160,57 +2218,95 @@ export class DetailLayer {
           this.hedgeLeafMaterial,
           items.length,
         );
-        items.forEach((clump, index) => {
+        clumps.name = `hedge-leaves-${variant}`;
+        // The hedge volume already casts the shadow: the leaf tufts would
+        // only double the shadow-pass triangles for no visible gain.
+        clumps.castShadow = false;
+        group.add(clumps);
+        pending.fills.push({ mesh: clumps, stems: false, items, done: 0 });
+      });
+      if (detail.stems.length > 0) {
+        const stems = new THREE.InstancedMesh(
+          this.stemGeometry,
+          this.stemMaterial,
+          detail.stems.length,
+        );
+        stems.name = 'hedge-stems';
+        stems.castShadow = false;
+        group.add(stems);
+        pending.fills.push({ mesh: stems, stems: true, items: detail.stems, done: 0 });
+      }
+      if (performance.now() >= deadline) return false;
+    }
+
+    const matrix = new THREE.Matrix4();
+    const quaternion = new THREE.Quaternion();
+    const position = new THREE.Vector3();
+    const scale = new THREE.Vector3();
+    const colour = new THREE.Color();
+    const euler = new THREE.Euler();
+    const up = new THREE.Vector3(0, 1, 0);
+    const direction = new THREE.Vector3();
+    while (pending.nextFill < pending.fills.length) {
+      const task = pending.fills[pending.nextFill];
+      const { mesh } = task;
+      if (task.stems) {
+        const stems = task.items as HedgeStem[];
+        while (task.done < stems.length) {
+          const stem = stems[task.done];
+          direction.set(stem.dx, stem.dy, stem.dz).normalize();
+          quaternion.setFromUnitVectors(up, direction);
+          position.set(stem.x, stem.y, stem.z);
+          scale.set(stem.radius, stem.height, stem.radius);
+          matrix.compose(position, quaternion, scale);
+          mesh.setMatrixAt(task.done, matrix);
+          task.done++;
+          if ((task.done & 255) === 0 && performance.now() >= deadline) return false;
+        }
+      } else {
+        const clumps = task.items as LeafClump[];
+        while (task.done < clumps.length) {
+          const clump = clumps[task.done];
           position.set(clump.x, clump.y, clump.z);
-          quaternion.setFromEuler(
-            new THREE.Euler(clump.tiltX, clump.yaw, clump.tiltZ, 'YXZ'),
-          );
+          euler.set(clump.tiltX, clump.yaw, clump.tiltZ, 'YXZ');
+          quaternion.setFromEuler(euler);
           // The dense tuft reaches less far than the old leafy one: widen each
           // clump so the neighbours still touch and the dark volume never
           // shows as a band between two rows of leaves.
           scale.set(clump.sx * 1.6, clump.sy * 1.3, clump.sz * 1.6);
           matrix.compose(position, quaternion, scale);
-          clumps.setMatrixAt(index, matrix);
+          mesh.setMatrixAt(task.done, matrix);
           const rgb = clump.rgb ?? HEDGE_TONES[clump.tone % HEDGE_TONES.length];
           colour.setRGB(rgb[0], rgb[1], rgb[2]);
-          clumps.setColorAt(index, colour);
-        });
-        clumps.instanceMatrix.needsUpdate = true;
-        if (clumps.instanceColor) clumps.instanceColor.needsUpdate = true;
-        clumps.castShadow = this.quality.shadows;
-        clumps.name = `hedge-leaves-${variant}`;
-        group.add(clumps);
-      });
+          mesh.setColorAt(task.done, colour);
+          task.done++;
+          if ((task.done & 255) === 0 && performance.now() >= deadline) return false;
+        }
+      }
+      mesh.instanceMatrix.needsUpdate = true;
+      if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+      pending.nextFill++;
     }
 
-    if (detail.stems.length > 0) {
-      const stems = new THREE.InstancedMesh(
-        this.stemGeometry,
-        this.stemMaterial,
-        detail.stems.length,
-      );
-      const matrix = new THREE.Matrix4();
-      const quaternion = new THREE.Quaternion();
-      const position = new THREE.Vector3();
-      const scale = new THREE.Vector3();
-      const up = new THREE.Vector3(0, 1, 0);
-      const direction = new THREE.Vector3();
-      detail.stems.forEach((stem, index) => {
-        direction.set(stem.dx, stem.dy, stem.dz).normalize();
-        quaternion.setFromUnitVectors(up, direction);
-        position.set(stem.x, stem.y, stem.z);
-        scale.set(stem.radius, stem.height, stem.radius);
-        matrix.compose(position, quaternion, scale);
-        stems.setMatrixAt(index, matrix);
-      });
-      stems.instanceMatrix.needsUpdate = true;
-      stems.castShadow = this.quality.shadows;
-      stems.name = 'hedge-stems';
-      group.add(stems);
+    // Every instance is in place: show the new foliage, then drop the old.
+    const group = pending.group;
+    if (group) {
+      this.clearHedgeDetail();
+      this.group.add(group);
+      this.hedgeDetailGroup = group;
+      this.hedgeDetailBuiltAt = performance.now();
     }
+    return true;
+  }
 
-    this.group.add(group);
-    this.hedgeDetailGroup = group;
+  /** Drop a foliage rebuild in progress (a new world replaces its hedges). */
+  private cancelHedgeBuild(): void {
+    const pending = this.hedgeBuild;
+    if (!pending) return;
+    pending.group?.traverse((obj) => {
+      if (obj instanceof THREE.InstancedMesh) obj.dispose();
+    });
+    this.hedgeBuild = null;
   }
 
   private clearHedgeDetail(): void {
@@ -3733,6 +3829,7 @@ export class DetailLayer {
   }
 
   clear(): void {
+    this.cancelHedgeBuild();
     this.clearHedgeDetail();
     this.hedgeDetailDirty = true;
     for (const [key, cell] of this.cells) this.removeCell(key, cell);

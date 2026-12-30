@@ -110,15 +110,15 @@ function toneAt(y: number, ground: number, height: number, seed: number): number
  * culled by distance, which is the LOD: beyond `radius`, the cheap prism stays
  * on its own.
  */
-export function buildHedgeDetail(
+function* hedgeDetailSteps(
   pieces: readonly HedgePiece[],
   center: { x: number; z: number },
   radius: number,
   spacing: number,
   groundAt: (x: number, z: number) => number | null,
-  maxClumps = 24000,
-  maxStems = 8000,
-): HedgeDetail {
+  maxClumps: number,
+  maxStems: number,
+): Generator<void, HedgeDetail> {
   const clumps: LeafClump[] = [];
   const stems: HedgeStem[] = [];
   if (radius <= 0 || spacing <= 0) return { clumps, stems, capped: false };
@@ -169,6 +169,10 @@ export function buildHedgeDetail(
       const step = len / steps;
 
       for (let k = 0; k < steps; k++) {
+        // Both budgets are full: the rest of the radius adds nothing.
+        if (clumps.length >= maxClumps && stems.length >= maxStems) {
+          return { clumps, stems, capped: clumps.length >= maxClumps };
+        }
         const along = (k + 0.5) * step;
         const x = a.x + tx * along;
         const z = a.z + tz * along;
@@ -350,11 +354,78 @@ export function buildHedgeDetail(
             dz: nz * side * Math.sin(lean),
           });
         }
+        // One station at a time: the caller spreads the work over frames.
+        yield;
       }
     }
-
   }
 
   return { clumps, stems, capped: clumps.length >= maxClumps };
+}
+
+/** A foliage build that can be advanced a little at a time. */
+export interface HedgeDetailJob {
+  /** True once the detail is complete. */
+  done: boolean;
+  /** Work for at most `budgetMs`; returns the detail when it is complete. */
+  step(budgetMs: number): HedgeDetail | null;
+}
+
+/**
+ * Start a foliage build the caller advances one slice at a time, so a rebuild
+ * never holds a frame. Same deterministic result as buildHedgeDetail.
+ */
+export function hedgeDetailJob(
+  pieces: readonly HedgePiece[],
+  center: { x: number; z: number },
+  radius: number,
+  spacing: number,
+  groundAt: (x: number, z: number) => number | null,
+  maxClumps = 24000,
+  maxStems = 8000,
+): HedgeDetailJob {
+  const steps = hedgeDetailSteps(pieces, center, radius, spacing, groundAt, maxClumps, maxStems);
+  const first = steps.next();
+  let result: HedgeDetail | null = first.done ? first.value : null;
+  const job: HedgeDetailJob = {
+    done: result !== null,
+    step(budgetMs: number): HedgeDetail | null {
+      if (result) return result;
+      const deadline = performance.now() + Math.max(0, budgetMs);
+      do {
+        const next = steps.next();
+        if (next.done) {
+          result = next.value;
+          job.done = true;
+          return result;
+        }
+      } while (performance.now() < deadline);
+      return null;
+    },
+  };
+  return job;
+}
+
+/** Leaf clumps and stems for the hedge pieces within `radius` of the rider. */
+export function buildHedgeDetail(
+  pieces: readonly HedgePiece[],
+  center: { x: number; z: number },
+  radius: number,
+  spacing: number,
+  groundAt: (x: number, z: number) => number | null,
+  maxClumps = 24000,
+  maxStems = 8000,
+): HedgeDetail {
+  const detail = hedgeDetailJob(
+    pieces,
+    center,
+    radius,
+    spacing,
+    groundAt,
+    maxClumps,
+    maxStems,
+  ).step(Number.POSITIVE_INFINITY);
+  if (!detail) throw new Error('haies : calcul du feuillage inachevé');
+  return detail;
 }
 
