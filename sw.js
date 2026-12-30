@@ -2,7 +2,7 @@
 // Roads (OSM) and relief (DEM) are kept by the app itself in IndexedDB; other
 // origins (OSM API, Overpass, AWS terrain tiles, map tiles) are never touched.
 
-const CACHE = 'ht3d-shell-v4';
+const CACHE = 'ht3d-shell-v5';
 
 function scopeRoot() {
   return new URL('./', self.registration.scope).href;
@@ -26,6 +26,11 @@ async function precacheShell() {
   const urls = new Set([
     new URL('manifest.webmanifest', root).href,
     new URL('icon.svg', root).href,
+    new URL('icon-192.png', root).href,
+    new URL('icon-512.png', root).href,
+    new URL('icon-maskable-192.png', root).href,
+    new URL('icon-maskable-512.png', root).href,
+    new URL('apple-touch-icon.png', root).href,
     new URL('maplibre/maplibre-gl-worker.mjs', root).href,
   ]);
   // The built script and stylesheet carry hashed names: read them from the
