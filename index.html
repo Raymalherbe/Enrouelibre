@@ -17,7 +17,7 @@
     <link rel="icon" href="/Enrouelibre/icon.svg" type="image/svg+xml" />
     <link rel="icon" type="image/png" sizes="192x192" href="/Enrouelibre/icon-192.png" />
     <link rel="apple-touch-icon" sizes="180x180" href="/Enrouelibre/apple-touch-icon.png" />
-    <script type="module" crossorigin src="/Enrouelibre/assets/index-BsD69lEf.js"></script>
+    <script type="module" crossorigin src="/Enrouelibre/assets/index-tZKWKg1V.js"></script>
     <link rel="stylesheet" crossorigin href="/Enrouelibre/assets/index-DPyu57hy.css">
   </head>
   <body>
@@ -628,6 +628,24 @@
                 </button>
               </div>
               <button id="dress-clear" class="wide hidden">Retirer ce maillot du dressing</button>
+              <div class="rider-jersey">
+                <button id="dress-export" class="wide" type="button">
+                  Sauvegarder le dressing dans un fichier
+                </button>
+                <button id="dress-import" class="wide" type="button">
+                  Restaurer le dressing depuis un fichier
+                </button>
+                <input
+                  id="dress-import-file"
+                  class="hidden"
+                  type="file"
+                  accept=".json,application/json"
+                />
+                <p class="hint">
+                  Le fichier garde les maillots, leur cadrage et l'image des chaussettes.
+                  Importe-le dans un autre navigateur pour y retrouver le dressing.
+                </p>
+              </div>
             </div>
           </div>
         </div>
