@@ -69,6 +69,7 @@ import {
 import {
   activeJersey,
   compactImage,
+  exportWardrobe,
   glassesPanel,
   glassesPicture,
   JerseyImage,
@@ -77,6 +78,7 @@ import {
   jerseyThumb,
   loadWardrobe,
   MAX_JERSEYS,
+  parseWardrobeBackup,
   saveWardrobe,
   sockTexture,
   sockThumb,
@@ -841,6 +843,8 @@ async function boot(): Promise<void> {
     onJerseyOptions: (cutBackground) => setJerseyOptions(cutBackground),
     onJerseyClear: () => void removeJersey(),
     onJerseyPick: (id) => void pickJersey(id),
+    onDressExport: () => exportWardrobeFile(),
+    onDressFile: (file) => void importWardrobeFile(file),
     onSocksFile: (file) => void importSocks(file),
     onSocksClear: () => void removeSocks(),
     onIcuAthlete: () => void pullIcuAthlete(),
@@ -3154,6 +3158,105 @@ async function refreshWardrobe(): Promise<void> {
 
 function newJerseyId(): string {
   return `j${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+}
+
+/** Save the whole dressing in one file, to restore it in another browser. */
+function exportWardrobeFile(): void {
+  if (wardrobe.items.length === 0 && !wardrobe.socks) {
+    ui.toast('Le dressing est vide : rien à sauvegarder.');
+    return;
+  }
+  const day = new Date().toISOString().slice(0, 10);
+  saveBlob(
+    new Blob([exportWardrobe(wardrobe)], { type: 'application/json' }),
+    `dressing-enrouelibre-${day}.json`,
+  );
+  const count = wardrobe.items.length;
+  ui.toast(
+    count > 0
+      ? `Dressing sauvegardé : ${count} maillot${count > 1 ? 's' : ''}, fichier téléchargé.`
+      : 'Image des chaussettes sauvegardée, fichier téléchargé.',
+  );
+}
+
+/**
+ * Add the jerseys of a backup file to the dressing. What is already hanging
+ * stays, a jersey already there is not hung twice, and the rail keeps at most
+ * MAX_JERSEYS kits.
+ */
+async function importWardrobeFile(file: File): Promise<void> {
+  try {
+    const backup = parseWardrobeBackup(await file.text());
+    const known = new Set(wardrobe.items.map((item) => item.id));
+    const added: WardrobeItem[] = [];
+    let full = 0;
+    for (const item of backup.items) {
+      if (known.has(item.id)) continue;
+      if (wardrobe.items.length + added.length >= MAX_JERSEYS) {
+        full += 1;
+        continue;
+      }
+      added.push(item);
+    }
+    const sockAdded = wardrobe.socks === null && backup.socks !== null;
+    if (added.length === 0 && !sockAdded) {
+      ui.toast(
+        full > 0
+          ? `Le dressing est plein (${MAX_JERSEYS} maillots au plus) : aucun maillot ajouté.`
+          : 'Ces maillots sont déjà dans le dressing.',
+      );
+      return;
+    }
+    const previousActive = wardrobe.activeId;
+    const nextItems = [...wardrobe.items, ...added];
+    const activeId =
+      previousActive ??
+      (backup.activeId !== null && nextItems.some((item) => item.id === backup.activeId)
+        ? backup.activeId
+        : null);
+    wardrobe = { items: nextItems, activeId, socks: wardrobe.socks ?? backup.socks };
+    if (activeId !== null && activeId !== previousActive) {
+      const worn = activeJersey(wardrobe);
+      if (worn) {
+        try {
+          await paintJersey(worn);
+        } catch (error) {
+          const message = error instanceof Error ? error.message : String(error);
+          jerseyRecord = null;
+          wearJersey(null);
+          wardrobe = { ...wardrobe, activeId: null };
+          ui.setJersey(null);
+          ui.toast(`Le maillot restauré n’a pas pu être lu (${message}).`);
+        }
+      }
+    }
+    if (sockAdded && wardrobe.socks) {
+      sockThumbUrl = null;
+      try {
+        await paintSocks(wardrobe.socks);
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        ui.toast(`L’image des chaussettes n’a pas pu être lue (${message}).`);
+      }
+    }
+    await saveWardrobe(wardrobe);
+    await refreshWardrobe();
+    const parts: string[] = [];
+    if (added.length > 0) {
+      parts.push(
+        `${added.length} maillot${added.length > 1 ? 's' : ''} ajouté${added.length > 1 ? 's' : ''}`,
+      );
+    }
+    if (sockAdded) parts.push('image des chaussettes');
+    const fullNote =
+      full > 0
+        ? ` (${full} non ajouté${full > 1 ? 's' : ''} : ${MAX_JERSEYS} maillots au plus)`
+        : '';
+    ui.toast(`Dressing restauré : ${parts.join(', ')}${fullNote}.`);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    ui.toast(`Restauration refusée : ${message}.`);
+  }
 }
 
 /** Put downloaded socks on the preview and on the ride's cyclist. */

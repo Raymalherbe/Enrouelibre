@@ -200,6 +200,121 @@ export async function saveWardrobe(state: WardrobeState): Promise<void> {
   });
 }
 
+// --- Backup of the dressing in a file --------------------------------------
+
+/** Marker and version of the backup file, so a foreign file is refused. */
+const BACKUP_FORMAT = 'enrouelibre.dressing';
+const BACKUP_VERSION = 1;
+
+interface BackupImage {
+  name: string;
+  mime: string;
+  /** The picture bytes, in base64, so the file stays plain JSON text. */
+  data: string;
+}
+
+interface DressingBackup {
+  format: string;
+  version: number;
+  items: Array<
+    Omit<WardrobeItem, 'front' | 'back'> & { front: BackupImage | null; back: BackupImage | null }
+  >;
+  activeId: string | null;
+  socks: BackupImage | null;
+}
+
+function toBase64(data: ArrayBuffer): string {
+  const bytes = new Uint8Array(data);
+  let binary = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  }
+  return btoa(binary);
+}
+
+function fromBase64(text: string): ArrayBuffer {
+  let binary: string;
+  try {
+    binary = atob(text);
+  } catch {
+    throw new Error('image abîmée dans le fichier');
+  }
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+  return bytes.buffer;
+}
+
+function backupImage(image: JerseyImage | null): BackupImage | null {
+  return image ? { name: image.name, mime: image.mime, data: toBase64(image.data) } : null;
+}
+
+function restoreImage(raw: unknown): JerseyImage | null {
+  if (raw === null || raw === undefined) return null;
+  if (typeof raw !== 'object') throw new Error('image illisible dans le fichier');
+  const source = raw as Partial<BackupImage>;
+  if (typeof source.data !== 'string' || source.data.length === 0) {
+    throw new Error('image vide dans le fichier');
+  }
+  return {
+    name: typeof source.name === 'string' && source.name ? source.name : 'image',
+    mime: typeof source.mime === 'string' && source.mime ? source.mime : 'image/png',
+    data: fromBase64(source.data),
+  };
+}
+
+/** The whole dressing as JSON text: jerseys, framing, worn one and socks picture. */
+export function exportWardrobe(state: WardrobeState): string {
+  const backup: DressingBackup = {
+    format: BACKUP_FORMAT,
+    version: BACKUP_VERSION,
+    items: state.items.map((item) => ({
+      ...item,
+      front: backupImage(item.front),
+      back: backupImage(item.back),
+    })),
+    activeId: state.activeId,
+    socks: backupImage(state.socks),
+  };
+  return JSON.stringify(backup);
+}
+
+/** Read a dressing backup back; a foreign or damaged file throws a French message. */
+export function parseWardrobeBackup(text: string): WardrobeState {
+  let raw: unknown;
+  try {
+    raw = JSON.parse(text);
+  } catch {
+    throw new Error('ce fichier n’est pas un fichier de dressing');
+  }
+  if (!raw || typeof raw !== 'object') {
+    throw new Error('ce fichier n’est pas un fichier de dressing');
+  }
+  const backup = raw as Partial<DressingBackup>;
+  if (backup.format !== BACKUP_FORMAT) {
+    throw new Error('ce fichier n’est pas un fichier de dressing');
+  }
+  if (backup.version !== BACKUP_VERSION) {
+    throw new Error('ce fichier de dressing n’est pas à la bonne version');
+  }
+  if (!Array.isArray(backup.items)) {
+    throw new Error('le fichier de dressing ne contient pas de maillots');
+  }
+  const items = backup.items.map((entry) => {
+    if (!entry || typeof entry !== 'object') {
+      throw new Error('maillot illisible dans le fichier');
+    }
+    const source = entry as unknown as Record<string, unknown>;
+    return { ...source, front: restoreImage(source.front), back: restoreImage(source.back) };
+  });
+  const state = normalizeWardrobe({
+    items,
+    activeId: backup.activeId,
+    socks: restoreImage(backup.socks),
+  } as unknown as Partial<WardrobeState>);
+  if (!state) throw new Error('le fichier de dressing ne contient pas de maillots');
+  return state;
+}
+
 /** The kit worn, if the wardrobe still holds it. */
 export function activeJersey(state: WardrobeState): WardrobeItem | null {
   return state.items.find((item) => item.id === state.activeId) ?? null;

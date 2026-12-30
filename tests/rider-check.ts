@@ -4,6 +4,12 @@
 
 import * as THREE from 'three';
 import { Cyclist, standTarget } from '../src/cyclist';
+import {
+  exportWardrobe,
+  parseWardrobeBackup,
+  type JerseyImage,
+  type WardrobeState,
+} from '../src/jersey';
 import { RidePhysics } from '../src/physics';
 import {
   BIKE_MASS_KG,
@@ -442,7 +448,85 @@ export function runRiderChecks(): void {
   tall.dispose();
   cyclist.dispose();
 
+  // The dressing goes out to a file and comes back whole: both pictures, the
+  // framing, the worn jersey and the socks picture.
+  const bytes = (...values: number[]): ArrayBuffer => new Uint8Array(values).buffer;
+  const wardrobe: WardrobeState = {
+    items: [
+      {
+        id: 'j1',
+        name: 'Maillot jaune',
+        added: 1234,
+        cutBackground: true,
+        zoom: 1.5,
+        shift: -0.2,
+        shiftX: 0.1,
+        front: { name: 'devant.png', data: bytes(0, 1, 2, 250, 255), mime: 'image/png' },
+        back: { name: 'dos.webp', data: bytes(9, 8, 7), mime: 'image/webp' },
+      },
+      {
+        id: 'j2',
+        name: 'Sans dos',
+        added: 2345,
+        cutBackground: false,
+        zoom: 1,
+        shift: 0,
+        shiftX: 0,
+        front: { name: 'seul.jpg', data: bytes(4, 5, 6), mime: 'image/jpeg' },
+        back: null,
+      },
+    ],
+    activeId: 'j2',
+    socks: { name: 'chaussettes.png', data: bytes(11, 12), mime: 'image/png' },
+  };
+  const sameImage = (a: JerseyImage | null, b: JerseyImage | null): boolean => {
+    if (a === null || b === null) return a === b;
+    if (a.name !== b.name || a.mime !== b.mime || a.data.byteLength !== b.data.byteLength) {
+      return false;
+    }
+    const left = new Uint8Array(a.data);
+    const right = new Uint8Array(b.data);
+    return left.every((value, index) => value === right[index]);
+  };
+  const restored = parseWardrobeBackup(exportWardrobe(wardrobe));
+  if (restored.items.length !== 2 || restored.activeId !== 'j2' || !sameImage(restored.socks, wardrobe.socks)) {
+    throw new Error('dressing : sauvegarde relue incomplète');
+  }
+  const [first, second] = restored.items;
+  if (
+    first.id !== 'j1' ||
+    first.name !== 'Maillot jaune' ||
+    first.zoom !== 1.5 ||
+    first.shift !== -0.2 ||
+    first.shiftX !== 0.1 ||
+    !first.cutBackground ||
+    !sameImage(first.front, wardrobe.items[0].front) ||
+    !sameImage(first.back, wardrobe.items[0].back)
+  ) {
+    throw new Error('dressing : cadrage ou images perdus à la sauvegarde');
+  }
+  if (second.back !== null || !sameImage(second.front, wardrobe.items[1].front)) {
+    throw new Error('dressing : maillot sans dos abîmé à la sauvegarde');
+  }
+  // A foreign or truncated file is refused, not read as an empty dressing.
+  const refused = (text: string): boolean => {
+    try {
+      parseWardrobeBackup(text);
+      return false;
+    } catch {
+      return true;
+    }
+  };
+  if (
+    !refused('pas du json') ||
+    !refused('{"format":"autre"}') ||
+    !refused(JSON.stringify({ format: 'enrouelibre.dressing', version: 99, items: [] })) ||
+    !refused(JSON.stringify({ format: 'enrouelibre.dressing', version: 1, items: 'non' }))
+  ) {
+    throw new Error('dressing : fichier étranger accepté');
+  }
+
   console.log(
-    'cycliste : OK (profil borné, roue, échelle, poids, cadence, couleurs, morphologie, hauteur du modèle)',
+    'cycliste : OK (profil borné, roue, échelle, poids, cadence, couleurs, morphologie, hauteur du modèle, sauvegarde du dressing)',
   );
 }

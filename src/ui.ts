@@ -322,6 +322,9 @@ export interface UiHandlers {
   onJerseyClear(): void;
   /** Wear a jersey of the dressing (null: the plain jersey colour). */
   onJerseyPick(id: string | null): void;
+  /** Save the whole dressing in a file, or add the jerseys of a backup file. */
+  onDressExport(): void;
+  onDressFile(file: File): void;
   /** A sock picture downloaded from the phone. */
   onSocksFile(file: File): void;
   onSocksClear(): void;
@@ -605,6 +608,9 @@ export class Ui {
   private dressShoesArt = must('dress-shoes-art');
   private dressClear = must<HTMLButtonElement>('dress-clear');
   private dressNote = must('dress-note');
+  private dressExport = must<HTMLButtonElement>('dress-export');
+  private dressImport = must<HTMLButtonElement>('dress-import');
+  private dressImportFile = must<HTMLInputElement>('dress-import-file');
   private rdSocksFile = must<HTMLInputElement>('rd-socks-file');
   private rdSocksClear = must<HTMLButtonElement>('rd-socks-clear');
   private rdSocksNote = must('rd-socks-note');
@@ -1994,6 +2000,13 @@ export class Ui {
     this.dressSocks.addEventListener('click', () => this.rdSocksFile.click());
     this.dressShoes.addEventListener('click', () => openColour(this.rdShoes));
     this.dressClear.addEventListener('click', () => this.handlers.onJerseyClear());
+    this.dressExport.addEventListener('click', () => this.handlers.onDressExport());
+    this.dressImport.addEventListener('click', () => this.dressImportFile.click());
+    this.dressImportFile.addEventListener('change', () => {
+      const file = this.dressImportFile.files?.[0];
+      this.dressImportFile.value = '';
+      if (file) this.handlers.onDressFile(file);
+    });
     this.rdSocksFile.addEventListener('change', () => {
       const file = this.rdSocksFile.files?.[0];
       this.rdSocksFile.value = '';

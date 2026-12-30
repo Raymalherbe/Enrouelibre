@@ -627,6 +627,24 @@
                 </button>
               </div>
               <button id="dress-clear" class="wide hidden">Retirer ce maillot du dressing</button>
+              <div class="rider-jersey">
+                <button id="dress-export" class="wide" type="button">
+                  Sauvegarder le dressing dans un fichier
+                </button>
+                <button id="dress-import" class="wide" type="button">
+                  Restaurer le dressing depuis un fichier
+                </button>
+                <input
+                  id="dress-import-file"
+                  class="hidden"
+                  type="file"
+                  accept=".json,application/json"
+                />
+                <p class="hint">
+                  Le fichier garde les maillots, leur cadrage et l'image des chaussettes.
+                  Importe-le dans un autre navigateur pour y retrouver le dressing.
+                </p>
+              </div>
             </div>
           </div>
         </div>
