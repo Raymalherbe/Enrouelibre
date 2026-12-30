@@ -571,6 +571,7 @@ function scheduleSceneRetry(): void {
 }
 
 async function boot(): Promise<void> {
+  enterFullscreenForShortcut();
   ui = new Ui({
     onStart: (center, radius, inverted) => {
       void startRide(center, radius, inverted);
@@ -2281,6 +2282,40 @@ function applyQuality(id: QualityPreset['id']): void {
   ui.setShadows(shadowsWanted);
   applyEffectiveQuality();
   ui.toast(`Qualité ${quality.label.toLowerCase()}`);
+}
+
+/** True when the page runs in its own window: installed app or iPhone shortcut. */
+function runsAsApp(): boolean {
+  if ((navigator as Navigator & { standalone?: boolean }).standalone === true) return true;
+  for (const mode of ['fullscreen', 'standalone', 'minimal-ui', 'window-controls-overlay']) {
+    if (window.matchMedia(`(display-mode: ${mode})`).matches) return true;
+  }
+  return false;
+}
+
+/**
+ * Le raccourci de l'écran d'accueil s'ouvre sans barre du navigateur. Android
+ * garde la barre d'état en mode « standalone » : le premier toucher demande
+ * donc le plein écran. Sur téléphone, un onglet ordinaire fait de même, car
+ * l'app est faite pour le plein écran ; le bouton ⛶ permet d'en sortir.
+ * Sur ordinateur, rien ne change.
+ */
+function enterFullscreenForShortcut(): void {
+  const doc = document.documentElement;
+  if (typeof doc.requestFullscreen !== 'function') return;
+  if (window.matchMedia('(display-mode: fullscreen)').matches) return;
+  const touchPhone = window.matchMedia('(hover: none) and (pointer: coarse)').matches;
+  if (!runsAsApp() && !touchPhone) return;
+  let asked = false;
+  const ask = (): void => {
+    if (asked) return;
+    asked = true;
+    window.removeEventListener('click', ask, true);
+    window.removeEventListener('keydown', ask, true);
+    if (!document.fullscreenElement) void doc.requestFullscreen().catch(() => {});
+  };
+  window.addEventListener('click', ask, true);
+  window.addEventListener('keydown', ask, true);
 }
 
 function toggleFullscreen(): void {
