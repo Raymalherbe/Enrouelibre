@@ -141,7 +141,58 @@ export function runClimbChecks(): void {
   // Far from the road, wrong altitude, or past the summit.
   check(findClimb([col], rideAt(500, 8, 120).at, 0, up.altitude) === null, 'rider hors de la route accepté');
   check(findClimb([col], up.at, 0, up.altitude + 200) === null, 'altitude incohérente acceptée');
-  check(findClimb([col], rideAt(1990, 8).at, 0, 500 + 1990 * 0.08) === null, 'sommet déjà atteint');
+  // The panel stays up to the summit: 5 m before the top the dot is still on
+  // the profile, and at the top the climb is over.
+  const lastMetres = findClimb([col], rideAt(1995, 8).at, 0, 500 + 1995 * 0.08);
+  if (!lastMetres) throw new Error('montée : panneau caché avant le sommet');
+  check(
+    Math.abs(lastMetres.remaining - 5) < 0.05,
+    `reste faux à 5 m du sommet (${lastMetres.remaining})`,
+  );
+  check(
+    findClimb([col], rideAt(2000, 8).at, 0, 500 + 2000 * 0.08) === null,
+    'sommet atteint mais montée encore annoncée',
+  );
+  // A flat finish is still part of the climb: the panel must stay up to the
+  // end of the profile instead of vanishing when the gain runs out.
+  const flatPoints: ColPoint[] = [];
+  for (let d = 0; d <= 2000; d += 10) {
+    flatPoints.push({
+      lat: LAT0 + d / M_PER_DEG,
+      lon: LON0,
+      d,
+      ele: 500 + Math.min(d, 1700) * 0.08,
+      drop: 0,
+      dropSide: 1,
+    });
+  }
+  const flatCol: ColInfo = {
+    id: 10,
+    name: 'Col au sommet plat',
+    ele: 636,
+    lat: flatPoints[flatPoints.length - 1].lat,
+    lon: LON0,
+    since: null,
+    sides: [
+      {
+        footName: 'Vallée',
+        roadRef: 'D 1',
+        roadName: 'Route du col',
+        halfWidth: 3,
+        length: 2000,
+        gain: 136,
+        avg: 6.8,
+        max: 8,
+        points: flatPoints,
+      },
+    ],
+  };
+  const onFlat = findClimb([flatCol], { lat: LAT0 + 1850 / M_PER_DEG, lon: LON0 }, 0, 636);
+  if (!onFlat) throw new Error('montée : panneau caché sur un sommet plat');
+  check(
+    Math.abs(onFlat.remaining - 150) < 1 && onFlat.gainLeft === 0,
+    `sommet plat mal lu (reste ${onFlat.remaining}, D+ ${onFlat.gainLeft})`,
+  );
   // Near the foot, the climb is already announced.
   const foot = rideAt(12, 8);
   const start = findClimb([col], foot.at, 0, foot.altitude);
@@ -220,6 +271,17 @@ export function runClimbChecks(): void {
   check(
     !summitAt || findRoadClimb(hill.graph, hill.hf, summitAt.edgeId, 1, summitAt.s) === null,
     'côte annoncée au sommet',
+  );
+  // Four metres before the top the panel is still up: it used to vanish 25 m
+  // before the summit, with the dot short of the end of the profile.
+  const beforeTopAt = hill.graph.nearest({ x: 0, z: -496 });
+  const beforeTop = beforeTopAt
+    ? findRoadClimb(hill.graph, hill.hf, beforeTopAt.edgeId, 1, beforeTopAt.s)
+    : null;
+  if (!beforeTop) throw new Error('montée routière : panneau caché à 4 m du sommet');
+  check(
+    Math.abs(beforeTop.remaining - 4) < 1 && beforeTop.gainLeft > 0.2,
+    `reste faux à 4 m du sommet (${beforeTop.remaining}, D+ ${beforeTop.gainLeft})`,
   );
   const shortHill = roadHill(250, 10);
   const shortAt = shortHill.graph.nearest({ x: 0, z: -100 });
@@ -399,6 +461,7 @@ export function runClimbChecks(): void {
       'petit col nommé sans panneau ni borne, ' +
       'côte lue sur la route sans col, pied tenu près de la côte malgré un long plat derrière, ' +
       'montée coupée par le bord de la carte annoncée partielle, virage suivi sur la même route, ' +
+      'panneau tenu jusqu’au sommet (sommet plat et derniers mètres compris), ' +
       'point et couleur suivent le cycliste, caché sinon)',
   );
 }

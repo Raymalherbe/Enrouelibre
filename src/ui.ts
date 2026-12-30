@@ -408,6 +408,7 @@ export class Ui {
   private climbNext = must('cl-next');
   private climbLine = must<SVGPolylineElement>('cl-line');
   private climbArea = must<SVGPolygonElement>('cl-area');
+  private climbGrad = must<SVGLinearGradientElement>('cl-grad');
   private climbDot = must('cl-dot');
   /** Climb drawn in the panel; empty until one is shown. */
   private climbKey = '';
@@ -1021,6 +1022,7 @@ export class Ui {
         'points',
         `6,22 ${points.join(' ')} ${x(climb.length).toFixed(1)},22`,
       );
+      this.paintClimbGrades(climb);
     }
     // A climb cut by the edge of the loaded map has no known summit yet: its
     // remaining distance and gain are minimums, and the tag says so.
@@ -1042,6 +1044,40 @@ export class Ui {
     this.climbDot.style.top = `${((y(climb.ele) / 26) * 100).toFixed(2)}%`;
     this.climbDot.style.background = gradeColor(climb.grade);
     this.climbPanel.classList.remove('hidden');
+  }
+
+  /**
+   * Paint the profile by grade: every piece of the curve takes the colour of
+   * its slope — green when gentle, yellow and orange in between, red when
+   * steep. The line and the shaded area share the same gradient, so the
+   * profile reads as a difficulty map of the climb, from foot to summit.
+   */
+  private paintClimbGrades(climb: ClimbState): void {
+    const ns = 'http://www.w3.org/2000/svg';
+    const stops: SVGStopElement[] = [];
+    const add = (offset: number, color: string): void => {
+      const stop = document.createElementNS(ns, 'stop');
+      stop.setAttribute('offset', `${(Math.min(1, Math.max(0, offset)) * 100).toFixed(2)}%`);
+      stop.setAttribute('stop-color', color);
+      stops.push(stop);
+    };
+    const profile = climb.profile;
+    const span = Math.max(1, climb.length);
+    for (let i = 0; i + 1 < profile.length; i++) {
+      const a = profile[i];
+      const b = profile[i + 1];
+      const grade = (100 * (b.ele - a.ele)) / Math.max(1, b.d - a.d);
+      const color = gradeColor(grade);
+      // Two stops of the same colour per piece: the colour changes at each
+      // sample of the profile instead of smearing across the whole climb.
+      add(a.d / span, color);
+      add(b.d / span, color);
+    }
+    if (stops.length === 0) {
+      add(0, gradeColor(climb.grade));
+      add(1, gradeColor(climb.grade));
+    }
+    this.climbGrad.replaceChildren(...stops);
   }
 
   private bindSimBar(): void {

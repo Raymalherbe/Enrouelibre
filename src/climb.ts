@@ -56,8 +56,8 @@ const ELE_TOLERANCE = 40;
 const HEADING_TOLERANCE = 60;
 /** Distance ahead used to read the uphill direction, in metres. */
 const LOOK_AHEAD = 40;
-/** Under this distance to the summit the climb is over. */
-const MIN_LEFT = 25;
+/** Closer than this to the summit the climb is over. */
+const MIN_LEFT = 1;
 /** Most points drawn in the profile. */
 const PROFILE_SAMPLE = 64;
 /** Length of the stretch ahead whose grade colours the rider's dot, in metres. */
@@ -185,10 +185,10 @@ export function findClimb(
         if (remaining < MIN_LEFT) continue;
         const ele = a.ele + (b.ele - a.ele) * t;
         if (altitude !== null && Math.abs(altitude - ele) > ELE_TOLERANCE) continue;
-        // A flat finish is over before the last metres: the climb ends where
-        // less than a metre of gain is left.
-        const gainLeft = summit - ele;
-        if (gainLeft < 1) continue;
+        // The panel stays up until the top is reached: a flat or gently
+        // sloping finish is still part of the climb, and the dot must be able
+        // to reach the end of the profile.
+        const gainLeft = Math.max(0, summit - ele);
         const up = uphillHeading(pts, t >= 0.5 ? i + 1 : i);
         if (up === null || Math.abs(angleDiffDeg(heading, up)) > HEADING_TOLERANCE) continue;
         bestOffset = off;
@@ -388,8 +388,16 @@ export function findRoadClimb(
   }
   const summit = forward[top];
   const remaining = summit.d;
-  const gainLeft = summit.ele - rider.ele;
-  if (remaining < MIN_LEFT || gainLeft < 1) return null;
+  const gainLeft = Math.max(0, summit.ele - rider.ele);
+  if (remaining < MIN_LEFT) return null;
+  // Past the top, a plateau still carries small terrain bumps: less than a
+  // metre of gain over the next 100 m, or a slope under 1 %, is the summit
+  // passed, not a climb. In the last 25 m the panel stays up whatever the
+  // gain, so the rider sees the climb through to the summit.
+  if (remaining > 25) {
+    const span = Math.min(remaining, 100);
+    if (gainLeft < 0.01 * span) return null;
+  }
 
   // Foot: the lowest point behind before the road climbs again. The walk also
   // stops once the climb averaged from behind to the summit falls under

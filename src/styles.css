@@ -333,14 +333,15 @@ body.bar-view #road-badge {
   display: none;
 }
 
-/* Montée en cours : une barre fine sous le nom de la rue, au centre. Elle
-   reste basse pour ne pas cacher la route devant le cycliste. */
+/* Montée en cours : au-dessus de la carte, contre le bord droit. Posée au
+   centre de l'écran, elle cachait le cycliste et la route sur un téléphone
+   tenu en paysage. */
 #climb {
   position: absolute;
-  top: calc(158px + var(--safe-t));
-  left: 50%;
-  transform: translateX(-50%);
-  width: min(320px, 68vw);
+  right: calc(10px + var(--safe-r));
+  /* Juste au-dessus de la carte : même bas, même hauteur, 6 px d'écart. */
+  bottom: calc(16px + var(--safe-b) + min(210px, 40vh));
+  width: min(300px, 60vw);
   padding: 5px 10px 6px;
   z-index: 22;
   background: var(--panel);
@@ -351,12 +352,7 @@ body.bar-view #road-badge {
 /* Une montée partielle porte un tag plus long : le panneau s'élargit pour
    laisser le nom de la route lisible. */
 #climb.partial {
-  width: min(340px, 90vw);
-}
-
-/* Une séance chargée occupe le haut à gauche : la montée passe dessous. */
-#workout:not(.hidden) ~ #climb {
-  top: calc(210px + var(--safe-t));
+  width: min(340px, 68vw);
 }
 
 .cl-head {
@@ -431,13 +427,16 @@ body.bar-view #road-badge {
   overflow: visible;
 }
 
+/* Le profil et son ombre prennent le dégradé des pentes (#cl-grad), rempli
+   par ui.ts : vert dans le doux, jaune, orange, rouge dans le raide. */
 #cl-area {
-  fill: rgba(142, 224, 38, 0.2);
+  fill: url(#cl-grad);
+  opacity: 0.3;
 }
 
 #cl-line {
   fill: none;
-  stroke: #b7f36a;
+  stroke: url(#cl-grad);
   stroke-width: 1.5;
   stroke-linejoin: round;
   vector-effect: non-scaling-stroke;
@@ -2428,6 +2427,10 @@ code {
     width: 30vw;
   }
 
+  #climb {
+    bottom: calc(16px + var(--safe-b) + 34vh);
+  }
+
   .picker {
     width: min(320px, calc(100vw - 24px));
     padding: 12px;
@@ -2448,6 +2451,18 @@ code {
 
   #turns {
     width: min(460px, calc(100vw - 16px - var(--safe-l) - var(--safe-r)));
+  }
+
+  #climb {
+    bottom: calc(84px + var(--safe-b) + min(210px, 40vh));
+  }
+}
+
+/* Téléphone en paysage : la carte est plus basse (34vh), le panneau de montée
+   reste collé juste au-dessus d'elle. */
+@media (max-width: 1100px) and (max-height: 430px) {
+  #climb {
+    bottom: calc(84px + var(--safe-b) + 34vh);
   }
 }
 
