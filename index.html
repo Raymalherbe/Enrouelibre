@@ -17,8 +17,8 @@
     <link rel="icon" href="/Enrouelibre/icon.svg" type="image/svg+xml" />
     <link rel="icon" type="image/png" sizes="192x192" href="/Enrouelibre/icon-192.png" />
     <link rel="apple-touch-icon" sizes="180x180" href="/Enrouelibre/apple-touch-icon.png" />
-    <script type="module" crossorigin src="/Enrouelibre/assets/index-BhCEPF5Q.js"></script>
-    <link rel="stylesheet" crossorigin href="/Enrouelibre/assets/index-3B1_P4yF.css">
+    <script type="module" crossorigin src="/Enrouelibre/assets/index-BHhgnh9e.js"></script>
+    <link rel="stylesheet" crossorigin href="/Enrouelibre/assets/index-DPyu57hy.css">
   </head>
   <body>
     <div id="app">
@@ -260,6 +260,24 @@
             <button data-tab="link">Connexions</button>
             <button data-tab="settings">Paramètres</button>
             <button data-tab="rider">Personnalisation</button>
+          </div>
+          <!-- Installation sur le téléphone : le bouton ouvre l'offre native du
+               navigateur quand elle existe, sinon il affiche la marche à suivre
+               (menu de Chrome, Partager sur iPhone, barre d'adresse sur ordinateur). -->
+          <div id="install-box" class="install-box hidden">
+            <div class="install-row">
+              <button id="btn-install" class="primary" type="button">Installer l’application</button>
+              <button
+                id="btn-install-close"
+                class="install-close"
+                type="button"
+                title="Masquer"
+                aria-label="Masquer le bouton d’installation"
+              >
+                ✕
+              </button>
+            </div>
+            <p id="install-help" class="hint hidden"></p>
           </div>
           <div id="tab-ride">
           <div class="search">

@@ -2,7 +2,7 @@
 // Roads (OSM) and relief (DEM) are kept by the app itself in IndexedDB; other
 // origins (OSM API, Overpass, AWS terrain tiles, map tiles) are never touched.
 
-const CACHE = 'ht3d-shell-v5';
+const CACHE = 'ht3d-shell-v6';
 
 function scopeRoot() {
   return new URL('./', self.registration.scope).href;
@@ -115,6 +115,23 @@ self.addEventListener('fetch', (event) => {
 
   if (request.mode === 'navigate') {
     event.respondWith(handleNavigation(request));
+    return;
+  }
+
+  // The browser reads the manifest to decide whether the app can be installed:
+  // always give it the network copy when there is one, the cache only offline.
+  if (url.pathname.endsWith('/manifest.webmanifest')) {
+    event.respondWith(
+      fetch(request)
+        .then(async (response) => {
+          if (response.ok) {
+            const cache = await caches.open(CACHE);
+            void cache.put(request, response.clone());
+          }
+          return response;
+        })
+        .catch(async () => (await caches.match(request)) || Response.error()),
+    );
     return;
   }
 
