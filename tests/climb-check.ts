@@ -600,11 +600,185 @@ export function runClimbChecks(): void {
     check(at(full.graph, full.hf, 870) === null, 'creux après le sommet pris pour une montée');
   }
 
+  // A côte that eases off near its summit: 400 m at 6 %, then 400 m at 0.8 %.
+  // The last 400 m average under 2 %. The walk behind the rider used to stop
+  // at once on that remaining average (or on the 1 % plateau test), so the
+  // panel vanished 400 m before the top. Once the steep part behind is found,
+  // the climb keeps its foot and its panel up to the summit.
+  {
+    const proj = new LocalProjection(LON0, LAT0);
+    const geoAt = (y: number): GeoPoint => proj.toGeo(0, -y);
+    const h = (y: number): number => {
+      if (y <= 0) return 100;
+      if (y <= 400) return 100 + 0.06 * y;
+      if (y <= 800) return 124 + 0.008 * (y - 400);
+      return 127.2 - 0.05 * (y - 800);
+    };
+    const graph = RoadGraph.build(
+      [
+        {
+          id: 1,
+          tags: { highway: 'tertiary', name: 'Côte adoucie' },
+          coords: [-300, 0, 200, 400, 800, 1400].map(geoAt),
+        },
+      ],
+      proj,
+    );
+    const hf = new HeightField(
+      {
+        sample: (lon: number, lat: number) => h(-proj.toWorld(lon, lat).z),
+      } as unknown as ElevationService,
+      proj,
+    );
+    const at = (y: number) => {
+      const near = graph.nearest({ x: 0, z: -y });
+      if (!near) throw new Error('côte adoucie : point introuvable');
+      return findRoadClimb(graph, hf, near.edgeId, 1, near.s);
+    };
+    const base = at(100);
+    if (!base) throw new Error('côte adoucie : côte non reconnue au pied');
+    check(
+      !base.partial && Math.abs(base.length - 800) < 1 && Math.abs(base.remaining - 700) < 1,
+      `côte adoucie mal lue (longueur ${base.length}, reste ${base.remaining})`,
+    );
+    check(base.name === 'Côte adoucie', `nom de la côte adoucie faux (${base.name})`);
+    for (const y of [450, 500, 600, 750, 795]) {
+      const c = at(y);
+      if (!c) throw new Error(`côte adoucie : panneau perdu à ${y} m`);
+      check(c.key === base.key, `côte adoucie : clé changée à ${y} m`);
+      check(
+        Math.abs(c.length - 800) < 1 &&
+          Math.abs(c.done - y) < 1 &&
+          Math.abs(c.remaining - (800 - y)) < 1,
+        `côte adoucie : bornes fausses à ${y} m (reste ${c.remaining})`,
+      );
+      const gain = 0.008 * (800 - y);
+      check(
+        Math.abs(c.gainLeft - gain) < 0.01,
+        `côte adoucie : D+ faux à ${y} m (${c.gainLeft} au lieu de ${gain})`,
+      );
+    }
+    check(at(800) === null, 'côte adoucie encore annoncée au sommet');
+    check(at(850) === null, 'côte adoucie encore annoncée après le sommet');
+  }
+
+  // A track (Chemin du Test) climbing from the south at 6 % merges into a
+  // wider road (Route du Test) that climbs north to its summit; the same
+  // road's other arm leaves east and rises, and is read first when walking
+  // back. On the route, the climb must keep its foot on the track (the road
+  // the rider came from) and must not vanish while the rider goes up.
+  {
+    const proj = new LocalProjection(LON0, LAT0);
+    const geo = (x: number, y: number): GeoPoint => proj.toGeo(x, -y);
+    const h = (x: number, y: number): number => {
+      if (x > 1) return 100 + 0.06 * x;
+      if (y <= -500) return 70;
+      if (y <= 0) return 100 + 0.06 * y;
+      if (y <= 400) return 100 + 0.05 * y;
+      return 120 - 0.05 * (y - 400);
+    };
+    const graph = RoadGraph.build(
+      [
+        {
+          id: 1,
+          tags: { highway: 'track', name: 'Chemin du Test' },
+          coords: [-800, -500, 0].map((y) => geo(0, y)),
+        },
+        {
+          id: 2,
+          tags: { highway: 'tertiary', name: 'Route du Test' },
+          coords: [0, 400, 800].map((y) => geo(0, y)),
+        },
+        {
+          id: 3,
+          tags: { highway: 'tertiary', name: 'Route du Test' },
+          coords: [geo(0, 0), geo(300, 0)],
+        },
+      ],
+      proj,
+    );
+    const hf = new HeightField(
+      {
+        sample: (lon: number, lat: number) => {
+          const w = proj.toWorld(lon, lat);
+          return h(w.x, -w.z);
+        },
+      } as unknown as ElevationService,
+      proj,
+    );
+    const at = (y: number) => {
+      const near = graph.nearest({ x: 0, z: -y });
+      if (!near) throw new Error(`rameau : point introuvable à ${y} m`);
+      return findRoadClimb(graph, hf, near.edgeId, 1, near.s);
+    };
+    for (const y of [10, 100, 150, 250, 350, 390]) {
+      const c = at(y);
+      if (!c) throw new Error(`rameau : panneau perdu à ${y} m sur la route`);
+      check(Math.abs(c.remaining - (400 - y)) < 2, `rameau : reste faux à ${y} m (${c.remaining})`);
+      check(Math.abs(c.length - 900) < 2, `rameau : pied hors du chemin à ${y} m (longueur ${c.length})`);
+      check(
+        Math.abs(c.gainLeft - 0.05 * (400 - y)) < 0.05,
+        `rameau : D+ faux à ${y} m (${c.gainLeft})`,
+      );
+    }
+  }
+
+  // A short côte of 286 m at 6.9 % (under 300 m) comes after 120 m of flat
+  // road. From the flat to the summit the panel must stay up, with the foot
+  // at the base of the slope once the rider is on it.
+  {
+    const proj = new LocalProjection(LON0, LAT0);
+    const geoAt = (y: number): GeoPoint => proj.toGeo(0, -y);
+    const base = 120;
+    const crest = base + 286;
+    const top = 100 + 0.069 * 286;
+    const h = (y: number): number => {
+      if (y < 0) return 100 - 0.03 * y;
+      if (y <= base) return 100;
+      if (y <= crest) return 100 + 0.069 * (y - base);
+      return top - 0.05 * (y - crest);
+    };
+    const tag = { highway: 'tertiary', name: 'Côte du Test' };
+    const graph = RoadGraph.build(
+      [
+        { id: 1, tags: tag, coords: [-64, 0, base].map(geoAt) },
+        { id: 2, tags: tag, coords: [base, crest].map(geoAt) },
+        { id: 3, tags: tag, coords: [crest, 900].map(geoAt) },
+      ],
+      proj,
+    );
+    const hf = new HeightField(
+      {
+        sample: (lon: number, lat: number) => h(-proj.toWorld(lon, lat).z),
+      } as unknown as ElevationService,
+      proj,
+    );
+    const at = (y: number) => {
+      const near = graph.nearest({ x: 0, z: -y });
+      if (!near) throw new Error(`côte courte : point introuvable à ${y} m`);
+      return findRoadClimb(graph, hf, near.edgeId, 1, near.s);
+    };
+    for (const y of [5, 60, 110, 121, 150, 250, 350, 400]) {
+      const c = at(y);
+      if (!c) throw new Error(`côte courte : panneau perdu à ${y} m`);
+      check(Math.abs(c.remaining - (crest - y)) < 2, `côte courte : reste faux à ${y} m (${c.remaining})`);
+      if (y >= 121) {
+        check(c.length >= 284 && c.length <= 298, `côte courte : longueur fausse à ${y} m (${c.length})`);
+        check(
+          Math.abs(c.gainLeft - 0.069 * (crest - y)) < 0.05,
+          `côte courte : D+ faux à ${y} m (${c.gainLeft})`,
+        );
+      }
+    }
+  }
+
   console.log(
     'montée : OK (col ou côte de 500 m reconnu en montée, côte de 350 m à 6 % reconnue, ' +
       'petit col nommé sans panneau ni borne, ' +
       'côte lue sur la route sans col, pied tenu près de la côte malgré un long plat derrière, ' +
       'côte arrêtée à son propre sommet malgré un plateau roulant et une bosse plus haute plus loin, ' +
+      'côte adoucie près du sommet tenue jusqu’en haut, ' +
+      'rameau qui rejoint la route : pied gardé sur le chemin, côte courte de 286 m tenue après un plat, ' +
       'montée coupée par le bord de la carte annoncée partielle, virage suivi sur la même route, ' +
       'panneau tenu jusqu’au sommet (sommet plat et derniers mètres compris), ' +
       'puis tenu pendant la descente jusqu’au pied, ' +

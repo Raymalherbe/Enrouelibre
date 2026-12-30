@@ -1694,6 +1694,38 @@ code {
   color: var(--fg);
 }
 
+/* Installation : le bouton reste visible sur téléphone, avec la marche à
+   suivre quand le navigateur n'offre pas l'installation lui-même. */
+.install-box {
+  margin: 0 0 10px;
+}
+
+.install-row {
+  display: flex;
+  gap: 6px;
+}
+
+#btn-install {
+  flex: 1;
+  padding: 10px 12px;
+  font-size: 13px;
+}
+
+.install-close {
+  flex: none;
+  width: 38px;
+  padding: 0;
+  font-size: 12px;
+  border-radius: 12px;
+  color: var(--dim);
+}
+
+.install-box .hint {
+  margin: 8px 0 0;
+  white-space: pre-line;
+  line-height: 1.45;
+}
+
 .row {
   display: flex;
   gap: 6px;

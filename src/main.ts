@@ -503,6 +503,115 @@ function syncSimPanel(): void {
   ui.setSimVisible(!(trainerLive || cadenceSensor.connected));
 }
 
+/** Native install offer of Chromium, kept until the rider taps our button. */
+interface InstallPromptEvent extends Event {
+  prompt(): Promise<void>;
+  userChoice: Promise<{ outcome: 'accepted' | 'dismissed'; platform: string }>;
+}
+
+/** True on phones and tablets driven by touch. */
+function isTouchPhone(): boolean {
+  return window.matchMedia('(hover: none) and (pointer: coarse)').matches;
+}
+
+/** True when the page is open inside another app's built-in browser. */
+function runsInAppBrowser(): boolean {
+  return /FBAN|FBAV|FB_IAB|Instagram|Messenger|WhatsApp|Line\/|TikTok|Snapchat|GSA\/|; wv\)/i.test(
+    navigator.userAgent,
+  );
+}
+
+/** True on iPhone and iPad (iPadOS reports a Mac user agent). */
+function isIosDevice(): boolean {
+  const ua = navigator.userAgent;
+  return /iPad|iPhone|iPod/.test(ua) || (ua.includes('Macintosh') && navigator.maxTouchPoints > 1);
+}
+
+/**
+ * Installation on the phone. Android Chrome offers « Installer l'application »
+ * through beforeinstallprompt: the button opens that native offer when it is
+ * there. Without it (iPhone, in-app browser, browser that does not offer the
+ * install) the button shows the steps that work on the device. The button is
+ * visible on a phone from the start; on a computer only when the browser
+ * offers the install.
+ */
+function setupInstall(): void {
+  const box = document.getElementById('install-box');
+  const button = document.getElementById('btn-install');
+  const help = document.getElementById('install-help');
+  const close = document.getElementById('btn-install-close');
+  if (!box || !button || !help || !close) return;
+  // Installed app or iPhone shortcut: nothing to offer.
+  if (runsAsApp()) return;
+  const phone = isTouchPhone();
+  const ios = isIosDevice();
+  const inApp = runsInAppBrowser();
+  let prompt: InstallPromptEvent | null = null;
+  let hidden = false;
+  const steps = (): string => {
+    const lines: string[] = [];
+    if (inApp) {
+      lines.push(
+        'Tu es dans le navigateur intégré d’une application : ouvre d’abord raymalherbe.github.io/Enrouelibre dans Chrome (ou Safari sur iPhone), puis installe l’application depuis ce navigateur.',
+      );
+    }
+    if (ios) {
+      lines.push(
+        'Sur iPhone : touche le bouton Partager (le carré avec la flèche), puis « Sur l’écran d’accueil ». Le raccourci s’ouvre en plein écran.',
+      );
+    } else if (phone) {
+      lines.push(
+        'Dans Chrome : menu ⋮ en haut à droite, puis « Installer l’application » (ou « Ajouter à l’écran d’accueil »).',
+        'Si l’installation ne va pas au bout, « Ajouter à l’écran d’accueil » crée quand même un raccourci : touche l’écran à l’ouverture pour le plein écran.',
+      );
+    } else {
+      lines.push(
+        'Dans Chrome : icône d’installation dans la barre d’adresse, ou menu ⋮ → « Installer l’application ». Dans Edge : menu … → « Applications » → « Installer ce site comme une application ».',
+      );
+    }
+    return lines.join('\n');
+  };
+  const reveal = (): void => {
+    if (!hidden) box.classList.remove('hidden');
+  };
+  window.addEventListener('beforeinstallprompt', (event) => {
+    event.preventDefault();
+    prompt = event as InstallPromptEvent;
+    reveal();
+  });
+  window.addEventListener('appinstalled', () => {
+    prompt = null;
+    box.classList.add('hidden');
+    ui.toast('Application installée sur l’appareil.');
+  });
+  close.addEventListener('click', () => {
+    hidden = true;
+    box.classList.add('hidden');
+  });
+  button.addEventListener('click', () => {
+    void (async () => {
+      if (prompt) {
+        const native = prompt;
+        prompt = null;
+        try {
+          await native.prompt();
+          const choice = await native.userChoice;
+          if (choice.outcome === 'accepted') {
+            box.classList.add('hidden');
+            return;
+          }
+        } catch {
+          /* the browser withdrew the offer: the steps below take over */
+        }
+      }
+      help.textContent = steps();
+      help.classList.remove('hidden');
+    })();
+  });
+  if (ios) button.textContent = 'Ajouter à l’écran d’accueil';
+  if (phone) reveal();
+}
+
 /** Keep the app shell on the device so the app opens without network. */
 function registerOfflineShell(): void {
   if (!import.meta.env.PROD || !('serviceWorker' in navigator)) return;
@@ -571,7 +680,11 @@ function scheduleSceneRetry(): void {
 }
 
 async function boot(): Promise<void> {
+  // Listeners first: the install offer and the shortcut's fullscreen depend on
+  // a gesture or an event that can arrive before the saved data is read.
   enterFullscreenForShortcut();
+  setupInstall();
+  registerOfflineShell();
   ui = new Ui({
     onStart: (center, radius, inverted) => {
       void startRide(center, radius, inverted);
@@ -771,7 +884,6 @@ async function boot(): Promise<void> {
   // Finished rides of the device fill the list under the start button.
   void refreshRideHistory();
 
-  registerOfflineShell();
   ui.showHud(false);
   ui.setGpxAltInfo(savedGpxInfo(), canForgetGpx());
   ui.setSavedRoutes(savedRouteItems());
@@ -2304,16 +2416,19 @@ function enterFullscreenForShortcut(): void {
   const doc = document.documentElement;
   if (typeof doc.requestFullscreen !== 'function') return;
   if (window.matchMedia('(display-mode: fullscreen)').matches) return;
-  const touchPhone = window.matchMedia('(hover: none) and (pointer: coarse)').matches;
-  if (!runsAsApp() && !touchPhone) return;
+  if (!runsAsApp() && !isTouchPhone()) return;
   let asked = false;
   const ask = (): void => {
     if (asked) return;
     asked = true;
+    window.removeEventListener('pointerup', ask, true);
     window.removeEventListener('click', ask, true);
     window.removeEventListener('keydown', ask, true);
     if (!document.fullscreenElement) void doc.requestFullscreen().catch(() => {});
   };
+  // pointerup arrives before click on a touch screen; either one carries the
+  // gesture that fullscreen needs.
+  window.addEventListener('pointerup', ask, true);
   window.addEventListener('click', ask, true);
   window.addEventListener('keydown', ask, true);
 }

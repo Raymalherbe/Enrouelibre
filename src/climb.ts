@@ -82,6 +82,12 @@ const ROAD_MAX_STATIONS = 3000;
 const ROAD_SUMMIT_DROP = 20;
 /** Rise over the lowest point behind that marks the foot, in metres. */
 const ROAD_FOOT_RISE = 20;
+/**
+ * How far behind the rider the steep part of the climb is searched for, in
+ * metres, when the road under the rider is too gentle to average 2 % by
+ * itself: a côte that eases off near its summit keeps its panel and its foot.
+ */
+const ROAD_FOOT_LOOK = 2000;
 /** Average grade under which a road is not called a climb, in percent. */
 const ROAD_MIN_AVG = 2;
 /**
@@ -381,6 +387,72 @@ function nextOnRoad(
 }
 
 /**
+ * Edges that read forward into `edge` at this junction, best first: their own
+ * forward reading, arriving here, continues onto `edge` in the climb's
+ * direction. A road that merges into the one under the rider has several:
+ * nextOnRoad is not symmetric, so its preferred arm may not be the one the
+ * rider came from. Every such arm is returned, ordered as nextOnRoad would
+ * pick (same name, same ref, widest road, straightest). Empty when the rider
+ * turned onto `edge` from a road whose own reading goes elsewhere.
+ */
+function inverseOnRoad(
+  graph: RoadGraph,
+  edge: GraphEdge,
+  curDir: 1 | -1,
+  endNode: number,
+  incoming: number,
+): RoadStep[] {
+  const node = graph.node(endNode);
+  if (!node) return [];
+  const forwardDir: 1 | -1 = curDir === 1 ? -1 : 1;
+  const candidates: Array<{ edge: GraphEdge; dir: 1 | -1; delta: number; rank: number }> = [];
+  for (const id of node.edges) {
+    if (id === edge.id) continue;
+    const cand = graph.edge(id);
+    if (!cand || cand.length < 0.6) continue;
+    const dir: 1 | -1 = cand.a === endNode ? 1 : -1;
+    // Read forward along cand: it arrives at the junction in the other
+    // direction, and its own choice here must be `edge`, up the climb.
+    const arrival = graph.pose(cand, cand.length, dir === 1 ? -1 : 1).bearing;
+    const next = nextOnRoad(graph, cand, endNode, arrival);
+    if (!next) continue;
+    if (next.edgeId !== edge.id || next.dir !== forwardDir) continue;
+    const delta = Math.abs(angleDiffDeg(graph.outgoingBearing(cand, endNode), incoming));
+    candidates.push({ edge: cand, dir, delta, rank: roadRank(cand.highway) });
+  }
+  if (candidates.length === 0) return [];
+  // Every arm is kept, ordered as nextOnRoad would pick: same name, then same
+  // number, then widest, and straightest within each group. The walk behind
+  // explores all of them; prevOnRoad takes the first.
+  const named = edge.name !== labelFor(edge.highway);
+  const top = Math.max(...candidates.map((cand) => cand.rank));
+  const group = (cand: (typeof candidates)[number]): number => {
+    if (named && cand.edge.name === edge.name) return 0;
+    if (edge.ref && cand.edge.ref === edge.ref) return 1;
+    return cand.rank === top ? 2 : 3;
+  };
+  candidates.sort((a, b) => group(a) - group(b) || a.delta - b.delta);
+  return candidates.map((cand) => ({ edgeId: cand.edge.id, dir: cand.dir }));
+}
+
+/**
+ * The single road to follow behind, for the descent's summit: the best edge
+ * that reads forward into `edge`, or nextOnRoad read backwards when none
+ * does (the rider turned onto this road).
+ */
+function prevOnRoad(
+  graph: RoadGraph,
+  edge: GraphEdge,
+  curDir: 1 | -1,
+  endNode: number,
+  incoming: number,
+): RoadStep | null {
+  const inverse = inverseOnRoad(graph, edge, curDir, endNode, incoming);
+  if (inverse.length > 0) return inverse[0];
+  return nextOnRoad(graph, edge, endNode, incoming);
+}
+
+/**
  * Stations of the road from (edge, dir, s), walking on across junctions along
  * the same road. The rider's point comes first at d = 0, then fixed stations
  * every ROAD_STEP along each edge, so the foot and the summit stay the same
@@ -394,6 +466,7 @@ function walkRoad(
   s: number,
   maxMetres: number,
   stop?: (samples: RoadSample[]) => boolean,
+  behind = false,
 ): RoadSample[] {
   const out: RoadSample[] = [];
   let edge = graph.edge(edgeId);
@@ -427,7 +500,9 @@ function walkRoad(
     if (base >= maxMetres) break;
     const endNode = curDir === 1 ? edge.b : edge.a;
     const endPose = graph.pose(edge, edge.length, curDir);
-    const next = nextOnRoad(graph, edge, endNode, endPose.bearing);
+    const next = behind
+      ? prevOnRoad(graph, edge, curDir, endNode, endPose.bearing)
+      : nextOnRoad(graph, edge, endNode, endPose.bearing);
     if (!next) break;
     const key = `${next.edgeId}:${next.dir}`;
     if (seen.has(key)) break;
@@ -503,53 +578,185 @@ export function findRoadClimb(
   const remaining = summit.d;
   const gainLeft = Math.max(0, summit.ele - rider.ele);
   if (remaining < MIN_LEFT) return null;
-  // Past the top, a plateau still carries small terrain bumps: less than a
-  // metre of gain over the next 100 m, or a slope under 1 %, is the summit
-  // passed, not a climb. In the last 25 m the panel stays up whatever the
-  // gain, so the rider sees the climb through to the summit.
-  if (remaining > 25) {
-    const span = Math.min(remaining, 100);
-    if (gainLeft < 0.01 * span) return null;
-  }
 
-  // Foot: the lowest point behind before the road climbs again. The walk also
-  // stops once the climb averaged from behind to the summit falls under
-  // ROAD_MIN_AVG: a flat road or a town 4 km behind must not become the foot,
-  // which drove the average under 2 % and hid the whole côte. The sample that
-  // broke the grade is not kept as the foot.
+  // Foot: the lowest point behind that still makes the climb average
+  // ROAD_MIN_AVG to the summit. Walking back from the rider, the average can
+  // start under 2 % on a gentle finish, before the steep part of the côte is
+  // reached: those samples are skipped, so a côte that eases off near its
+  // summit keeps its panel and its foot until the top. It can also dip under
+  // 2 % for a stretch of a gentle landing before a lower pitch brings it
+  // back over 2 %, or when the rider is barely at 2 % and a flat follows.
+  // The lowest sample that averages 2 % to the summit is the foot, and the
+  // walk stops early only when the road rises ROAD_FOOT_RISE above it (a
+  // hill or a town behind is not part of the climb). The sample that broke
+  // the grade is not kept as the foot.
   let lowest = Infinity;
-  let flatBehind = false;
-  const backward = walkRoad(
-    graph,
-    hf,
-    edgeId,
-    dir === 1 ? -1 : 1,
-    edge.length - s,
-    ROAD_WALK,
-    (samples) => {
-      const last = samples[samples.length - 1];
-      if (last.ele < lowest) lowest = last.ele;
-      if (last.ele - lowest >= ROAD_FOOT_RISE) return true;
-      if ((summit.ele - last.ele) * 100 < ROAD_MIN_AVG * (last.d + remaining)) {
-        flatBehind = true;
-        return true;
+  let footIndex = -1;
+  let backward: RoadSample[] = [];
+  // Best-first from the rider along the 2 % line to the summit: an arm is
+  // read first when its junction lies lowest under the line ele = summit -
+  // 2 % of the distance left (the road's own arm first on a tie), then the
+  // nearest. The foot is the lowest accepted point under that line: a lane
+  // that climbs away, or the wrong arm of a merge, waits behind, and the rise
+  // bound cuts the arms that climb ROAD_FOOT_RISE above the foot.
+  interface Branch {
+    edgeId: number;
+    dir: 1 | -1;
+    s: number;
+    d: number;
+    e: number;
+    path: RoadSample[];
+    seen: Set<string>;
+    own: boolean;
+    seq: number;
+  }
+  const backDir: 1 | -1 = dir === 1 ? -1 : 1;
+  const EDGE_BUDGET = 160;
+  const STATION_BUDGET = 1600;
+  const ROAD_FOOT_FAR = 6000;
+  let stationsRead = 0;
+  let edgesWalked = 0;
+  let chainD = 0;
+  let chainLookEle = Infinity;
+  let minEle = rider.ele;
+  let seq = 0;
+  const fringe: Branch[] = [];
+  // Walk one edge of a branch, then pick its best arm at the junction: the
+  // other arms that read into this one are queued as forks for later.
+  const advance = (branch: Branch, limit: number): Branch | null => {
+    const e = graph.edge(branch.edgeId);
+    const path = branch.path;
+    const first = path.length === 0;
+    const startS = first ? branch.s : 0;
+    const stations: number[] = [];
+    if (first) stations.push(startS);
+    for (let g = Math.floor(startS / ROAD_STEP + 1e-9) * ROAD_STEP + ROAD_STEP; g < e.length - 0.5; g += ROAD_STEP) {
+      stations.push(g);
+    }
+    stations.push(e.length);
+    for (const t of stations) {
+      if (t < startS - 1e-6) continue;
+      const lastT = path.length > 0 ? path[path.length - 1].d - branch.d + startS : -Infinity;
+      if (t <= lastT + 0.5) continue;
+      const at = graph.pose(e, t, branch.dir);
+      const ele = hf.at(at.x, at.z, e.id);
+      if (ele === null) return null;
+      const d = branch.d + (t - startS);
+      path.push({ d, ele, x: at.x, z: at.z, edgeId: e.id, name: e.name });
+      stationsRead++;
+      if (ele < minEle) minEle = ele;
+      if (branch.own) {
+        if (d > chainD) chainD = d;
+        if (d <= ROAD_FOOT_LOOK) chainLookEle = ele;
       }
-      return false;
-    },
-  );
-  if (backward.length < 2) return null;
-  const footEnd = flatBehind ? backward.length - 1 : backward.length;
-  let footIndex = 0;
-  let low = backward[0].ele;
-  for (let i = 1; i < footEnd; i++) {
-    const ele = backward[i].ele;
-    if (ele < low) {
-      low = ele;
-      footIndex = i;
-    } else if (ele - low >= ROAD_FOOT_RISE) {
-      break;
+      if ((summit.ele - ele) * 100 >= ROAD_MIN_AVG * (d + remaining) && ele < lowest) {
+        lowest = ele;
+        footIndex = path.length - 1;
+        backward = path;
+      } else if (footIndex >= 0 && ele - lowest >= ROAD_FOOT_RISE) {
+        return null;
+      }
+      if (stationsRead >= STATION_BUDGET) return null;
+      if (d >= limit) return null;
+    }
+    const endNode = branch.dir === 1 ? e.b : e.a;
+    const endPose = graph.pose(e, e.length, branch.dir);
+    const inverse = inverseOnRoad(graph, e, branch.dir, endNode, endPose.bearing);
+    const fallback = inverse.length === 0 ? nextOnRoad(graph, e, endNode, endPose.bearing) : null;
+    const steps: RoadStep[] = inverse.length > 0 ? inverse : fallback ? [fallback] : [];
+    const dEnd = branch.d + (e.length - startS);
+    const jEle = path.length > 0 ? path[path.length - 1].ele : Infinity;
+    for (let i = 1; i < steps.length; i++) {
+      const step = steps[i];
+      const key = `${step.edgeId}:${step.dir}`;
+      if (branch.seen.has(key)) continue;
+      const seen = new Set(branch.seen);
+      seen.add(key);
+      fringe.push({ edgeId: step.edgeId, dir: step.dir, s: 0, d: dEnd, e: jEle, path: path.slice(), seen, own: false, seq: seq++ });
+    }
+    const step = steps[0];
+    if (!step) return null;
+    const key = `${step.edgeId}:${step.dir}`;
+    if (branch.seen.has(key)) return null;
+    const seen = new Set(branch.seen);
+    seen.add(key);
+    return { edgeId: step.edgeId, dir: step.dir, s: 0, d: dEnd, e: jEle, path, seen, own: branch.own, seq: seq++ };
+  };
+  const validFoot = (): boolean =>
+    footIndex >= 0 &&
+    isClimbSide(backward[footIndex].d + remaining, summit.ele - backward[footIndex].ele);
+  // First pass: the road's own chain behind the rider (its best arm at each
+  // junction), up to ROAD_FOOT_LOOK metres. The other arms met on the way are
+  // queued in the fringe for the second pass.
+  let chain: Branch | null = {
+    edgeId,
+    dir: backDir,
+    s: edge.length - s,
+    d: 0,
+    e: rider.ele,
+    path: [],
+    seen: new Set([`${edgeId}:${backDir}`]),
+    own: true,
+    seq: seq++,
+  };
+  while (chain && edgesWalked < EDGE_BUDGET && stationsRead < STATION_BUDGET) {
+    edgesWalked++;
+    chain = advance(chain, ROAD_FOOT_LOOK);
+  }
+  // A long gentle climb whose road keeps dropping well behind the rider has
+  // its foot beyond ROAD_FOOT_LOOK (and no foot found nearby may be too short
+  // to count, the true foot lying further back): the road's own chain is read
+  // on up to ROAD_FOOT_FAR metres.
+  if (chainD >= ROAD_FOOT_LOOK - 1e-6 && chainLookEle < rider.ele - 10 && !validFoot()) {
+    let far: Branch | null = {
+      edgeId,
+      dir: backDir,
+      s: edge.length - s,
+      d: 0,
+      e: rider.ele,
+      path: [],
+      seen: new Set([`${edgeId}:${backDir}`]),
+      own: true,
+      seq: seq++,
+    };
+    while (far && edgesWalked < EDGE_BUDGET && stationsRead < STATION_BUDGET) {
+      edgesWalked++;
+      far = advance(far, ROAD_FOOT_FAR);
     }
   }
+  // Second pass, only when the chain gave no climb: the other arms met on the
+  // way are read, lowest first. A flat or gentle road gets a small budget
+  // (nothing met there lies 8 m under the summit, so no foot behind can carry
+  // a climb): the full budget opens as soon as a road dropping 8 m is read.
+  const full = (): boolean => summit.ele - minEle >= 8;
+  const edgeRoom = (): number => (full() ? EDGE_BUDGET : 40);
+  const stationRoom = (): number => (full() ? STATION_BUDGET : 400);
+  // The other arms are read as well: an arm read first on the chain (a flat
+  // or rising one) must not hide a lower foot on the road the rider came
+  // from. The arms are taken lowest first under the 2 % line to the summit,
+  // the same scale as the foot: the lowest score wins.
+  const score = (b: Branch): number => b.e + (ROAD_MIN_AVG / 100) * b.d;
+  while (fringe.length > 0 && stationsRead < stationRoom() && edgesWalked < edgeRoom()) {
+    let best = 0;
+    for (let i = 1; i < fringe.length; i++) {
+      const a = fringe[i];
+      const b = fringe[best];
+      const sa = score(a);
+      const sb = score(b);
+      const better =
+        sa < sb - 1e-6 ||
+        (Math.abs(sa - sb) <= 1e-6 &&
+          (a.d < b.d - 1e-6 ||
+            (Math.abs(a.d - b.d) <= 1e-6 && (a.own !== b.own ? a.own : a.seq < b.seq))));
+      if (better) best = i;
+    }
+    const branch = fringe.splice(best, 1)[0];
+    if (branch.d >= ROAD_FOOT_LOOK) continue;
+    edgesWalked++;
+    const next = advance(branch, ROAD_FOOT_LOOK);
+    if (next) fringe.push(next);
+  }
+  if (footIndex < 0) return null;
   const foot = backward[footIndex];
   // No real summit, or the road was still climbing at the edge of the loaded
   // map when the walk ran out: part of the climb is outside the map. The panel
@@ -689,6 +896,7 @@ export function findRoadDescent(
       if (highest - last.ele >= ROAD_SUMMIT_DROP) return true;
       return last.d - highestD >= ROAD_FLAT_LOOK;
     },
+    true,
   );
   if (backward.length < 2) return null;
   const summit = backward[highestIndex];

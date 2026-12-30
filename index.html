@@ -260,6 +260,24 @@
             <button data-tab="settings">Paramètres</button>
             <button data-tab="rider">Personnalisation</button>
           </div>
+          <!-- Installation sur le téléphone : le bouton ouvre l'offre native du
+               navigateur quand elle existe, sinon il affiche la marche à suivre
+               (menu de Chrome, Partager sur iPhone, barre d'adresse sur ordinateur). -->
+          <div id="install-box" class="install-box hidden">
+            <div class="install-row">
+              <button id="btn-install" class="primary" type="button">Installer l’application</button>
+              <button
+                id="btn-install-close"
+                class="install-close"
+                type="button"
+                title="Masquer"
+                aria-label="Masquer le bouton d’installation"
+              >
+                ✕
+              </button>
+            </div>
+            <p id="install-help" class="hint hidden"></p>
+          </div>
           <div id="tab-ride">
           <div class="search">
             <input id="search-input" type="search" placeholder="Ville, village, col…" />

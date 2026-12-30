@@ -173,10 +173,10 @@ export function climbRoad(tags: Record<string, string>): boolean {
 }
 
 /** Shortest côte read from the road, in metres, and its smallest height gain. */
-const MIN_CLIMB_LENGTH = 300;
+const MIN_CLIMB_LENGTH = 280;
 const MIN_CLIMB_GAIN = 15;
 
-/** True for a rise kept as a côte read from the road: 500 m at 3 %, or 350 m at 6 %. */
+/** True for a rise kept as a côte read from the road: 500 m at 3 %, or 300 m at 6 %. */
 export function isClimbSide(length: number, gain: number): boolean {
   return length >= MIN_CLIMB_LENGTH && gain >= MIN_CLIMB_GAIN;
 }
