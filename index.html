@@ -13,8 +13,8 @@
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <link rel="manifest" href="/Enrouelibre/manifest.webmanifest" />
     <link rel="icon" href="/Enrouelibre/icon.svg" type="image/svg+xml" />
-    <script type="module" crossorigin src="/Enrouelibre/assets/index-IP4ElOjx.js"></script>
-    <link rel="stylesheet" crossorigin href="/Enrouelibre/assets/index-CbS_qtO8.css">
+    <script type="module" crossorigin src="/Enrouelibre/assets/index-D7RW2R4e.js"></script>
+    <link rel="stylesheet" crossorigin href="/Enrouelibre/assets/index-CuSz1Alu.css">
   </head>
   <body>
     <div id="app">
@@ -85,8 +85,8 @@
           </p>
         </div>
 
-        <!-- Montée en cours : une barre fine sous le nom de la rue, avec le
-             profil et un point coloré à la place du cycliste. -->
+        <!-- Montée en cours : au-dessus de la carte, avec le profil coloré
+             selon la pente et un point à la place du cycliste. -->
         <div id="climb" class="panel hidden">
           <div class="cl-head">
             <span id="cl-tag" class="cl-tag">Montée</span>
@@ -100,6 +100,10 @@
           </div>
           <div class="cl-chart">
             <svg class="cl-profile" viewBox="0 0 240 26" preserveAspectRatio="none" aria-hidden="true">
+              <defs>
+                <!-- Rempli par ui.ts : un arrêt de couleur par pente du profil. -->
+                <linearGradient id="cl-grad" gradientUnits="userSpaceOnUse" x1="6" y1="0" x2="234" y2="0" />
+              </defs>
               <polygon id="cl-area" points="" />
               <polyline id="cl-line" points="" />
             </svg>
