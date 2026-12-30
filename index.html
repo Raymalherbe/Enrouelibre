@@ -85,16 +85,33 @@
         </div>
 
         <!-- Montée en cours : au-dessus de la carte, avec le profil coloré
-             selon la pente et un point à la place du cycliste. -->
+             selon la pente et un point à la place du cycliste. Deux boutons
+             l'agrandissent ou le replient ; il reste pendant la descente. -->
         <div id="climb" class="panel hidden">
           <div class="cl-head">
             <span id="cl-tag" class="cl-tag">Montée</span>
             <b id="cl-name">—</b>
             <b id="cl-remaining">—</b>
+            <button
+              id="cl-size"
+              class="cl-btn"
+              type="button"
+              title="Agrandir la montée"
+              aria-label="Agrandir la montée"
+              aria-pressed="false"
+            >+</button>
+            <button
+              id="cl-fold"
+              class="cl-btn"
+              type="button"
+              title="Replier la montée"
+              aria-label="Replier la montée"
+              aria-expanded="true"
+            >▾</button>
           </div>
           <div class="cl-meta">
             <span><b id="cl-avg">—</b> moy.</span>
-            <span>D+ <b id="cl-gain">—</b></span>
+            <span><span id="cl-gain-label">D+</span> <b id="cl-gain">—</b></span>
             <span id="cl-next">—</span>
           </div>
           <div class="cl-chart">
@@ -284,8 +301,22 @@
           <button id="btn-retry-start" class="wide hidden">Réessayer le chargement</button>
           <p id="start-error" class="hint hidden"></p>
           <div id="history-block" class="hidden">
-            <h3>Dernières sorties</h3>
-            <div id="history-list" class="history-list"></div>
+            <div class="history-head">
+              <h3>Dernières sorties</h3>
+              <button
+                id="history-fold"
+                class="history-toggle"
+                type="button"
+                aria-expanded="false"
+                title="Déplier les dernières sorties"
+              >▸ Déplier</button>
+            </div>
+            <div id="history-body" class="history-body hidden">
+              <div id="history-list" class="history-list"></div>
+              <button id="history-clear" class="history-clear" type="button">
+                Tout supprimer
+              </button>
+            </div>
           </div>
           <p class="hint">
             Routes et carte : © OpenStreetMap (ODbL). Relief : SRTM via AWS Terrain Tiles.

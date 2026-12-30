@@ -3,7 +3,14 @@
 // ahead; going down, off the road, at the wrong altitude or past the top gets
 // nothing. A côte of 500 m is a climb, and so is a shorter steep one.
 
-import { findClimb, findRoadClimb, gradeColor, gradeHue } from '../src/climb';
+import {
+  findClimb,
+  findColDescent,
+  findRoadClimb,
+  findRoadDescent,
+  gradeColor,
+  gradeHue,
+} from '../src/climb';
 import { ColInfo, ColPoint, ColSide, isClimbSide, isColSide } from '../src/cols';
 import { ElevationService } from '../src/elevation';
 import { GeoPoint, LocalProjection } from '../src/geo';
@@ -87,10 +94,10 @@ function roadHill(length: number, gradePct: number, split = false): {
   const tags = { highway: 'tertiary', name: 'Route du Test' };
   const ways: RawWay[] = split && length > 250
     ? [
-        { id: 1, tags, coords: [-200, -100, 0, 250].map(geoAt) },
+        { id: 1, tags, coords: [-700, -100, 0, 250].map(geoAt) },
         { id: 2, tags, coords: [250, length, length + 600, length + 900].map(geoAt) },
       ]
-    : [{ id: 1, tags, coords: [-200, 0, length, length + 900].map(geoAt) }];
+    : [{ id: 1, tags, coords: [-700, 0, length, length + 900].map(geoAt) }];
   const graph = RoadGraph.build(ways, proj);
   const hf = new HeightField(
     {
@@ -136,8 +143,37 @@ export function runClimbChecks(): void {
   check(gradeHue(4) > gradeHue(7) && gradeHue(7) > 0, 'teinte non décroissante avec la pente');
   check(gradeColor(8).startsWith('hsl('), 'couleur de pente illisible');
 
-  // Going down: the same road is not the climb anymore.
+  // Going down: the same road is not the climb anymore, but the descent
+  // that follows it keeps the panel, with the col's name, until the foot.
   check(findClimb([col], up.at, 180, up.altitude) === null, 'descente prise pour une montée');
+  const downAt = rideAt(1500, 8);
+  const down = findColDescent([col], downAt.at, 180, downAt.altitude);
+  if (!down) throw new Error('montée : descente non reconnue après le col');
+  check(down.descent && !going.descent, 'sens de la montée ou de la descente faux');
+  check(down.name === 'Col de Test', 'nom du col faux en descente');
+  check(Math.abs(down.done - 500) < 1.5, `distance descendue fausse (${down.done})`);
+  check(Math.abs(down.remaining - 1500) < 1.5, `descente restante fausse (${down.remaining})`);
+  check(Math.abs(down.gainLeft - 120) < 1.5, `D− restant faux (${down.gainLeft})`);
+  check(Math.abs(down.avgLeft + 8) < 0.05, `pente de descente fausse (${down.avgLeft})`);
+  check(Math.abs(down.grade + 8) < 0.05, `pente devant le cycliste en descente fausse (${down.grade})`);
+  check(
+    down.profile.length >= 2 &&
+      down.profile[0].ele > down.profile[down.profile.length - 1].ele + 150,
+    'profil de descente non inversé',
+  );
+  // A steep descent takes the same warm colour as the same grade uphill.
+  check(gradeHue(-8) === gradeHue(8), 'pente négative mal colorée');
+  check(gradeColor(-8).startsWith('hsl('), 'couleur de descente illisible');
+  // Going up is not a descent; at the foot the descent is over.
+  check(
+    findColDescent([col], downAt.at, 0, downAt.altitude) === null,
+    'montée prise pour une descente',
+  );
+  const downFoot = rideAt(0.5, 8);
+  check(
+    findColDescent([col], downFoot.at, 180, downFoot.altitude) === null,
+    'descente encore annoncée au pied',
+  );
   // Far from the road, wrong altitude, or past the summit.
   check(findClimb([col], rideAt(500, 8, 120).at, 0, up.altitude) === null, 'rider hors de la route accepté');
   check(findClimb([col], up.at, 0, up.altitude + 200) === null, 'altitude incohérente acceptée');
@@ -282,6 +318,49 @@ export function runClimbChecks(): void {
   check(
     Math.abs(beforeTop.remaining - 4) < 1 && beforeTop.gainLeft > 0.2,
     `reste faux à 4 m du sommet (${beforeTop.remaining}, D+ ${beforeTop.gainLeft})`,
+  );
+  // Downhill after a road climb: the same côte read backwards, shown as a
+  // descent from the summit to the foot until the foot is reached.
+  const downAtHill = hill.graph.nearest({ x: 0, z: -300 });
+  if (!downAtHill) throw new Error('montée routière : point de descente introuvable');
+  const edgeLen = hill.graph.edge(downAtHill.edgeId).length;
+  const roadDown = findRoadDescent(
+    hill.graph,
+    hill.hf,
+    downAtHill.edgeId,
+    -1,
+    edgeLen - downAtHill.s,
+  );
+  if (!roadDown) throw new Error('montée routière : descente non reconnue après le sommet');
+  check(roadDown.descent && !roadDown.partial, 'descente routière mal marquée');
+  check(roadDown.name === 'Route du Test', `nom de la descente faux (${roadDown.name})`);
+  check(Math.abs(roadDown.length - 500) < 1, `longueur de la descente fausse (${roadDown.length})`);
+  check(Math.abs(roadDown.done - 200) < 1, `descente déjà faite fausse (${roadDown.done})`);
+  check(Math.abs(roadDown.remaining - 300) < 1, `descente restante fausse (${roadDown.remaining})`);
+  check(Math.abs(roadDown.gainLeft - 18) < 0.05, `D− restant faux (${roadDown.gainLeft})`);
+  check(Math.abs(roadDown.avgLeft + 6) < 0.05, `pente de descente routière fausse (${roadDown.avgLeft})`);
+  check(Math.abs(roadDown.grade + 6) < 0.05, `pente devant le cycliste en descente routière fausse (${roadDown.grade})`);
+  check(
+    Math.abs(roadDown.profile[0].ele - 130) < 0.05 &&
+      Math.abs(roadDown.profile[roadDown.profile.length - 1].ele - 100) < 0.05,
+    'profil de descente routière faux',
+  );
+  // Going uphill is not a descent; at the foot the descent is over.
+  check(
+    findRoadDescent(hill.graph, hill.hf, located.edgeId, 1, located.s) === null,
+    'montée prise pour une descente routière',
+  );
+  const roadFootDown = hill.graph.nearest({ x: 0, z: 1 });
+  check(
+    !roadFootDown ||
+      findRoadDescent(
+        hill.graph,
+        hill.hf,
+        roadFootDown.edgeId,
+        -1,
+        hill.graph.edge(roadFootDown.edgeId).length - roadFootDown.s,
+      ) === null,
+    'descente routière encore annoncée au pied',
   );
   const shortHill = roadHill(250, 10);
   const shortAt = shortHill.graph.nearest({ x: 0, z: -100 });
@@ -462,6 +541,7 @@ export function runClimbChecks(): void {
       'côte lue sur la route sans col, pied tenu près de la côte malgré un long plat derrière, ' +
       'montée coupée par le bord de la carte annoncée partielle, virage suivi sur la même route, ' +
       'panneau tenu jusqu’au sommet (sommet plat et derniers mètres compris), ' +
+      'puis tenu pendant la descente jusqu’au pied, ' +
       'point et couleur suivent le cycliste, caché sinon)',
   );
 }

@@ -105,3 +105,35 @@ export async function addRideHistory(entry: RideHistoryEntry): Promise<void> {
     // History is a comfort: storage trouble must not stop the ride exit.
   }
 }
+
+/** Remove one finished ride from the device. */
+export async function removeRideHistory(id: string): Promise<void> {
+  try {
+    const db = await openModelDb();
+    await new Promise<void>((resolve) => {
+      const transaction = db.transaction(HISTORY_STORE, 'readwrite');
+      transaction.objectStore(HISTORY_STORE).delete(id);
+      transaction.oncomplete = () => resolve();
+      transaction.onerror = () => resolve();
+      transaction.onabort = () => resolve();
+    });
+  } catch {
+    // History is a comfort: storage trouble must not stop the start screen.
+  }
+}
+
+/** Remove every finished ride from the device. */
+export async function clearRideHistory(): Promise<void> {
+  try {
+    const db = await openModelDb();
+    await new Promise<void>((resolve) => {
+      const transaction = db.transaction(HISTORY_STORE, 'readwrite');
+      transaction.objectStore(HISTORY_STORE).clear();
+      transaction.oncomplete = () => resolve();
+      transaction.onerror = () => resolve();
+      transaction.onabort = () => resolve();
+    });
+  } catch {
+    // History is a comfort: storage trouble must not stop the start screen.
+  }
+}

@@ -255,6 +255,10 @@ export interface UiHandlers {
   onRetryStart(): void;
   /** Ouvrir le résumé d'une sortie de l'historique. */
   onHistoryOpen(id: string): void;
+  /** Supprimer une sortie de l'historique de l'appareil. */
+  onHistoryDelete(id: string): void;
+  /** Supprimer toutes les sorties de l'historique de l'appareil. */
+  onHistoryClear(): void;
   onPowerDelta(delta: number): void;
   onPower(value: number): void;
   /** Change de braquet virtuel : +1 plus dur, -1 plus souple. */
@@ -399,13 +403,22 @@ export class Ui {
   private startError = must('start-error');
   private historyBlock = must('history-block');
   private historyList = must('history-list');
+  private historyBody = must('history-body');
+  private historyFold = must<HTMLButtonElement>('history-fold');
+  private historyClear = must<HTMLButtonElement>('history-clear');
+  /** La liste des sorties démarre repliée ; son bouton dit combien il y en a. */
+  private historyFolded = true;
+  private historyCount = 0;
   private climbPanel = must('climb');
   private climbTag = must('cl-tag');
   private climbName = must('cl-name');
   private climbRemaining = must('cl-remaining');
   private climbAvg = must('cl-avg');
+  private climbGainLabel = must('cl-gain-label');
   private climbGain = must('cl-gain');
   private climbNext = must('cl-next');
+  private climbSizeBtn = must<HTMLButtonElement>('cl-size');
+  private climbFoldBtn = must<HTMLButtonElement>('cl-fold');
   private climbLine = must<SVGPolylineElement>('cl-line');
   private climbArea = must<SVGPolygonElement>('cl-area');
   private climbGrad = must<SVGLinearGradientElement>('cl-grad');
@@ -414,6 +427,9 @@ export class Ui {
   private climbKey = '';
   private climbMin = 0;
   private climbSpan = 1;
+  /** Taille du panneau de montée : normale ou agrandie, et replié ou non. */
+  private climbLarge = false;
+  private climbFolded = false;
   private stDist = must('st-dist');
   private stTime = must('st-time');
   private stGain = must('st-gain');
@@ -638,6 +654,7 @@ export class Ui {
     this.bindRiderForm();
     this.bindChrome();
     this.bindPreRide();
+    this.bindClimb();
     this.setTurns(false, null);
   }
 
@@ -652,11 +669,20 @@ export class Ui {
     this.btnResumeRide.addEventListener('click', () => this.handlers.onResumeRide());
     this.btnRetryStart.addEventListener('click', () => this.handlers.onRetryStart());
     this.historyList.addEventListener('click', (event) => {
-      const button = (event.target as HTMLElement).closest<HTMLButtonElement>(
-        'button[data-history]',
-      );
+      const target = event.target as HTMLElement;
+      const remove = target.closest<HTMLButtonElement>('button[data-history-del]');
+      if (remove) {
+        const id = remove.dataset.historyDel;
+        if (id && window.confirm('Supprimer cette sortie ?')) this.handlers.onHistoryDelete(id);
+        return;
+      }
+      const button = target.closest<HTMLButtonElement>('button[data-history]');
       const id = button?.dataset.history;
       if (id) this.handlers.onHistoryOpen(id);
+    });
+    this.historyFold.addEventListener('click', () => this.setHistoryFolded(!this.historyFolded));
+    this.historyClear.addEventListener('click', () => {
+      if (window.confirm('Supprimer toutes les sorties ?')) this.handlers.onHistoryClear();
     });
 
     const submitSearch = () => {
@@ -877,8 +903,11 @@ export class Ui {
   /** Finished rides of the start screen, newest first. */
   setRideHistory(items: HistoryItemView[]): void {
     this.historyBlock.classList.toggle('hidden', items.length === 0);
+    this.historyCount = items.length;
     this.historyList.replaceChildren(
       ...items.map((item) => {
+        const row = document.createElement('div');
+        row.className = 'history-row';
         const button = document.createElement('button');
         button.type = 'button';
         button.className = 'history-item';
@@ -890,9 +919,37 @@ export class Ui {
         const detail = document.createElement('span');
         detail.textContent = item.detail;
         button.append(title, line, detail);
-        return button;
+        const remove = document.createElement('button');
+        remove.type = 'button';
+        remove.className = 'history-del';
+        remove.dataset.historyDel = item.id;
+        remove.title = 'Supprimer cette sortie';
+        remove.setAttribute('aria-label', 'Supprimer cette sortie');
+        remove.textContent = '✕';
+        row.append(button, remove);
+        return row;
       }),
     );
+    this.paintHistoryFold();
+  }
+
+  /** Fold or unfold the finished-rides list; the button says what a tap does. */
+  setHistoryFolded(folded: boolean): void {
+    this.historyFolded = folded;
+    this.paintHistoryFold();
+  }
+
+  private paintHistoryFold(): void {
+    this.historyBody.classList.toggle('hidden', this.historyFolded);
+    this.historyFold.setAttribute('aria-expanded', String(!this.historyFolded));
+    this.historyFold.textContent = this.historyFolded
+      ? `▸ Déplier (${this.historyCount})`
+      : '▾ Replier';
+    const label = this.historyFolded
+      ? 'Déplier les dernières sorties'
+      : 'Replier les dernières sorties';
+    this.historyFold.title = label;
+    this.historyFold.setAttribute('aria-label', label);
   }
 
   /**
@@ -993,11 +1050,47 @@ export class Ui {
     this.summarySheet.classList.toggle('hidden', !data);
   }
 
+  /** The climb panel's enlarge and fold buttons. */
+  private bindClimb(): void {
+    this.climbSizeBtn.addEventListener('click', () => {
+      const large = !this.climbLarge;
+      // Agrandir une montée repliée la déplie aussi.
+      if (large && this.climbFolded) this.setClimbFolded(false);
+      this.setClimbLarge(large);
+    });
+    this.climbFoldBtn.addEventListener('click', () => this.setClimbFolded(!this.climbFolded));
+    this.setClimbLarge(false);
+    this.setClimbFolded(false);
+  }
+
+  /** Enlarge the climb panel, or put it back to its normal size. */
+  setClimbLarge(large: boolean): void {
+    this.climbLarge = large;
+    this.climbPanel.classList.toggle('large', large);
+    this.climbSizeBtn.textContent = large ? '−' : '+';
+    const label = large ? 'Remettre à la taille normale' : 'Agrandir la montée';
+    this.climbSizeBtn.title = label;
+    this.climbSizeBtn.setAttribute('aria-label', label);
+    this.climbSizeBtn.setAttribute('aria-pressed', String(large));
+  }
+
+  /** Fold the climb panel to its header, or unfold it. */
+  setClimbFolded(folded: boolean): void {
+    this.climbFolded = folded;
+    this.climbPanel.classList.toggle('folded', folded);
+    this.climbFoldBtn.textContent = folded ? '▸' : '▾';
+    const label = folded ? 'Déplier la montée' : 'Replier la montée';
+    this.climbFoldBtn.title = label;
+    this.climbFoldBtn.setAttribute('aria-label', label);
+    this.climbFoldBtn.setAttribute('aria-expanded', String(!folded));
+  }
+
   /**
    * The climb under the rider: its name, what is left, and the profile with a
-   * dot at the rider's place, coloured by the grade ahead. The chart is drawn
-   * again only when the climb changes; the figures and the dot follow the
-   * rider. Null hides the panel.
+   * dot at the rider's place, coloured by the grade ahead. During the descent
+   * that follows a climb the same panel shows the way down to the foot. The
+   * chart is drawn again only when the climb changes; the figures and the dot
+   * follow the rider. Null hides the panel.
    */
   showClimb(climb: ClimbState | null): void {
     if (!climb) {
@@ -1024,13 +1117,17 @@ export class Ui {
       );
       this.paintClimbGrades(climb);
     }
-    // A climb cut by the edge of the loaded map has no known summit yet: its
-    // remaining distance and gain are minimums, and the tag says so.
-    this.climbTag.textContent = climb.partial ? 'Montée partielle' : 'Montée';
+    // A climb or descent cut by the edge of the loaded map has no known end
+    // yet: its remaining distance and gain are minimums, and the tag says so.
+    const kind = climb.descent ? 'Descente' : 'Montée';
+    this.climbTag.textContent = climb.partial ? `${kind} partielle` : kind;
     this.climbTag.title = climb.partial
-      ? 'Le sommet n’est pas encore connu : la route monte encore au bord de la carte chargée.'
+      ? climb.descent
+        ? 'La fin de la descente n’est pas encore connue : la route descend encore au bord de la carte chargée.'
+        : 'Le sommet n’est pas encore connu : la route monte encore au bord de la carte chargée.'
       : '';
     this.climbPanel.classList.toggle('partial', climb.partial);
+    this.climbGainLabel.textContent = climb.descent ? 'D−' : 'D+';
     const atLeast = climb.partial ? '≥ ' : '';
     this.climbRemaining.textContent =
       atLeast +
@@ -1050,7 +1147,8 @@ export class Ui {
    * Paint the profile by grade: every piece of the curve takes the colour of
    * its slope — green when gentle, yellow and orange in between, red when
    * steep. The line and the shaded area share the same gradient, so the
-   * profile reads as a difficulty map of the climb, from foot to summit.
+   * profile reads as a difficulty map of the climb, from foot to summit (or
+   * of the descent, from summit to foot).
    */
   private paintClimbGrades(climb: ClimbState): void {
     const ns = 'http://www.w3.org/2000/svg';

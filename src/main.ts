@@ -98,10 +98,12 @@ import {
 import { searchPlace, WorldData } from './osm';
 import { TILE_PREFETCH_MARGIN, TileWorldLoader, WorldAccumulator } from './tiles';
 import { climbRoad, colFromRoute, ColInfo, ColService, roadKey } from './cols';
-import { findClimb, findRoadClimb } from './climb';
+import { ClimbState, findClimb, findColDescent, findRoadClimb, findRoadDescent } from './climb';
 import {
   addRideHistory,
+  clearRideHistory,
   loadRideHistory,
+  removeRideHistory,
   RideHistoryEntry,
   RideHistoryMetrics,
 } from './history';
@@ -321,6 +323,8 @@ let routeCols: ColInfo[] | null = null;
 /** Cols found around the rider: the HUD climb panel follows their profiles. */
 let nearbyCols: ColInfo[] = [];
 let lastClimbCheck = 0;
+/** Last climb or descent shown: a climb turns into its descent, then stops. */
+let shownClimb: ClimbState | null = null;
 /** Set when the rider forgot the GPX slopes: the game relief comes back. */
 const GPX_OFF_STORAGE = 'enrouelibre.gpxoff';
 
@@ -626,6 +630,8 @@ async function boot(): Promise<void> {
     onSummaryDownloadGpx: () => downloadSummaryGpx(),
     onRetryStart: () => retryStart(),
     onHistoryOpen: (id) => openHistoryEntry(id),
+    onHistoryDelete: (id) => void deleteHistoryEntry(id),
+    onHistoryClear: () => void clearHistory(),
     onPowerDelta: (delta) => {
       physics.adjustPower(delta);
       ui.setPower(physics.power);
@@ -1823,14 +1829,24 @@ function loop(): void {
 
   // The climb under the rider: its panel follows a col profile twice a second.
   // A known col comes first; without one, the road's own altitudes say
-  // whether the rider is on a côte (500 m, or 300 m with 15 m of gain).
+  // whether the rider is on a côte (500 m, or 300 m with 15 m of gain). Once
+  // the summit is passed, the panel stays on for the descent that follows,
+  // down to its foot; a new climb takes over at once.
   if (started && now - lastClimbCheck > 500) {
     lastClimbCheck = now;
     const geo = proj.toGeo(pose.x, pose.z);
-    const climb =
+    const up =
       findClimb(nearbyCols, geo, pose.bearing, pose.altitude) ??
       findRoadClimb(graph, hf, ride.edge.id, ride.dir, ride.s);
-    ui.showClimb(climb);
+    if (up) {
+      shownClimb = up;
+      ui.showClimb(up);
+    } else if (shownClimb) {
+      shownClimb =
+        findColDescent(nearbyCols, geo, pose.bearing, pose.altitude) ??
+        findRoadDescent(graph, hf, ride.edge.id, ride.dir, ride.s);
+      ui.showClimb(shownClimb);
+    }
   }
 
   // Send the real grade to a connected trainer.
@@ -2284,6 +2300,7 @@ function setRouteCols(cols: ColInfo[] | null): void {
   nearbyCols = cols ?? [];
   if (sceneReady) scene.setCols(cols ?? []);
   lastClimbCheck = 0;
+  shownClimb = null;
   if (!cols) ui.showClimb(null);
 }
 
@@ -3562,6 +3579,22 @@ async function refreshRideHistory(): Promise<void> {
   ui.setRideHistory(rideHistory.map(historyView));
 }
 
+/** Remove one finished ride from the phone. */
+async function deleteHistoryEntry(id: string): Promise<void> {
+  await removeRideHistory(id);
+  if (viewedHistory?.id === id) closeHistorySummary();
+  await refreshRideHistory();
+  ui.toast('Sortie supprimée.');
+}
+
+/** Remove every finished ride from the phone. */
+async function clearHistory(): Promise<void> {
+  await clearRideHistory();
+  closeHistorySummary();
+  await refreshRideHistory();
+  ui.toast('Sorties supprimées.');
+}
+
 /** Open the summary of a finished ride, with its map, workout and downloads. */
 function openHistoryEntry(id: string): void {
   const entry = rideHistory.find((item) => item.id === id);
@@ -3749,6 +3782,7 @@ function quitRide(): void {
   hudMap?.destroy();
   hudMap = null;
   viewedHistory = null;
+  shownClimb = null;
   ui.showClimb(null);
   workoutLog = [];
   workoutLogName = null;

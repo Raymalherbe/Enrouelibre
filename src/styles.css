@@ -341,7 +341,7 @@ body.bar-view #road-badge {
   right: calc(10px + var(--safe-r));
   /* Juste au-dessus de la carte : même bas, même hauteur, 6 px d'écart. */
   bottom: calc(16px + var(--safe-b) + min(210px, 40vh));
-  width: min(300px, 60vw);
+  width: min(300px, calc(100vw - 20px - var(--safe-l) - var(--safe-r)));
   padding: 5px 10px 6px;
   z-index: 22;
   background: var(--panel);
@@ -352,13 +352,32 @@ body.bar-view #road-badge {
 /* Une montée partielle porte un tag plus long : le panneau s'élargit pour
    laisser le nom de la route lisible. */
 #climb.partial {
-  width: min(340px, 68vw);
+  width: min(340px, calc(100vw - 20px - var(--safe-l) - var(--safe-r)));
 }
 
 .cl-head {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   gap: 6px;
+}
+
+/* Commandes du panneau : agrandir / taille normale, et replier. */
+button.cl-btn {
+  flex: none;
+  width: 30px;
+  height: 30px;
+  min-width: 30px;
+  min-height: 30px;
+  padding: 0;
+  display: inline-grid;
+  place-items: center;
+  font-size: 16px;
+  font-weight: 800;
+  line-height: 1;
+  border-radius: 9px;
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid var(--panel-b);
+  color: var(--fg);
 }
 
 .cl-tag {
@@ -378,6 +397,7 @@ body.bar-view #road-badge {
   flex: 1;
   min-width: 0;
   font-size: 12px;
+  line-height: 1.15;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -452,6 +472,59 @@ body.bar-view #road-badge {
   box-shadow: 0 1px 4px rgba(0, 0, 0, 0.6);
   transform: translate(-50%, -50%);
   pointer-events: none;
+}
+
+/* Agrandie : le profil prend toute la largeur utile et gagne en hauteur,
+   pour lire les pentes de plus loin sur un téléphone. */
+#climb.large {
+  width: min(460px, calc(100vw - 20px - var(--safe-l) - var(--safe-r)));
+  padding: 7px 12px 9px;
+}
+
+#climb.large.partial {
+  width: min(480px, calc(100vw - 20px - var(--safe-l) - var(--safe-r)));
+}
+
+#climb.large .cl-tag {
+  font-size: 10px;
+}
+
+#climb.large #cl-name {
+  font-size: 15px;
+}
+
+#climb.large #cl-remaining {
+  font-size: 17px;
+}
+
+#climb.large .cl-meta {
+  font-size: 11px;
+  gap: 10px;
+}
+
+#climb.large .cl-chart {
+  height: 72px;
+  margin-top: 4px;
+}
+
+#climb.large #cl-dot {
+  width: 12px;
+  height: 12px;
+}
+
+/* Repliée : seul l'en-tête reste (nom, distance restante, boutons), le
+   profil et les chiffres disparaissent. */
+#climb.folded,
+#climb.folded.partial,
+#climb.folded.large {
+  width: auto;
+  max-width: min(300px, 76vw);
+  padding: 4px 8px;
+}
+
+#climb.folded .cl-meta,
+#climb.folded .cl-chart {
+  display: none;
 }
 
 /* Séance intervals.icu en cours : sous la barre de stats, à gauche. */
@@ -1060,13 +1133,40 @@ body.bar-view #road-badge {
   border-top: 1px solid var(--panel-b);
 }
 
+.history-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+
 .history-block h3 {
-  margin: 0 0 6px;
+  margin: 0;
   font-size: 10px;
   font-weight: 800;
   text-transform: uppercase;
   letter-spacing: 0.08em;
   color: var(--dim);
+}
+
+/* Déplier / replier la liste des sorties. */
+button.history-toggle {
+  flex: none;
+  min-height: 32px;
+  min-width: 0;
+  padding: 4px 10px;
+  font-size: 11px;
+  border-radius: 9px;
+  color: var(--accent);
+  border-color: rgba(182, 242, 74, 0.4);
+  background: rgba(182, 242, 74, 0.08);
+}
+
+.history-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
 }
 
 .history-list {
@@ -1075,7 +1175,15 @@ body.bar-view #road-badge {
   gap: 6px;
 }
 
+.history-row {
+  display: flex;
+  align-items: stretch;
+  gap: 6px;
+}
+
 .history-item {
+  flex: 1;
+  min-width: 0;
   display: flex;
   flex-direction: column;
   align-items: flex-start;
@@ -1102,6 +1210,29 @@ body.bar-view #road-badge {
   font-size: 11px;
   color: var(--dim);
   font-variant-numeric: tabular-nums;
+}
+
+/* Supprimer une sortie de l'appareil. */
+button.history-del {
+  flex: none;
+  width: 42px;
+  min-width: 42px;
+  padding: 0;
+  font-size: 13px;
+  color: #ffb4a2;
+  border-color: rgba(255, 107, 107, 0.35);
+  background: rgba(255, 107, 107, 0.1);
+}
+
+/* Supprimer toutes les sorties de l'appareil. */
+button.history-clear {
+  width: 100%;
+  min-height: 38px;
+  padding: 8px 12px;
+  font-size: 12px;
+  color: #ffd7d7;
+  border-color: rgba(255, 107, 107, 0.4);
+  background: rgba(255, 107, 107, 0.12);
 }
 
 .hint {
@@ -2429,6 +2560,11 @@ code {
 
   #climb {
     bottom: calc(16px + var(--safe-b) + 34vh);
+  }
+
+  /* Paysage bas : la montée agrandie garde de la place sous les boutons du haut. */
+  #climb.large .cl-chart {
+    height: 48px;
   }
 
   .picker {
