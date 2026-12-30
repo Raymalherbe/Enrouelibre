@@ -427,6 +427,25 @@
             <button id="btn-gpx-alt-clear" class="wide hidden">
               Oublier les pentes GPX enregistrées
             </button>
+            <div class="rider-jersey">
+              <button id="backup-export" class="wide" type="button">
+                Sauvegarder mes données dans un fichier
+              </button>
+              <button id="backup-import" class="wide" type="button">
+                Restaurer mes données depuis un fichier
+              </button>
+              <input
+                id="backup-import-file"
+                class="hidden"
+                type="file"
+                accept=".json,application/json"
+              />
+              <p class="hint">
+                Le fichier garde les maillots du dressing, le profil du cycliste, les réglages
+                et les parcours GPX téléchargés. Importe-le dans un autre navigateur pour tout
+                retrouver. La clé intervals.icu n'est pas dedans.
+              </p>
+            </div>
           </div>
 
           <!-- ================= Personnalisation ================= -->
@@ -627,24 +646,9 @@
                 </button>
               </div>
               <button id="dress-clear" class="wide hidden">Retirer ce maillot du dressing</button>
-              <div class="rider-jersey">
-                <button id="dress-export" class="wide" type="button">
-                  Sauvegarder le dressing dans un fichier
-                </button>
-                <button id="dress-import" class="wide" type="button">
-                  Restaurer le dressing depuis un fichier
-                </button>
-                <input
-                  id="dress-import-file"
-                  class="hidden"
-                  type="file"
-                  accept=".json,application/json"
-                />
-                <p class="hint">
-                  Le fichier garde les maillots, leur cadrage et l'image des chaussettes.
-                  Importe-le dans un autre navigateur pour y retrouver le dressing.
-                </p>
-              </div>
+              <p class="hint">
+                Les maillots sont aussi dans la sauvegarde de l'onglet Paramètres.
+              </p>
             </div>
           </div>
         </div>

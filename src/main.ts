@@ -16,6 +16,7 @@ import {
   scanFieldBoundaries,
   scanHedges,
 } from './bocage';
+import { BackupData, BackupSettings, exportBackup, parseBackup } from './backup';
 import { DEFAULT_START, DEM_ZOOM, QUALITY_PRESETS, QualityPreset } from './config';
 import { ElevationService } from './elevation';
 import { haversine, LocalProjection } from './geo';
@@ -69,7 +70,6 @@ import {
 import {
   activeJersey,
   compactImage,
-  exportWardrobe,
   glassesPanel,
   glassesPicture,
   JerseyImage,
@@ -78,7 +78,6 @@ import {
   jerseyThumb,
   loadWardrobe,
   MAX_JERSEYS,
-  parseWardrobeBackup,
   saveWardrobe,
   sockTexture,
   sockThumb,
@@ -843,8 +842,8 @@ async function boot(): Promise<void> {
     onJerseyOptions: (cutBackground) => setJerseyOptions(cutBackground),
     onJerseyClear: () => void removeJersey(),
     onJerseyPick: (id) => void pickJersey(id),
-    onDressExport: () => exportWardrobeFile(),
-    onDressFile: (file) => void importWardrobeFile(file),
+    onBackupExport: () => exportBackupFile(),
+    onBackupFile: (file) => void importBackupFile(file),
     onSocksFile: (file) => void importSocks(file),
     onSocksClear: () => void removeSocks(),
     onIcuAthlete: () => void pullIcuAthlete(),
@@ -3160,102 +3159,289 @@ function newJerseyId(): string {
   return `j${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
 }
 
-/** Save the whole dressing in one file, to restore it in another browser. */
-function exportWardrobeFile(): void {
-  if (wardrobe.items.length === 0 && !wardrobe.socks) {
-    ui.toast('Le dressing est vide : rien à sauvegarder.');
-    return;
-  }
+/** Everything the rider chose on this device, for the backup file. */
+function currentBackupSettings(): BackupSettings {
+  return {
+    quality: quality.id,
+    shadows: shadowsWanted,
+    bocage: bocageEnabled,
+    fps: fpsCounterOn,
+    autoQuality: autoQualityOn,
+    camera: { ...cameraPrefs },
+    environment: { ...envChoice },
+    voice: voiceEnabled,
+    erg: ergMode,
+    gpxOff,
+  };
+}
+
+/** Save all the rider's data of this browser in one file. */
+function exportBackupFile(): void {
   const day = new Date().toISOString().slice(0, 10);
+  const data: BackupData = {
+    dressing: wardrobe,
+    rider: riderProfile,
+    settings: currentBackupSettings(),
+    gpx: savedGpxTracks,
+  };
   saveBlob(
-    new Blob([exportWardrobe(wardrobe)], { type: 'application/json' }),
-    `dressing-enrouelibre-${day}.json`,
+    new Blob([exportBackup(data)], { type: 'application/json' }),
+    `sauvegarde-enrouelibre-${day}.json`,
   );
   const count = wardrobe.items.length;
+  const tracks = savedGpxTracks.length;
   ui.toast(
-    count > 0
-      ? `Dressing sauvegardé : ${count} maillot${count > 1 ? 's' : ''}, fichier téléchargé.`
-      : 'Image des chaussettes sauvegardée, fichier téléchargé.',
+    `Sauvegarde téléchargée : ${count} maillot${count > 1 ? 's' : ''}, ` +
+      `${tracks} parcours GPX, profil du cycliste et réglages.`,
+    4200,
   );
 }
 
-/**
- * Add the jerseys of a backup file to the dressing. What is already hanging
- * stays, a jersey already there is not hung twice, and the rail keeps at most
- * MAX_JERSEYS kits.
- */
-async function importWardrobeFile(file: File): Promise<void> {
-  try {
-    const backup = parseWardrobeBackup(await file.text());
-    const known = new Set(wardrobe.items.map((item) => item.id));
-    const added: WardrobeItem[] = [];
-    let full = 0;
-    for (const item of backup.items) {
-      if (known.has(item.id)) continue;
-      if (wardrobe.items.length + added.length >= MAX_JERSEYS) {
-        full += 1;
-        continue;
-      }
-      added.push(item);
+/** Add the jerseys of a state to the dressing; what is already hanging stays. */
+async function applyDressingBackup(backup: WardrobeState): Promise<string | null> {
+  const known = new Set(wardrobe.items.map((item) => item.id));
+  const added: WardrobeItem[] = [];
+  let full = 0;
+  for (const item of backup.items) {
+    if (known.has(item.id)) continue;
+    if (wardrobe.items.length + added.length >= MAX_JERSEYS) {
+      full += 1;
+      continue;
     }
-    const sockAdded = wardrobe.socks === null && backup.socks !== null;
-    if (added.length === 0 && !sockAdded) {
-      ui.toast(
-        full > 0
-          ? `Le dressing est plein (${MAX_JERSEYS} maillots au plus) : aucun maillot ajouté.`
-          : 'Ces maillots sont déjà dans le dressing.',
-      );
-      return;
+    added.push(item);
+  }
+  const sockAdded = wardrobe.socks === null && backup.socks !== null;
+  if (added.length === 0 && !sockAdded) {
+    if (full > 0) {
+      return `dressing plein (${MAX_JERSEYS} maillots au plus, ${full} non ajouté${full > 1 ? 's' : ''})`;
     }
-    const previousActive = wardrobe.activeId;
-    const nextItems = [...wardrobe.items, ...added];
-    const activeId =
-      previousActive ??
-      (backup.activeId !== null && nextItems.some((item) => item.id === backup.activeId)
-        ? backup.activeId
-        : null);
-    wardrobe = { items: nextItems, activeId, socks: wardrobe.socks ?? backup.socks };
-    if (activeId !== null && activeId !== previousActive) {
-      const worn = activeJersey(wardrobe);
-      if (worn) {
-        try {
-          await paintJersey(worn);
-        } catch (error) {
-          const message = error instanceof Error ? error.message : String(error);
-          jerseyRecord = null;
-          wearJersey(null);
-          wardrobe = { ...wardrobe, activeId: null };
-          ui.setJersey(null);
-          ui.toast(`Le maillot restauré n’a pas pu être lu (${message}).`);
-        }
-      }
-    }
-    if (sockAdded && wardrobe.socks) {
-      sockThumbUrl = null;
+    return backup.items.length > 0 || backup.socks ? 'maillots déjà dans le dressing' : null;
+  }
+  const previousActive = wardrobe.activeId;
+  const nextItems = [...wardrobe.items, ...added];
+  const activeId =
+    previousActive ??
+    (backup.activeId !== null && nextItems.some((item) => item.id === backup.activeId)
+      ? backup.activeId
+      : null);
+  wardrobe = { items: nextItems, activeId, socks: wardrobe.socks ?? backup.socks };
+  if (activeId !== null && activeId !== previousActive) {
+    const worn = activeJersey(wardrobe);
+    if (worn) {
       try {
-        await paintSocks(wardrobe.socks);
+        await paintJersey(worn);
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
-        ui.toast(`L’image des chaussettes n’a pas pu être lue (${message}).`);
+        jerseyRecord = null;
+        wearJersey(null);
+        wardrobe = { ...wardrobe, activeId: null };
+        ui.setJersey(null);
+        ui.toast(`Le maillot restauré n’a pas pu être lu (${message}).`);
       }
     }
-    await saveWardrobe(wardrobe);
-    await refreshWardrobe();
-    const parts: string[] = [];
-    if (added.length > 0) {
-      parts.push(
-        `${added.length} maillot${added.length > 1 ? 's' : ''} ajouté${added.length > 1 ? 's' : ''}`,
+  }
+  if (sockAdded && wardrobe.socks) {
+    sockThumbUrl = null;
+    try {
+      await paintSocks(wardrobe.socks);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      ui.toast(`L’image des chaussettes n’a pas pu être lue (${message}).`);
+    }
+  }
+  await saveWardrobe(wardrobe);
+  await refreshWardrobe();
+  const parts: string[] = [];
+  if (added.length > 0) {
+    parts.push(
+      `${added.length} maillot${added.length > 1 ? 's' : ''} ajouté${added.length > 1 ? 's' : ''}`,
+    );
+  }
+  if (sockAdded) parts.push('image des chaussettes');
+  const fullNote =
+    full > 0
+      ? ` (${full} non ajouté${full > 1 ? 's' : ''} : ${MAX_JERSEYS} maillots au plus)`
+      : '';
+  return `${parts.join(', ')}${fullNote}`;
+}
+
+/** Add the GPX routes of a backup; the routes already saved stay. */
+async function applyGpxBackup(tracks: readonly SavedGpxTrack[]): Promise<string | null> {
+  if (tracks.length === 0) return null;
+  const next = [...savedGpxTracks];
+  let added = 0;
+  let full = 0;
+  for (const track of tracks) {
+    if (next.some((saved) => sameRide(saved, track))) continue;
+    if (next.length >= MAX_SAVED_TRACKS) {
+      full += 1;
+      continue;
+    }
+    next.push(track);
+    added += 1;
+  }
+  if (added === 0) {
+    if (full > 0) {
+      return `parcours GPX : liste pleine (${MAX_SAVED_TRACKS} au plus, ${full} non ajouté${full > 1 ? 's' : ''})`;
+    }
+    return 'parcours GPX déjà enregistrés';
+  }
+  savedGpxTracks = next;
+  const stored = await saveGpxTracks(savedGpxTracks);
+  ui.setSavedRoutes(savedRouteItems());
+  let note = `${added} parcours GPX ajouté${added > 1 ? 's' : ''}`;
+  if (full > 0) note += `, ${full} non ajouté${full > 1 ? 's' : ''} (${MAX_SAVED_TRACKS} au plus)`;
+  if (!stored) note += ', non gardés : stockage indisponible';
+  return note;
+}
+
+/** Apply the settings of a backup and keep them on this device; true when one was applied. */
+function applySettingsBackup(settings: BackupSettings): boolean {
+  let changed = false;
+  let saved = false;
+  const qualityId = settings.quality;
+  if (
+    typeof qualityId === 'string' &&
+    Object.prototype.hasOwnProperty.call(QUALITY_PRESETS, qualityId)
+  ) {
+    quality = QUALITY_PRESETS[qualityId as QualityPreset['id']];
+    shadowsWanted = quality.shadows;
+    autoQuality.reset();
+    ui.setQuality(quality.id);
+    changed = true;
+    saved = true;
+  }
+  if (typeof settings.shadows === 'boolean') {
+    shadowsWanted = settings.shadows;
+    ui.setShadows(shadowsWanted);
+    changed = true;
+    saved = true;
+  }
+  if (typeof settings.bocage === 'boolean') {
+    bocageEnabled = settings.bocage;
+    ui.setBocage(bocageEnabled);
+    if (!bocageEnabled) {
+      if (sceneReady) scene.clearPhotoHedges();
+      bocageAnchor.set = false;
+      ui.setBocageStatus(BOCAGE_OFF);
+    } else {
+      ui.setBocageStatus(
+        `Activé : les photos aériennes seront lues au départ d’une balade. ${BOCAGE_CREDITS}.`,
       );
     }
-    if (sockAdded) parts.push('image des chaussettes');
-    const fullNote =
-      full > 0
-        ? ` (${full} non ajouté${full > 1 ? 's' : ''} : ${MAX_JERSEYS} maillots au plus)`
-        : '';
-    ui.toast(`Dressing restauré : ${parts.join(', ')}${fullNote}.`);
+    changed = true;
+    saved = true;
+  }
+  if (saved) {
+    saveSettings();
+    applyEffectiveQuality();
+  }
+  if (typeof settings.fps === 'boolean' || typeof settings.autoQuality === 'boolean') {
+    if (typeof settings.fps === 'boolean') fpsCounterOn = settings.fps;
+    if (typeof settings.autoQuality === 'boolean') {
+      autoQualityOn = settings.autoQuality;
+      autoQuality.reset();
+    }
+    savePerfPrefs();
+    ui.setFps(fpsCounterOn);
+    ui.setAutoQuality(autoQualityOn);
+    applyEffectiveQuality();
+    ui.updateFps(fpsShown, autoQualityOn ? autoQuality.level : 0);
+    changed = true;
+  }
+  if (settings.camera) {
+    const camera = settings.camera;
+    const clampTo = (value: number, min: number, max: number): number =>
+      Math.min(max, Math.max(min, value));
+    cameraPrefs = {
+      distance: clampTo(camera.distance, 2.5, 12),
+      height: clampTo(camera.height, 0.3, 6),
+      pitch: clampTo(camera.pitch, -10, 30),
+      fov: clampTo(camera.fov, 50, 90),
+      view: camera.view === 'handlebar' ? 'handlebar' : 'chase',
+    };
+    saveCameraPrefs();
+    if (sceneReady) {
+      scene.setCameraSettings(cameraPrefs);
+      scene.setView(cameraPrefs.view);
+    }
+    ui.setCameraValues(cameraPrefs);
+    ui.setCameraView(cameraPrefs.view);
+    changed = true;
+  }
+  if (settings.environment) {
+    const env = settings.environment;
+    if (
+      Object.prototype.hasOwnProperty.call(WEATHER_LABELS, env.weather) &&
+      Object.prototype.hasOwnProperty.call(SEASON_LABELS, env.season)
+    ) {
+      const mode = env.mode === 'manual' ? 'manual' : 'live';
+      const nowHour = Math.round(deviceHour(new Date())) % 24;
+      envChoice = {
+        mode,
+        weather: env.weather as WeatherKind,
+        season: env.season as SeasonKind,
+        hour: mode === 'manual' ? Math.min(23, Math.max(0, Math.round(env.hour))) : nowHour,
+      };
+      saveEnvChoice(envChoice);
+      ui.setEnvironment(envChoice);
+      if (sceneReady) {
+        if (envChoice.mode === 'live') void applyLiveEnvironment();
+        else applyChosenEnvironment(envChoice);
+      }
+      changed = true;
+    }
+  }
+  if (typeof settings.voice === 'boolean') {
+    voiceEnabled = settings.voice;
+    saveVoice(voiceEnabled);
+    ui.setVoiceEnabled(voiceEnabled);
+    if (!voiceEnabled && 'speechSynthesis' in window) window.speechSynthesis.cancel();
+    changed = true;
+  }
+  if (typeof settings.erg === 'boolean') {
+    ergMode = settings.erg;
+    saveErgMode(ergMode);
+    if (workoutRunner) workoutRunner.erg = ergMode;
+    ui.setWorkoutErg(ergMode);
+    changed = true;
+  }
+  if (typeof settings.gpxOff === 'boolean') {
+    gpxOff = settings.gpxOff;
+    saveGpxOff();
+    changed = true;
+  }
+  return changed;
+}
+
+/** Put the rider's data of a backup file back into this browser. */
+async function importBackupFile(file: File): Promise<void> {
+  try {
+    const backup = parseBackup(await file.text());
+    const notes: string[] = [];
+    if (backup.dressing) {
+      const note = await applyDressingBackup(backup.dressing);
+      if (note) notes.push(note);
+    }
+    if (backup.rider) {
+      applyRider(backup.rider);
+      notes.push('profil du cycliste');
+    }
+    if (backup.gpx) {
+      const note = await applyGpxBackup(backup.gpx);
+      if (note) notes.push(note);
+    }
+    if (applySettingsBackup(backup.settings)) notes.push('réglages');
+    ui.setGpxAltInfo(savedGpxInfo(), canForgetGpx());
+    ui.toast(
+      notes.length > 0
+        ? `Sauvegarde restaurée : ${notes.join(', ')}.`
+        : 'Rien à restaurer dans ce fichier.',
+      5000,
+    );
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
-    ui.toast(`Restauration refusée : ${message}.`);
+    ui.toast(`Restauration refusée : ${message}.`, 5000);
   }
 }
 

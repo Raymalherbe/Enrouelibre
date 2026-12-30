@@ -262,11 +262,10 @@ function restoreImage(raw: unknown): JerseyImage | null {
   };
 }
 
-/** The whole dressing as JSON text: jerseys, framing, worn one and socks picture. */
-export function exportWardrobe(state: WardrobeState): string {
-  const backup: DressingBackup = {
-    format: BACKUP_FORMAT,
-    version: BACKUP_VERSION,
+type WardrobeBody = Omit<DressingBackup, 'format' | 'version'>;
+
+function wardrobeBody(state: WardrobeState): WardrobeBody {
+  return {
     items: state.items.map((item) => ({
       ...item,
       front: backupImage(item.front),
@@ -275,7 +274,45 @@ export function exportWardrobe(state: WardrobeState): string {
     activeId: state.activeId,
     socks: backupImage(state.socks),
   };
-  return JSON.stringify(backup);
+}
+
+function readWardrobeBody(raw: unknown): WardrobeState {
+  if (!raw || typeof raw !== 'object') {
+    throw new Error('ce fichier n’est pas un fichier de dressing');
+  }
+  const backup = raw as Partial<WardrobeBody>;
+  if (!Array.isArray(backup.items)) {
+    throw new Error('le fichier de dressing ne contient pas de maillots');
+  }
+  const items = backup.items.map((entry) => {
+    if (!entry || typeof entry !== 'object') {
+      throw new Error('maillot illisible dans le fichier');
+    }
+    const source = entry as unknown as Record<string, unknown>;
+    return { ...source, front: restoreImage(source.front), back: restoreImage(source.back) };
+  });
+  const state = normalizeWardrobe({
+    items,
+    activeId: backup.activeId,
+    socks: restoreImage(backup.socks),
+  } as unknown as Partial<WardrobeState>);
+  if (!state) throw new Error('le fichier de dressing ne contient pas de maillots');
+  return state;
+}
+
+/** The dressing inside the whole-app backup file. */
+export function wardrobeToBackup(state: WardrobeState): unknown {
+  return wardrobeBody(state);
+}
+
+/** Read the dressing section of a whole-app backup. */
+export function wardrobeFromBackup(raw: unknown): WardrobeState {
+  return readWardrobeBody(raw);
+}
+
+/** The whole dressing as JSON text: jerseys, framing, worn one and socks picture. */
+export function exportWardrobe(state: WardrobeState): string {
+  return JSON.stringify({ format: BACKUP_FORMAT, version: BACKUP_VERSION, ...wardrobeBody(state) });
 }
 
 /** Read a dressing backup back; a foreign or damaged file throws a French message. */
@@ -296,23 +333,7 @@ export function parseWardrobeBackup(text: string): WardrobeState {
   if (backup.version !== BACKUP_VERSION) {
     throw new Error('ce fichier de dressing n’est pas à la bonne version');
   }
-  if (!Array.isArray(backup.items)) {
-    throw new Error('le fichier de dressing ne contient pas de maillots');
-  }
-  const items = backup.items.map((entry) => {
-    if (!entry || typeof entry !== 'object') {
-      throw new Error('maillot illisible dans le fichier');
-    }
-    const source = entry as unknown as Record<string, unknown>;
-    return { ...source, front: restoreImage(source.front), back: restoreImage(source.back) };
-  });
-  const state = normalizeWardrobe({
-    items,
-    activeId: backup.activeId,
-    socks: restoreImage(backup.socks),
-  } as unknown as Partial<WardrobeState>);
-  if (!state) throw new Error('le fichier de dressing ne contient pas de maillots');
-  return state;
+  return readWardrobeBody(raw);
 }
 
 /** The kit worn, if the wardrobe still holds it. */

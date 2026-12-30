@@ -49,7 +49,7 @@ function validTrack(value: unknown): value is SavedGpxTrack {
 }
 
 /** Keep only the readable tracks, thin the longest, keep the newest. */
-function normalize(value: unknown): SavedGpxTrack[] {
+export function normalizeGpxTracks(value: unknown): SavedGpxTrack[] {
   if (!Array.isArray(value)) return [];
   return value
     .filter(validTrack)
@@ -67,7 +67,7 @@ async function readDb(): Promise<SavedGpxTrack[] | null> {
     const db = await openModelDb();
     return await new Promise<SavedGpxTrack[] | null>((resolve) => {
       const request = db.transaction(GPX_STORE, 'readonly').objectStore(GPX_STORE).get(KEY);
-      request.onsuccess = () => resolve(normalize(request.result ?? []));
+      request.onsuccess = () => resolve(normalizeGpxTracks(request.result ?? []));
       request.onerror = () => resolve(null);
     });
   } catch {
@@ -97,7 +97,7 @@ function readLegacy(): SavedGpxTrack[] {
     if (typeof localStorage === 'undefined') return [];
     const raw = localStorage.getItem(LEGACY_KEY);
     if (!raw) return [];
-    return normalize(JSON.parse(raw));
+    return normalizeGpxTracks(JSON.parse(raw));
   } catch {
     return [];
   }
