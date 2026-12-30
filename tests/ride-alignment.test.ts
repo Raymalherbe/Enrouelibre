@@ -534,6 +534,165 @@ function runGuidedJunctionCheck(): void {
 }
 
 /**
+ * A guided (GPX / itinerary) right turn must stay smooth: the bike used to
+ * shoot forward mid-corner — up to 57 km/h for a 24 km/h cruise — then fall
+ * back, a lurch at every junction. The sweep now keeps the ground speed and
+ * turns in progressively from the approach.
+ */
+function runGuidedCornerCheck(): void {
+  const graph = RoadGraph.build(
+    ways([
+      { id: 220, pts: [[-120, 0], [0, 0], [120, 0]], tags: { highway: 'tertiary' } },
+      { id: 221, pts: [[0, -80], [0, 0], [0, 80]], tags: { highway: 'tertiary' } },
+    ]),
+    PROJ,
+  );
+  const hf = new HeightField(
+    { sample: () => GROUND } as unknown as ConstructorParameters<typeof HeightField>[0],
+    PROJ,
+  );
+  const physics = new RidePhysics();
+  physics.running = true;
+  physics.targetMode = true;
+  physics.targetSpeedKmh = 24;
+  physics.speed = 6;
+  let takenAt = -1;
+  let frame = 0;
+  let maxSpeed = 0;
+  let minSpeed = Infinity;
+  let maxAccel = 0;
+  let maxYaw = 0;
+  const ride = new RideController(graph, hf, physics, {
+    onIntersection: (options) => {
+      if (takenAt >= 0) return;
+      const index = options.findIndex((option) => option.delta > 30 && option.delta < 150);
+      if (index < 0) throw new Error('virage guidé : la branche à droite n’est pas offerte');
+      ride.take(index);
+      takenAt = frame;
+    },
+    onIntersectionCleared: () => {},
+    onRoadChanged: () => {},
+  });
+  const near = graph.nearest({ x: -100, z: 0 });
+  if (!near) throw new Error('virage guidé : aucune route au départ');
+  const dir: 1 | -1 = Math.abs(angleDiffDeg(near.pose.bearing, 90)) < 90 ? 1 : -1;
+  ride.startAt(near.edgeId, near.s, dir);
+  ride.setGuided(true);
+
+  const window = Math.round(3.2 / DT);
+  let previous = ride.position;
+  let previousSpeed = 0;
+  let previousBearing = ride.bearing;
+  let endZ = 0;
+  for (let i = 0; i < Math.round(45 / DT); i++) {
+    frame = i;
+    physics.update(DT, 0, GROUND);
+    const pose = ride.update(DT);
+    const step = Math.hypot(pose.x - previous.x, pose.z - previous.z);
+    const speed = step / DT;
+    if (takenAt >= 0) {
+      const since = i - takenAt;
+      if (since < window) {
+        maxSpeed = Math.max(maxSpeed, speed);
+        minSpeed = Math.min(minSpeed, speed);
+        if (previousSpeed > 0) {
+          maxAccel = Math.max(maxAccel, Math.abs(speed - previousSpeed) / DT);
+        }
+        previousSpeed = speed;
+        maxYaw = Math.max(
+          maxYaw,
+          Math.abs(angleDiffDeg(pose.bearing, previousBearing)) / DT,
+        );
+      }
+      endZ = pose.z;
+      if (since > window && pose.z > 20) break;
+    }
+    previous = { x: pose.x, z: pose.z };
+    previousBearing = pose.bearing;
+  }
+  if (takenAt < 0) throw new Error('virage guidé : le virage à droite n’a jamais été pris');
+  if (endZ < 20) {
+    throw new Error(`virage guidé : la branche à droite n’est pas suivie (z=${endZ.toFixed(1)} m)`);
+  }
+  const cruise = physics.targetSpeedKmh / 3.6;
+  if (minSpeed < cruise * 0.8) {
+    throw new Error(
+      `virage guidé : ralenti à ${(minSpeed * 3.6).toFixed(1)} km/h dans le virage`,
+    );
+  }
+  if (maxSpeed > cruise * 1.08) {
+    throw new Error(
+      `virage guidé : pointe à ${(maxSpeed * 3.6).toFixed(1)} km/h pour 24 km/h de croisière`,
+    );
+  }
+  if (maxAccel > 12) {
+    throw new Error(`virage guidé : à-coup de ${maxAccel.toFixed(1)} m/s² dans le virage`);
+  }
+  if (maxYaw > 150) {
+    throw new Error(`virage guidé : braquage brusque à ${maxYaw.toFixed(0)}°/s`);
+  }
+  console.log(
+    `virage guidé : OK (${(minSpeed * 3.6).toFixed(0)}–${(maxSpeed * 3.6).toFixed(0)} km/h, ` +
+      `${maxAccel.toFixed(1)} m/s², ${maxYaw.toFixed(0)}°/s de rotation au plus)`,
+  );
+}
+
+/**
+ * At a dead end the bike turns round and rides back the way it came. It used
+ * to jump to the other end of the road when it turned (a teleport across the
+ * whole edge) instead of turning around where it stood.
+ */
+function runDeadEndCheck(): void {
+  const graph = RoadGraph.build(
+    ways([{ id: 230, pts: [[0, 0], [0, 60]], tags: { highway: 'residential' } }]),
+    PROJ,
+  );
+  const hf = new HeightField(
+    { sample: () => GROUND } as unknown as ConstructorParameters<typeof HeightField>[0],
+    PROJ,
+  );
+  const physics = new RidePhysics();
+  physics.running = true;
+  physics.targetMode = true;
+  physics.targetSpeedKmh = 24;
+  physics.speed = 6;
+  const ride = new RideController(graph, hf, physics, {
+    onIntersection: () => {},
+    onIntersectionCleared: () => {},
+    onRoadChanged: () => {},
+  });
+  const near = graph.nearest({ x: 0, z: 5 });
+  if (!near) throw new Error('impasse : aucune route au départ');
+  const dir: 1 | -1 = Math.abs(angleDiffDeg(near.pose.bearing, 180)) < 90 ? 1 : -1;
+  ride.startAt(near.edgeId, near.s, dir);
+
+  let previous = ride.position;
+  let maxStep = 0;
+  let turned = false;
+  let backAt = Infinity;
+  const startBearing = ride.bearing;
+  for (let i = 0; i < Math.round(16 / DT); i++) {
+    physics.update(DT, 0, GROUND);
+    const pose = ride.update(DT);
+    const step = Math.hypot(pose.x - previous.x, pose.z - previous.z);
+    if (i > 2) maxStep = Math.max(maxStep, step);
+    if (!turned && Math.abs(angleDiffDeg(pose.bearing, startBearing)) > 150) turned = true;
+    if (turned) backAt = Math.min(backAt, Math.hypot(pose.x, pose.z - 60) < 10 ? Infinity : pose.z);
+    previous = { x: pose.x, z: pose.z };
+  }
+  if (!turned) throw new Error('impasse : le vélo ne fait pas demi-tour au bout de la route');
+  if (maxStep > 0.3) {
+    throw new Error(`impasse : saut de ${maxStep.toFixed(2)} m en une image au demi-tour`);
+  }
+  if (backAt > 35) {
+    throw new Error(`impasse : le vélo ne revient pas par où il est venu (z=${backAt.toFixed(1)} m)`);
+  }
+  console.log(
+    `impasse : OK (demi-tour sur place, pas de plus de ${maxStep.toFixed(2)} m par image, retour à z=${backAt.toFixed(1)} m)`,
+  );
+}
+
+/**
  * The 3D direction signs must stand well before the junction. They used to be
  * raised with the choice window, about 5 m from the node: too late to be read.
  */
@@ -1951,6 +2110,8 @@ await runBocageChecks();
 runLockedDirectionCheck();
 runApexCheck();
 runGuidedJunctionCheck();
+runGuidedCornerCheck();
+runDeadEndCheck();
 runResumeCheck();
 runSignDistanceCheck();
 runSignChoiceCheck();

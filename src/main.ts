@@ -154,7 +154,14 @@ if (!canvas) throw new Error('#gl canvas manquant');
 const glCanvas: HTMLCanvasElement = canvas;
 
 const quality0 = QUALITY_PRESETS.medium;
-const scene = new Scene3D(canvas, quality0);
+/**
+ * The 3D view. Created by `initScene()` at boot rather than at import: if the
+ * phone's graphics are momentarily unavailable, the start screen must still
+ * come up and be able to try again.
+ */
+let scene!: Scene3D;
+/** True once the 3D view exists: the ride loop and the ride start need it. */
+let sceneReady = false;
 const physics = new RidePhysics();
 const elevation = new ElevationService(DEM_ZOOM);
 const tileLoader = new TileWorldLoader();
@@ -252,7 +259,8 @@ interface CameraPrefs {
   view: CameraView;
 }
 /** The camera in use: the scene's defaults, then what the rider saved. */
-let cameraPrefs: CameraPrefs = { ...scene.settings, view: scene.currentView };
+const CAMERA_DEFAULTS: CameraPrefs = { distance: 5.5, height: 1.6, pitch: 8, fov: 68, view: 'chase' };
+let cameraPrefs: CameraPrefs = { ...CAMERA_DEFAULTS };
 
 function readCameraPrefs(): CameraPrefs | null {
   try {
@@ -286,14 +294,14 @@ function saveCameraPrefs(): void {
 /** A camera slider: the scene takes it, and the next ride remembers it. */
 function useCamera(settings: Partial<CameraSettings>): void {
   cameraPrefs = { ...cameraPrefs, ...settings };
-  scene.setCameraSettings(settings);
+  if (sceneReady) scene.setCameraSettings(settings);
   saveCameraPrefs();
 }
 
 /** Chase camera or handlebar view, kept for the next ride too. */
 function useCameraView(view: CameraView): void {
   cameraPrefs = { ...cameraPrefs, view };
-  scene.setView(view);
+  if (sceneReady) scene.setView(view);
   saveCameraPrefs();
 }
 
@@ -498,6 +506,64 @@ function registerOfflineShell(): void {
   void navigator.serviceWorker.register(`${base}sw.js`, { scope: base }).catch(() => {
     /* service worker refusé (navigation privée) : l'app marche sans */
   });
+}
+
+let sceneRetryTimer = 0;
+let sceneRetries = 0;
+const SCENE_UNAVAILABLE =
+  "L'affichage 3D n'a pas pu démarrer : le téléphone refuse le graphisme pour l'instant. " +
+  'Ferme les autres applications, puis touche « Réessayer le chargement ».';
+
+/**
+ * Create the 3D view and everything that hangs on it. A phone that just lost
+ * its graphics can refuse a WebGL context for a moment: the failure is
+ * returned instead of thrown, so the start screen stays usable and the view
+ * can be tried again without reloading the page.
+ */
+function initScene(): boolean {
+  if (sceneReady) return true;
+  try {
+    scene = new Scene3D(glCanvas, effectiveQuality());
+  } catch {
+    return false;
+  }
+  sceneReady = true;
+  scene.setCameraSettings(cameraPrefs);
+  scene.setView(cameraPrefs.view);
+  ui.setCameraValues(cameraPrefs);
+  ui.setCameraView(cameraPrefs.view);
+  // A pinch that reaches the other view updates the settings and says so.
+  scene.onViewChange = (view) => {
+    useCameraView(view);
+    ui.setCameraView(view);
+    ui.toast(view === 'handlebar' ? 'Vue guidon' : 'Vue poursuite', 1400);
+  };
+  // Two fingers sliding up or down set the camera height, like the slider.
+  scene.onCameraChange = (settings) => {
+    useCamera({ height: settings.height });
+    ui.setCameraValues(cameraPrefs);
+  };
+  applyEffectiveQuality();
+  watchGraphics(glCanvas);
+  if (envChoice.mode === 'live') void applyLiveEnvironment();
+  else applyChosenEnvironment(envChoice);
+  void restoreHelmet();
+  void restoreGlasses();
+  void restoreJersey();
+  return true;
+}
+
+/** Try the 3D view again on its own while the phone recovers. */
+function scheduleSceneRetry(): void {
+  if (sceneRetryTimer !== 0) return;
+  sceneRetryTimer = window.setTimeout(() => {
+    sceneRetryTimer = 0;
+    if (initScene()) {
+      ui.setStartError(null);
+      return;
+    }
+    if (++sceneRetries < 20) scheduleSceneRetry();
+  }, 1500);
 }
 
 async function boot(): Promise<void> {
@@ -718,7 +784,6 @@ async function boot(): Promise<void> {
   // Quality, shadows and bocage chosen last time come back too.
   ui.setQuality(quality.id);
   ui.setShadows(shadowsWanted);
-  applyEffectiveQuality();
   ui.setBocage(bocageEnabled);
   ui.setBocageStatus(
     bocageEnabled
@@ -727,58 +792,45 @@ async function boot(): Promise<void> {
   );
   // The camera chosen last time comes back: numbers, and the handlebar view.
   cameraPrefs = readCameraPrefs() ?? cameraPrefs;
-  scene.setCameraSettings(cameraPrefs);
-  scene.setView(cameraPrefs.view);
   ui.setCameraValues(cameraPrefs);
   ui.setCameraView(cameraPrefs.view);
-  // A pinch that reaches the other view updates the settings and says so.
-  scene.onViewChange = (view) => {
-    useCameraView(view);
-    ui.setCameraView(view);
-    ui.toast(view === 'handlebar' ? 'Vue guidon' : 'Vue poursuite', 1400);
-  };
-  // Two fingers sliding up or down set the camera height, like the slider.
-  scene.onCameraChange = (settings) => {
-    useCamera({ height: settings.height });
-    ui.setCameraValues(cameraPrefs);
-  };
   ui.setEnvironment(envChoice);
-  if (envChoice.mode === 'live') void applyLiveEnvironment();
-  else applyChosenEnvironment(envChoice);
-  void restoreHelmet();
-  void restoreGlasses();
-  void restoreJersey();
 
-  // A lost WebGL context leaves a blank canvas: watch the 3D view and every
-  // map, so the page reloads by itself instead of staying white.
-  watchGraphics(glCanvas);
-  document.addEventListener('visibilitychange', () => {
-    // Some phones take the GPU away while the app is in the background without
-    // telling the page: check again when the rider comes back.
-    if (document.visibilityState === 'visible' && scene.renderer.getContext().isContextLost()) {
-      loseGraphics(glCanvas);
-    }
-  });
-
-  pickerMap = new MapView(document.getElementById('pick-map')!, {
-    lon: DEFAULT_START.lon,
-    lat: DEFAULT_START.lat,
-    zoom: 13,
-    onClick: (lon, lat) => {
-      const label = `${lat.toFixed(5)}, ${lon.toFixed(5)}`;
-      if (ui.pickTarget === 'destination') setDestination(lon, lat, label);
-      else pickPlace(lon, lat, label);
-    },
-  });
-  watchGraphics(pickerMap.map.getCanvas());
-
-  pickerMap.onReady(() => {
+  // The 3D view: when the phone refuses graphics for a moment (for example
+  // just after a context loss), the start screen stays alive and offers to try
+  // again instead of dying on a white page with dead buttons.
+  if (!initScene()) {
     ui.setStartBusy(null);
-    pickPlace(DEFAULT_START.lon, DEFAULT_START.lat, DEFAULT_START.label);
-  });
+    ui.setStartError(SCENE_UNAVAILABLE);
+    scheduleSceneRetry();
+  }
+
+  let pickerReady = false;
+  try {
+    pickerMap = new MapView(document.getElementById('pick-map')!, {
+      lon: DEFAULT_START.lon,
+      lat: DEFAULT_START.lat,
+      zoom: 13,
+      onClick: (lon, lat) => {
+        const label = `${lat.toFixed(5)}, ${lon.toFixed(5)}`;
+        if (ui.pickTarget === 'destination') setDestination(lon, lat, label);
+        else pickPlace(lon, lat, label);
+      },
+    });
+    watchGraphics(pickerMap.map.getCanvas());
+    pickerMap.onReady(() => {
+      pickerReady = true;
+      ui.setStartBusy(null);
+      pickPlace(DEFAULT_START.lon, DEFAULT_START.lat, DEFAULT_START.label);
+    });
+  } catch {
+    // No picker map (graphics refused): the start screen still works from the
+    // default place, and the start button comes alive with the fallback below.
+    pickerMap = null;
+  }
   // Offline, the basemap tiles cannot load: the start screen must still work.
   window.setTimeout(() => {
-    if (!pickerMap || pickerMap.isReady) return;
+    if (pickerReady) return;
     ui.setStartBusy(null);
     if (pickerMarkerLon === null) {
       pickPlace(DEFAULT_START.lon, DEFAULT_START.lat, DEFAULT_START.label);
@@ -786,18 +838,24 @@ async function boot(): Promise<void> {
   }, 4000);
 
   window.addEventListener('resize', () => {
-    scene.resize();
+    if (sceneReady) scene.resize();
     hudMap?.resize();
     pickerMap?.resize();
     riderPreview?.resize();
   });
   window.addEventListener('orientationchange', () => {
     window.setTimeout(() => {
-      scene.resize();
+      if (sceneReady) scene.resize();
       hudMap?.resize();
       pickerMap?.resize();
       riderPreview?.resize();
     }, 220);
+  });
+
+  document.addEventListener('visibilitychange', () => {
+    // Some phones take the GPU away while the app is in the background without
+    // telling the page: check again when the rider comes back.
+    if (document.visibilityState === 'visible') recoverLostGraphics();
   });
 
   // Le braquet se change aussi au clavier sur ordinateur ; les champs de
@@ -1065,6 +1123,15 @@ async function startRide(
   restore: SavedRide | null = null,
 ): Promise<void> {
   if (loading) return;
+  // The 3D view must exist: after a graphics loss it is tried again here
+  // instead of failing into a blank page.
+  if (!sceneReady && !initScene()) {
+    ui.setStartBusy(null);
+    ui.setStartError(SCENE_UNAVAILABLE);
+    ui.toast('Affichage 3D indisponible pour le moment. Réessaie dans un instant.', 4000);
+    scheduleSceneRetry();
+    return;
+  }
   loading = true;
   lastStartAttempt = { center, radius, inverted, restore };
   // Each ride starts on the quality the rider chose; the automatic reduction
@@ -1282,6 +1349,15 @@ async function startRide(
 
 /** « Réessayer le chargement »: the same start request runs again. */
 function retryStart(): void {
+  if (!sceneReady) {
+    if (!initScene()) {
+      ui.setStartError(SCENE_UNAVAILABLE);
+      scheduleSceneRetry();
+      return;
+    }
+    ui.setStartError(null);
+    ui.setStartBusy(null);
+  }
   const attempt = lastStartAttempt;
   if (!attempt || loading) return;
   void startRide(attempt.center, attempt.radius, attempt.inverted, attempt.restore);
@@ -1528,12 +1604,18 @@ function showSigns(options: DirectionOption[]): void {
 function setupHudMap(center: { lon: number; lat: number }): void {
   if (!graph || !proj) return;
   if (!hudMap) {
-    hudMap = new MapView(document.getElementById('map')!, {
-      lon: center.lon,
-      lat: center.lat,
-      zoom: 15,
-    });
-    watchGraphics(hudMap.map.getCanvas());
+    try {
+      hudMap = new MapView(document.getElementById('map')!, {
+        lon: center.lon,
+        lat: center.lat,
+        zoom: 15,
+      });
+      watchGraphics(hudMap.map.getCanvas());
+    } catch {
+      // No map panel (graphics refused): the ride itself still works without it.
+      hudMap = null;
+      return;
+    }
   }
   hudMap.setRoads(graph, proj);
   hudMap.setTrack(rideTrack.pairs());
@@ -1562,6 +1644,9 @@ function loop(): void {
   const frameNow = performance.now();
   const frameMs = frameNow - lastFrameAt;
   lastFrameAt = frameNow;
+  // No 3D view yet, or its graphics context is lost: freeze the ride where it
+  // is (and keep it saved) until the view is back, instead of riding blind.
+  if (!sceneReady || scene.renderer.getContext().isContextLost()) return;
   const dt = Math.min(scene.tick(), 0.08);
 
   // Automatic quality: only real riding frames count, not the loading stalls
@@ -1948,7 +2033,7 @@ async function setBocage(on: boolean): Promise<void> {
   ui.setBocage(on);
   saveSettings();
   if (!on) {
-    scene.clearPhotoHedges();
+    if (sceneReady) scene.clearPhotoHedges();
     bocageAnchor.set = false;
     ui.setBocageStatus(BOCAGE_OFF);
     ui.toast('Bocage photo désactivé');
@@ -2167,6 +2252,7 @@ function effectiveQuality(): QualityPreset {
 }
 
 function applyEffectiveQuality(): void {
+  if (!sceneReady) return;
   scene.setQuality(effectiveQuality());
 }
 
@@ -2196,7 +2282,7 @@ function setRouteCols(cols: ColInfo[] | null): void {
   colsToken++;
   routeCols = cols;
   nearbyCols = cols ?? [];
-  scene.setCols(cols ?? []);
+  if (sceneReady) scene.setCols(cols ?? []);
   lastClimbCheck = 0;
   if (!cols) ui.showClimb(null);
 }
@@ -2635,7 +2721,14 @@ function showRiderPreview(): void {
   }
   const canvas = document.getElementById('rider-preview') as HTMLCanvasElement | null;
   if (!canvas) return;
-  riderPreview = new RiderPreview(canvas, riderProfile);
+  try {
+    riderPreview = new RiderPreview(canvas, riderProfile);
+  } catch {
+    // Graphics refused for now: the tab still works, the preview comes back
+    // when the tab is opened again.
+    riderPreview = null;
+    return;
+  }
   watchGraphics(canvas);
   riderPreview.setHelmet(helmetModel);
   riderPreview.setGlasses(glassesModel);
@@ -2647,7 +2740,7 @@ function showRiderPreview(): void {
 function wearHelmet(model: Object3D | null): void {
   helmetModel = model;
   riderPreview?.setHelmet(model);
-  scene.setRiderHelmet(model);
+  if (sceneReady) scene.setRiderHelmet(model);
 }
 
 /** Read the helmet kept on the phone, at boot. */
@@ -2711,7 +2804,7 @@ async function removeHelmet(): Promise<void> {
 function wearGlasses(model: Object3D | null): void {
   glassesModel = model;
   riderPreview?.setGlasses(model);
-  scene.setRiderGlasses(model);
+  if (sceneReady) scene.setRiderGlasses(model);
   // Importing a pair while the switch is off would show nothing: put them on.
   if (model && !riderProfile.glasses) applyRider({ ...riderProfile, glasses: true });
 }
@@ -2834,7 +2927,7 @@ function wearJersey(texture: Texture | null): void {
   const previous = jerseyMap;
   jerseyMap = texture;
   riderPreview?.setJersey(texture);
-  scene.setRiderJersey(texture);
+  if (sceneReady) scene.setRiderJersey(texture);
   if (previous && previous !== texture) previous.dispose();
 }
 
@@ -2901,7 +2994,7 @@ function wearSocks(texture: Texture | null): void {
   const previous = sockMap;
   sockMap = texture;
   riderPreview?.setSocks(texture);
-  scene.setRiderSocks(texture);
+  if (sceneReady) scene.setRiderSocks(texture);
   if (previous && previous !== texture) previous.dispose();
 }
 
@@ -3275,37 +3368,88 @@ function persistRideNow(): void {
 // Graphics loss
 // ---------------------------------------------------------------------------
 
-const lostGraphics = new Set<HTMLCanvasElement>();
-let graphicsReload = 0;
+/** Every canvas whose graphics context we watch (3D view, maps, preview). */
+const watchedGraphics = new Set<HTMLCanvasElement>();
+/** Lost canvases, each with the timer asking the browser for its context back. */
+const lostGraphics = new Map<HTMLCanvasElement, number>();
 
 /**
- * A lost WebGL context leaves a blank canvas: the 3D view and the maps stay
- * white, even when the browser never gives the context back. The ride is saved
- * right away, then the page reloads on its own if nothing comes back in time.
+ * Ask the browser to hand a canvas its lost WebGL context back. Three.js and
+ * MapLibre rebuild their own GPU resources when the context returns.
+ */
+function restoreGraphicsContext(canvas: HTMLCanvasElement): boolean {
+  try {
+    const gl = canvas.getContext('webgl2') ?? canvas.getContext('webgl');
+    const ext = gl?.getExtension('WEBGL_lose_context');
+    if (!ext) return false;
+    ext.restoreContext();
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * The phone took the graphics context away (background, GPU reset). The ride is
+ * saved at once, then the context is asked back: three.js and the maps rebuild
+ * their GPU resources when it returns and the ride goes on where it was. The
+ * page is never reloaded by itself: a phone that refuses a new context right
+ * after the cut used to open a white start screen with dead buttons.
  */
 function loseGraphics(canvas: HTMLCanvasElement): void {
   // A map being closed loses its context on purpose.
   if (!canvas.isConnected || lostGraphics.has(canvas)) return;
-  lostGraphics.add(canvas);
   persistRideNow();
-  if (graphicsReload !== 0) return;
-  ui.toast('Affichage interrompu par le téléphone. Rechargement automatique…', 10000);
-  graphicsReload = window.setTimeout(() => {
-    graphicsReload = 0;
-    window.location.reload();
-  }, 4000);
+  freewheel.silence();
+  if (lostGraphics.size === 0) {
+    ui.toast('Affichage interrompu par le téléphone. Reprise en cours…', 6000);
+  }
+  // The browser normally restores a context on its own when the GPU is back;
+  // asking directly gives it a nudge. Stop asking once the context returns.
+  const stop = (): void => {
+    window.clearInterval(ask);
+    lostGraphics.delete(canvas);
+  };
+  const ask = window.setInterval(() => {
+    if (!lostGraphics.has(canvas)) {
+      window.clearInterval(ask);
+      return;
+    }
+    // A closed map (or preview) will not come back: stop asking for it.
+    if (!canvas.isConnected) {
+      stop();
+      return;
+    }
+    restoreGraphicsContext(canvas);
+  }, 1500);
+  lostGraphics.set(canvas, ask);
+  restoreGraphicsContext(canvas);
 }
 
-/** Follow a canvas: a lost context starts the recovery, a restored one cancels it. */
+/** Check the watched canvases when the rider comes back to the app. */
+function recoverLostGraphics(): void {
+  for (const canvas of watchedGraphics) {
+    if (!canvas.isConnected || lostGraphics.has(canvas)) continue;
+    try {
+      const gl = canvas.getContext('webgl2') ?? canvas.getContext('webgl');
+      if (gl?.isContextLost()) loseGraphics(canvas);
+    } catch {
+      // The canvas is being rebuilt: nothing to recover here.
+    }
+  }
+}
+
+/** Follow a canvas: a lost context starts the recovery, a restored one ends it. */
 function watchGraphics(canvas: HTMLCanvasElement | null): void {
   if (!canvas) return;
+  watchedGraphics.add(canvas);
   canvas.addEventListener('webglcontextlost', () => loseGraphics(canvas));
   canvas.addEventListener('webglcontextrestored', () => {
-    if (!lostGraphics.delete(canvas)) return;
-    if (lostGraphics.size > 0 || graphicsReload === 0) return;
-    window.clearTimeout(graphicsReload);
-    graphicsReload = 0;
-    ui.toast('Affichage rétabli.');
+    const timer = lostGraphics.get(canvas);
+    if (timer === undefined) return;
+    window.clearInterval(timer);
+    lostGraphics.delete(canvas);
+    if (lostGraphics.size === 0) ui.toast('Affichage rétabli.');
   });
 }
 
@@ -3377,14 +3521,19 @@ function showSummaryMap(points: readonly TrackPoint[]): void {
   const pairs = points.map((point): [number, number] => [point.lon, point.lat]);
   // The sheet is open by now: the map needs its size to frame the track.
   window.setTimeout(() => {
-    summaryMap = new MapView(container, {
-      lon: first?.lon ?? DEFAULT_START.lon,
-      lat: first?.lat ?? DEFAULT_START.lat,
-      zoom: 15,
-    });
-    watchGraphics(summaryMap.map.getCanvas());
-    summaryMap.showRoute(pairs, true);
-    summaryMap.resize();
+    try {
+      summaryMap = new MapView(container, {
+        lon: first?.lon ?? DEFAULT_START.lon,
+        lat: first?.lat ?? DEFAULT_START.lat,
+        zoom: 15,
+      });
+      watchGraphics(summaryMap.map.getCanvas());
+      summaryMap.showRoute(pairs, true);
+      summaryMap.resize();
+    } catch {
+      // No map on the summary (graphics refused): the figures still show.
+      summaryMap = null;
+    }
   }, 90);
 }
 
@@ -3782,6 +3931,7 @@ function envAnchor(): { lat: number; lon: number } {
 }
 
 function applyChosenEnvironment(env: EnvChoice): void {
+  if (!sceneReady) return;
   const anchor = envAnchor();
   const now = new Date();
   // Live weather keeps the place's own season and the device's hour: the
@@ -3815,6 +3965,7 @@ async function applyLiveEnvironment(): Promise<void> {
       liveWeather = null;
     }
   }
+  if (!sceneReady) return;
   const choice: EnvChoice = {
     mode: 'live',
     weather: liveWeather?.weather ?? 'clear',
@@ -3928,6 +4079,7 @@ function bindSignTaps(): void {
     down = false;
     if (performance.now() - downAt > 1200) return;
     if (Math.hypot(event.clientX - downX, event.clientY - downY) > 16) return;
+    if (!sceneReady) return;
     const index = scene.pickSign(event.clientX, event.clientY);
     if (index !== null) chooseSign(index);
   });
@@ -4048,4 +4200,31 @@ function announceIntersection(options: DirectionOption[]): void {
   speak(`Intersection. ${label}, sur ${first.name}.`);
 }
 
-void boot();
+/** Last resort when the app could not even start: explain, and offer a reload. */
+function showBootFailure(message: string): void {
+  const box = document.createElement('div');
+  box.setAttribute('role', 'alert');
+  box.style.cssText =
+    'position:fixed;inset:0;z-index:9999;display:flex;flex-direction:column;align-items:center;' +
+    'justify-content:center;gap:14px;padding:28px;text-align:center;background:#0b0f14;' +
+    'color:#eaf2f7;font:15px/1.45 system-ui,sans-serif;';
+  const title = document.createElement('strong');
+  title.textContent = "L'application n'a pas pu démarrer.";
+  title.style.fontSize = '18px';
+  const detail = document.createElement('p');
+  detail.textContent = `${message} La balade en cours est gardée : recharge pour la reprendre.`;
+  detail.style.maxWidth = '30em';
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.textContent = 'Recharger';
+  button.style.cssText =
+    'padding:12px 22px;border:0;border-radius:12px;font:inherit;font-weight:700;' +
+    'background:#b6f24a;color:#0b0f14;';
+  button.addEventListener('click', () => window.location.reload());
+  box.append(title, detail, button);
+  document.body.append(box);
+}
+
+void boot().catch((error: unknown) => {
+  showBootFailure(error instanceof Error ? error.message : String(error));
+});
