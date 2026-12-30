@@ -38,6 +38,12 @@ interface Transition {
   /** Control point of the quadratic sweep: the junction, moved to the inside. */
   cx: number;
   cz: number;
+  /** Old heading and ground speed, used by the guided sweep. */
+  ux: number;
+  uz: number;
+  speed: number;
+  /** Guided rides keep their speed through the corner (no easing stop). */
+  linear: boolean;
   t: number;
   duration: number;
 }
@@ -84,8 +90,11 @@ const JUNCTION_WINDOW = JUNCTION_WALK_SPEED * AUTO_CONTINUE_SECONDS; // ≈ 5.4 
  * at walking pace. It keeps this share of its cruise speed at the junction,
  * and a sharp turn slows it a little more.
  */
-const GUIDED_JUNCTION_FACTOR = 0.7;
-const GUIDED_TURN_SLOW = 0.25;
+const GUIDED_JUNCTION_FACTOR = 0.9;
+const GUIDED_TURN_SLOW = 0.08;
+/** A guided ride only eases off this close to the junction, then holds its floor. */
+const GUIDED_APPROACH = 14; // m
+const GUIDED_APPROACH_END = 6; // m
 
 /**
  * Lean: a bicycle banks by atan(v·ω/g), so a gentle bend leans a few degrees
@@ -359,14 +368,27 @@ export class RideController {
     if (this.transition) {
       const tr = this.transition;
       tr.t = Math.min(1, tr.t + dt / tr.duration);
-      const u = easeInOut(tr.t);
-      // Quadratic sweep from the road being left to the one being taken,
-      // through a control point at the junction shifted to the inside of the
-      // turn. The old cubic went past the junction and swung back from the
-      // outside: a right turn overshot across the road before turning.
-      const w = 1 - u;
-      x = w * w * tr.fromX + 2 * w * u * tr.cx + u * u * logical.x;
-      z = w * w * tr.fromZ + 2 * w * u * tr.cz + u * u * logical.z;
+      if (tr.linear) {
+        // Guided ride: keep the bike moving at speed through the corner.
+        // Continue along the old road while blending smoothly onto the new
+        // one, so the speed never drops to zero at either end of the sweep.
+        const v = tr.t;
+        const k = v * v * (3 - 2 * v);
+        const along = tr.speed * v * tr.duration;
+        const ox = tr.fromX + tr.ux * along;
+        const oz = tr.fromZ + tr.uz * along;
+        x = ox + (logical.x - ox) * k;
+        z = oz + (logical.z - oz) * k;
+      } else {
+        const u = easeInOut(tr.t);
+        // Quadratic sweep from the road being left to the one being taken,
+        // through a control point at the junction shifted to the inside of the
+        // turn. The old cubic went past the junction and swung back from the
+        // outside: a right turn overshot across the road before turning.
+        const w = 1 - u;
+        x = w * w * tr.fromX + 2 * w * u * tr.cx + u * u * logical.x;
+        z = w * w * tr.fromZ + 2 * w * u * tr.cz + u * u * logical.z;
+      }
       if (tr.t >= 1) this.transition = null;
     }
 
@@ -531,13 +553,27 @@ export class RideController {
       this.travelSpeed *= 1 - slow;
     }
 
+    // A guided ride sweeps across the corner at its own speed: the old road
+    // is followed for the time it takes to clear the junction, then the bike
+    // is blended onto the new one. Free rides keep the short eased curve.
+    const guidedSweep = this.guided && !this.autoSide;
+    const nextPose = this.graph.pose(this.edge, this.s, this.dir);
+    const chord = Math.hypot(nextPose.x - fromX, nextPose.z - fromZ);
+    const duration = guidedSweep
+      ? clamp(chord / Math.max(1.5, this.travelSpeed), 0.4, 1.6)
+      : 0.45 + 0.5 * sharp;
+
     this.transition = {
       fromX,
       fromZ,
       cx,
       cz,
+      ux: u0x,
+      uz: u0z,
+      speed: this.travelSpeed,
+      linear: guidedSweep,
       t: 0,
-      duration: 0.45 + 0.5 * sharp,
+      duration,
     };
 
     this.junctionOptions = null;
@@ -589,12 +625,11 @@ export class RideController {
 
     // Ease off over the approach, then hold walking pace through the junction.
     // A guided ride (GPX track or itinerary) takes the junction along the
-    // route, so it only slows to a share of its cruise speed instead.
-    const t = clamp(
-      (remaining - JUNCTION_APPROACH_END) / (JUNCTION_APPROACH - JUNCTION_APPROACH_END),
-      0,
-      1,
-    );
+    // route: it eases off only over a few metres, to a tenth below its cruise
+    // speed, so it barely slows at all.
+    const approach = this.guided ? GUIDED_APPROACH : JUNCTION_APPROACH;
+    const approachEnd = this.guided ? GUIDED_APPROACH_END : JUNCTION_APPROACH_END;
+    const t = clamp((remaining - approachEnd) / (approach - approachEnd), 0, 1);
     const floor = this.guided
       ? Math.max(JUNCTION_WALK_SPEED, this.cruiseSpeed * GUIDED_JUNCTION_FACTOR)
       : JUNCTION_WALK_SPEED;

@@ -1088,6 +1088,11 @@ export class DetailLayer {
    * is refreshed before it falls far behind the rider.
    */
   private hedgeDetailStep = 0;
+  /** Time of the last leaf-tuft rebuild; successive hedge batches are spaced. */
+  private hedgeDetailBuiltAt = 0;
+  /** Cells waiting for a photo-hedge refresh, spread over the next frames. */
+  private photoRefreshQueue: string[] = [];
+  private photoRefreshQueued = new Set<string>();
   /** Animated ripples on every water surface: lakes, rivers and sea inlets. */
   private waterUniforms = { time: { value: 0 } };
   private waterTime = 0;
@@ -1971,13 +1976,44 @@ export class DetailLayer {
     const touched = this.bucketBarriers(ways, proj, true);
     for (const key of touched) {
       this.photoCells.add(key);
-      const cell = this.cells.get(key);
-      // Rebuild in the background: the old hedges and buildings stay until
-      // the new group is ready, so the scenery never blinks out.
-      if (cell) void this.refreshCell(key);
+      // Rebuild in the background a couple of cells per frame: the old
+      // hedges and buildings stay until the new group is ready, so the
+      // scenery never blinks out and the frame rate holds.
+      if ((this.cells.has(key) || this.building.has(key)) && !this.photoRefreshQueued.has(key)) {
+        this.photoRefreshQueued.add(key);
+        this.photoRefreshQueue.push(key);
+      }
     }
     this.hedgeDetailDirty = true;
     return touched.size;
+  }
+
+  /** Rebuild cells touched by the photo scan, at most two per frame. */
+  private flushPhotoRefresh(): void {
+    let budget = 2;
+    while (budget > 0 && this.photoRefreshQueue.length > 0) {
+      const key = this.photoRefreshQueue.shift()!;
+      this.photoRefreshQueued.delete(key);
+      if (!this.photoCells.has(key) || !this.cells.has(key)) continue;
+      if (this.building.has(key)) {
+        // A build is already running for this cell: try again next frame.
+        this.photoRefreshQueue.push(key);
+        this.photoRefreshQueued.add(key);
+        break;
+      }
+      budget--;
+      void this.refreshCell(key).then((done) => {
+        if (
+          !done &&
+          this.photoCells.has(key) &&
+          this.cells.has(key) &&
+          !this.photoRefreshQueued.has(key)
+        ) {
+          this.photoRefreshQueued.add(key);
+          this.photoRefreshQueue.push(key);
+        }
+      });
+    }
   }
 
   /** Remove every photo hedge; the OSM barriers stay exactly as they were. */
@@ -1992,6 +2028,8 @@ export class DetailLayer {
       if (cell) this.removeCell(key, cell);
     }
     this.photoCells.clear();
+    this.photoRefreshQueue.length = 0;
+    this.photoRefreshQueued.clear();
     this.hedgeDetailDirty = true;
   }
 
@@ -2036,6 +2074,7 @@ export class DetailLayer {
       void this.buildCell(key);
     }
 
+    this.flushPhotoRefresh();
     this.updateHedgeDetail(px, pz);
   }
 
@@ -2062,7 +2101,15 @@ export class DetailLayer {
     ) {
       return;
     }
+    // Hedge batches land one after another (roadside, then fields, then a
+    // wider circle): rebuilding every leaf tuft each time made the ride
+    // stutter. The first batch is shown at once, then rebuilds wait a little.
+    if (this.hedgeDetailDirty && this.hedgeDetailGroup) {
+      const now = performance.now();
+      if (now - this.hedgeDetailBuiltAt < 1500) return;
+    }
     this.hedgeDetailDirty = false;
+    this.hedgeDetailBuiltAt = performance.now();
     this.hedgeDetailStep = 0;
     this.hedgeDetailX = px;
     this.hedgeDetailZ = pz;

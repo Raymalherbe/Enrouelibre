@@ -481,6 +481,7 @@ function runGuidedJunctionCheck(): void {
 
   let minTravel = Infinity;
   let minPhysics = Infinity;
+  let minSweep = Infinity;
   let previous = ride.position;
   let endX = ride.position.x;
   for (let i = 0; i < Math.round(24 / DT); i++) {
@@ -488,10 +489,15 @@ function runGuidedJunctionCheck(): void {
     physics.update(DT, 0, GROUND);
     const pose = ride.update(DT);
     const step = Math.hypot(pose.x - previous.x, pose.z - previous.z);
-    // The curved sweep itself eases in and out; the junction approach is
-    // measured outside it, like the locked-arrow check above.
-    const inTurn = i - changedAt < Math.round(1.2 / DT);
+    // The junction approach is measured outside the corner sweep; inside the
+    // sweep the speed must stay close to cruising instead of dropping to a
+    // crawl, which is what the eased curve of free rides used to do.
+    const since = i - changedAt;
+    const inTurn = since < Math.round(1.5 / DT);
     if (i > 60 && !inTurn && step > 0.02) minTravel = Math.min(minTravel, step / DT);
+    if (since > 2 && since < Math.round(0.9 / DT) && step > 0.02) {
+      minSweep = Math.min(minSweep, step / DT);
+    }
     minPhysics = Math.min(minPhysics, physics.speed);
     previous = { x: pose.x, z: pose.z };
     endX = pose.x;
@@ -501,14 +507,19 @@ function runGuidedJunctionCheck(): void {
   if (endX < 20) {
     throw new Error(`carrefour guidé : carrefour non franchi (x=${endX.toFixed(1)} m)`);
   }
-  if (minTravel < 3.5) {
+  if (minTravel < 5.2) {
     throw new Error(
-      `carrefour guidé : ralenti à ${(minTravel * 3.6).toFixed(1)} km/h, attendu plus de 12,6 km/h`,
+      `carrefour guidé : ralenti à ${(minTravel * 3.6).toFixed(1)} km/h, attendu au moins 18,7 km/h`,
     );
   }
-  if (minTravel > 5.5) {
+  if (minTravel > 6.4) {
     throw new Error(
       `carrefour guidé : aucun ralentissement (${(minTravel * 3.6).toFixed(1)} km/h mini)`,
+    );
+  }
+  if (minSweep < 4.8) {
+    throw new Error(
+      `carrefour guidé : le virage ralentit à ${(minSweep * 3.6).toFixed(1)} km/h`,
     );
   }
   if (minPhysics < 5) {
@@ -517,7 +528,8 @@ function runGuidedJunctionCheck(): void {
     );
   }
   console.log(
-    `carrefour guidé : OK (${(minTravel * 3.6).toFixed(0)} km/h mini au lieu du pas, simulation à ${(minPhysics * 3.6).toFixed(0)} km/h)`,
+    `carrefour guidé : OK (${(minTravel * 3.6).toFixed(0)} km/h mini au lieu du pas, ` +
+      `${(minSweep * 3.6).toFixed(0)} km/h mini dans le virage, simulation à ${(minPhysics * 3.6).toFixed(0)} km/h)`,
   );
 }
 

@@ -1993,19 +1993,18 @@ async function loadBocage(cx: number, cz: number): Promise<void> {
     return;
   }
   const radius = Math.min(BOCAGE_RADIUS, Math.max(400, region.radius));
-  // Three concentric reads at most: a very small disc first, so the hedges
-  // beside the rider appear within a second or two, then a middle disc and
-  // the full zone. In each disc the road hedges are added as soon as they are
-  // read, before the field pass: the rider sees the first hedge without
-  // waiting for the whole scan. The tiles of an inner disc stay cached for the
-  // next one, and a hedge found again is not added twice.
+  // Two concentric reads at most: a small disc first, so the hedges beside the
+  // rider appear within a second or two, then the full zone. In each disc the
+  // road hedges are added as soon as they are read, before the field pass: the
+  // rider sees the first hedge without waiting for the whole scan. Two discs
+  // instead of three keep the scenery rebuilds rare enough for a fluid ride;
+  // the tiles of the small disc stay cached for the full one, and a hedge
+  // found again is not added twice.
   const passes: number[] = [];
-  for (const inner of [140, 280]) {
-    if (inner < radius) passes.push(inner);
-  }
+  const innerPass = 180;
+  if (innerPass < radius - 80) passes.push(innerPass);
   passes.push(radius);
-  const shares =
-    passes.length === 3 ? [0.15, 0.25, 0.6] : passes.length === 2 ? [0.3, 0.7] : [1];
+  const shares = passes.length === 2 ? [0.3, 0.7] : [1];
   ui.setRegionLoading('Bocage photo · lecture des photos aériennes');
   ui.setRegionProgress(0);
   let last: HedgeScanResult | null = null;

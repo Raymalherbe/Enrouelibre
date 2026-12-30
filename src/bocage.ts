@@ -444,6 +444,27 @@ interface SampleTrack {
   count: number;
 }
 
+/**
+ * Hand the browser a frame back: the aerial scan runs next to the ride, so its
+ * grids and probes are cut into small slices instead of one long blocking loop.
+ */
+function yieldFrame(): Promise<void> {
+  return new Promise((resolve) => {
+    if (typeof requestAnimationFrame === 'function') {
+      let done = false;
+      const finish = () => {
+        if (done) return;
+        done = true;
+        resolve();
+      };
+      requestAnimationFrame(finish);
+      setTimeout(finish, 60);
+    } else {
+      setTimeout(resolve, 0);
+    }
+  });
+}
+
 export async function scanHedges(options: HedgeScanOptions): Promise<HedgeScanResult> {
   const { center, radius, roads, osmBarriers, proj, loadTile, signal, onProgress } = options;
   const zoom = options.zoom ?? BOCAGE_ZOOM;
@@ -463,8 +484,10 @@ export async function scanHedges(options: HedgeScanOptions): Promise<HedgeScanRe
   const tracks: SampleTrack[] = [];
   let roadMetres = 0;
   let truncated = false;
+  let wayNo = 0;
 
   for (const way of roads) {
+    if (++wayNo % 24 === 0) await yieldFrame();
     if (way.coords.length < 2) continue;
     const tags = way.tags;
     // A hedge does not grow on a bridge deck or inside a tunnel.
@@ -542,6 +565,7 @@ export async function scanHedges(options: HedgeScanOptions): Promise<HedgeScanRe
   const buckets = new Map<string, number[]>();
 
   for (let i = 0; i < sampleX.length; i++) {
+    if (i > 0 && i % 512 === 0) await yieldFrame();
     const step = 1 / mpp;
     const tx = tangentX[i] * step;
     const tz = tangentZ[i] * step;
@@ -611,6 +635,7 @@ export async function scanHedges(options: HedgeScanOptions): Promise<HedgeScanRe
     });
 
     onProgress?.(Math.min(keys.length, i + CONCURRENCY), keys.length);
+    if ((i / CONCURRENCY + 1) % 8 === 0) await yieldFrame();
   }
 
   // Stopping half-way would place hedges from a partial image: drop the scan.
@@ -633,8 +658,10 @@ export async function scanHedges(options: HedgeScanOptions): Promise<HedgeScanRe
 
   const ways: RawWay[] = [];
   let metres = 0;
+  let trackNo = 0;
 
   for (const track of tracks) {
+    if (++trackNo % 12 === 0) await yieldFrame();
     const { first, count, side } = track;
     const present = new Uint8Array(count);
     const unknown = new Uint8Array(count);
@@ -801,6 +828,7 @@ export async function scanFieldBoundaries(
   const probeIndex: number[] = [];
   const buckets = new Map<string, number[]>();
   for (let gz = gz0; gz <= gz1; gz++) {
+    if (gz > gz0 && (gz - gz0) % 32 === 0) await yieldFrame();
     for (let gx = gx0; gx <= gx1; gx++) {
       const x = (gx + 0.5) * step;
       const z = (gz + 0.5) * step;
@@ -871,6 +899,7 @@ export async function scanFieldBoundaries(
       }
     });
     onProgress?.(Math.min(keys.length, i + CONCURRENCY), keys.length);
+    if ((i / CONCURRENCY + 1) % 8 === 0) await yieldFrame();
   }
 
   if (aborted) {
@@ -891,6 +920,7 @@ export async function scanFieldBoundaries(
   const hx: number[] = [];
   const hz: number[] = [];
   for (let gz = gz0; gz <= gz1; gz++) {
+    if (gz > gz0 && (gz - gz0) % 32 === 0) await yieldFrame();
     for (let gx = gx0; gx <= gx1; gx++) {
       if (cell(gx, gz) === 1) {
         hx.push(gx);
@@ -979,6 +1009,7 @@ export async function scanFieldBoundaries(
         s = e + 1;
       }
     }
+    await yieldFrame();
   }
 
   // The longest boundary wins a cell: a hedge at 30° to the axes would
@@ -989,7 +1020,9 @@ export async function scanFieldBoundaries(
   const claimed = new Uint8Array(width * height);
   const ways: RawWay[] = [];
   let metres = 0;
+  let candNo = 0;
   for (const cand of candidates) {
+    if (++candNo % 200 === 0) await yieldFrame();
     let taken = 0;
     for (const [gx, gz] of cand.cells) {
       if (cell(gx, gz) !== 1) {
