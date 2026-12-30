@@ -11,7 +11,7 @@ import {
   isColSide,
   nextKmGrade,
 } from './cols';
-import { angleDiffDeg, bearing, clamp, GeoPoint } from './geo';
+import { angleDiffDeg, bearing, clamp, GeoPoint, haversine } from './geo';
 import { GraphEdge, labelFor, RoadGraph } from './graph';
 import { HeightField } from './height';
 
@@ -98,6 +98,12 @@ const ROAD_MIN_AVG = 2;
 const ROAD_FLAT_LOOK = 500;
 /** Rise above the rider before its foot that proves a road is a climb, not a descent, in metres. */
 const ROAD_DESCENT_MAX_RISE = 5;
+/**
+ * A climb whose summit lies this close to the top of a known col, at the same
+ * altitude, is that col: the panel shows the col's name instead of the road's.
+ */
+const COL_SUMMIT_RADIUS = 250;
+const COL_SUMMIT_ELE = 30;
 
 /** One station of the road profile picked along the way. */
 interface RoadSample {
@@ -526,6 +532,7 @@ export function findRoadClimb(
   edgeId: number,
   dir: 1 | -1,
   s: number,
+  cols: readonly ColInfo[] = [],
 ): ClimbState | null {
   const edge = graph.edge(edgeId);
   if (!edge || s < 0 || s > edge.length) return null;
@@ -794,6 +801,28 @@ export function findRoadClimb(
     if (metres > most) {
       most = metres;
       name = candidate;
+    }
+  }
+  // A climb that tops out at a known pass takes the pass's name: the panel
+  // shows « Col du Tourmalet » rather than the road it runs on.
+  if (!partial && cols.length > 0) {
+    const topGeo = hf.geoAt(summit.x, summit.z);
+    let best = Infinity;
+    for (const col of cols) {
+      for (const side of col.sides) {
+        const pts = side.points;
+        if (pts.length < 2 || !isColSide(side.length, side.gain)) continue;
+        const end = pts[pts.length - 1];
+        const gap = haversine(topGeo, end);
+        if (gap > COL_SUMMIT_RADIUS) continue;
+        const de = Math.abs(end.ele - summit.ele);
+        if (de > COL_SUMMIT_ELE) continue;
+        const cost = gap + de * 3;
+        if (cost < best) {
+          best = cost;
+          name = col.name;
+        }
+      }
     }
   }
 

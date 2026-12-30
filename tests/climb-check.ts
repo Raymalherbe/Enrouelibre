@@ -772,6 +772,53 @@ export function runClimbChecks(): void {
     }
   }
 
+  // A climb that tops out at a known pass takes the pass's name; a pass
+  // farther off, or at another altitude, leaves the road's own name.
+  {
+    const hill = roadHill(500, 6);
+    const onRoad = hill.graph.nearest({ x: 0, z: -100 });
+    if (!onRoad) throw new Error('nom du col : point introuvable sur la route');
+    const summitAt = (y: number): GeoPoint => hill.hf.geoAt(0, -y);
+    const sideAt = (topY: number, ele: number): ColSide => ({
+      footName: null,
+      roadRef: null,
+      roadName: 'Route du Test',
+      halfWidth: 3,
+      length: 500,
+      gain: ele - 100,
+      avg: 6,
+      max: 7,
+      points: [
+        { ...summitAt(0), d: 0, ele: 100, drop: 0, dropSide: 1 },
+        { ...summitAt(topY), d: 500, ele, drop: 0, dropSide: 1 },
+      ],
+    });
+    const colAt = (id: number, name: string, topY: number, ele: number): ColInfo => ({
+      id,
+      name,
+      ele,
+      lat: summitAt(topY).lat,
+      lon: summitAt(topY).lon,
+      since: null,
+      sides: [sideAt(topY, ele)],
+    });
+    const col = colAt(1, 'Col du Test', 500, 130);
+    const named = findRoadClimb(hill.graph, hill.hf, onRoad.edgeId, 1, onRoad.s, [col]);
+    check(named !== null, 'nom du col : montée perdue avec un col connu');
+    check(named!.name === 'Col du Test', `nom du col : « Col du Test » attendu, trouvé « ${named!.name} »`);
+    check(Math.abs(named!.length - 500) < 2, `nom du col : longueur fausse (${named!.length})`);
+    const road = findRoadClimb(hill.graph, hill.hf, onRoad.edgeId, 1, onRoad.s);
+    check(road !== null && road.name === 'Route du Test', 'nom du col : sans col, le nom de la route est attendu');
+    const far = findRoadClimb(hill.graph, hill.hf, onRoad.edgeId, 1, onRoad.s, [
+      colAt(2, 'Col voisin', 800, 130),
+    ]);
+    check(far !== null && far.name === 'Route du Test', 'nom du col : un col à 300 m ne donne pas son nom');
+    const off = findRoadClimb(hill.graph, hill.hf, onRoad.edgeId, 1, onRoad.s, [
+      colAt(3, 'Col mal coté', 500, 180),
+    ]);
+    check(off !== null && off.name === 'Route du Test', 'nom du col : un col 50 m plus haut ne donne pas son nom');
+  }
+
   console.log(
     'montée : OK (col ou côte de 500 m reconnu en montée, côte de 350 m à 6 % reconnue, ' +
       'petit col nommé sans panneau ni borne, ' +
@@ -779,6 +826,7 @@ export function runClimbChecks(): void {
       'côte arrêtée à son propre sommet malgré un plateau roulant et une bosse plus haute plus loin, ' +
       'côte adoucie près du sommet tenue jusqu’en haut, ' +
       'rameau qui rejoint la route : pied gardé sur le chemin, côte courte de 286 m tenue après un plat, ' +
+      'nom du col au sommet, ' +
       'montée coupée par le bord de la carte annoncée partielle, virage suivi sur la même route, ' +
       'panneau tenu jusqu’au sommet (sommet plat et derniers mètres compris), ' +
       'puis tenu pendant la descente jusqu’au pied, ' +
