@@ -528,46 +528,6 @@ function isIosDevice(): boolean {
 }
 
 /**
- * What the browser needs to install the app, checked on the page itself: a
- * manifest with a display without browser bars and 192/512 icons the browser
- * can download. Empty when all is in order, else the failing item. A phone
- * that offers no install is then told which side is at fault.
- */
-async function installCheck(): Promise<string> {
-  try {
-    const link = document.querySelector<HTMLLinkElement>('link[rel="manifest"]');
-    if (!link) return 'le manifeste manque dans la page';
-    const res = await fetch(link.href, { cache: 'no-store' });
-    if (!res.ok) return `manifeste illisible (HTTP ${res.status})`;
-    const manifest = (await res.json()) as {
-      display?: string;
-      display_override?: string[];
-      icons?: Array<{ sizes?: string; src?: string }>;
-    };
-    const modes = ['standalone', 'fullscreen', 'minimal-ui'];
-    const shown = [...(manifest.display_override ?? []), manifest.display ?? ''];
-    if (!shown.some((mode) => modes.includes(mode))) {
-      return 'le manifeste ne demande pas de fenêtre sans barre du navigateur';
-    }
-    const icons = manifest.icons ?? [];
-    const sizes = new Set(icons.flatMap((icon) => (icon.sizes ?? '').split(/\s+/)));
-    if (!sizes.has('192x192') || !sizes.has('512x512')) {
-      return 'il manque une icône 192 ou 512 dans le manifeste';
-    }
-    const base = new URL(link.href);
-    const png = icons.filter((icon) => /png/i.test(icon.src ?? ''));
-    const answers = await Promise.all(
-      png.map((icon) => fetch(new URL(icon.src ?? '', base).href).then((r) => r.ok).catch(() => false)),
-    );
-    const ok = png.filter((icon, i) => answers[i] && /(^|\s)(192x192|512x512)(\s|$)/.test(icon.sizes ?? ''));
-    if (ok.length === 0) return 'les icônes du manifeste ne se téléchargent pas';
-    return '';
-  } catch {
-    return 'manifeste injoignable (réseau)';
-  }
-}
-
-/**
  * Installation on the phone. Android Chrome offers « Installer l'application »
  * through beforeinstallprompt: the button opens that native offer when it is
  * there. Without it (iPhone, in-app browser, browser that does not offer the
@@ -588,7 +548,6 @@ function setupInstall(): void {
   const inApp = runsInAppBrowser();
   let prompt: InstallPromptEvent | null = null;
   let hidden = false;
-  let checkLine = '';
   const steps = (): string => {
     const lines: string[] = [];
     if (inApp) {
@@ -647,16 +606,6 @@ function setupInstall(): void {
       }
       help.textContent = steps();
       help.classList.remove('hidden');
-      if (!ios && !checkLine) {
-        const problem = await installCheck();
-        checkLine = `Contrôle : ${
-          problem
-            ? `problème côté site, ${problem}.`
-            : 'le site est prêt pour l’installation. Si Chrome refuse d’installer, c’est le téléphone qui bloque la création de l’application (services Google absents ou bloqués) : le raccourci reste la solution.'
-        }`;
-        if (box.classList.contains('hidden') || help.classList.contains('hidden')) return;
-        help.textContent = `${steps()}\n${checkLine}`;
-      }
     })();
   });
   if (ios) button.textContent = 'Ajouter à l’écran d’accueil';
