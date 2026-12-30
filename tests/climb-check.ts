@@ -535,10 +535,76 @@ export function runClimbChecks(): void {
     check(above.length < 1800, `pied trop loin derrière le plat (${above.length} m)`);
   }
 
+  // A 25 m côte whose crest is followed by a shallow dip and a rolling plateau,
+  // then a higher bump 900 m further (the shape of the Rue du Hameau Brisset
+  // in Négreville). The climb must stop at its own crest. Stretched to the
+  // higher bump, its average fell under 2 % and the panel vanished mid-climb,
+  // and it appeared or disappeared again when a region reload brought the rest
+  // of the road into the graph.
+  {
+    const proj = new LocalProjection(LON0, LAT0);
+    const geoAt = (y: number): GeoPoint => proj.toGeo(0, -y);
+    const h = (y: number): number => {
+      if (y <= 0) return 100;
+      if (y <= 700) return 100 + 0.035 * y;
+      if (y <= 870) return 124.5 - (2 * (y - 700)) / 170;
+      if (y <= 1300) return 122.5 + (1.5 * (y - 870)) / 430;
+      if (y <= 1550) return 124 + (4.5 * (y - 1300)) / 250;
+      return 128.5 - 0.05 * (y - 1550);
+    };
+    const tags = { highway: 'tertiary', name: 'Côte du Test' };
+    const make = (lastY: number): { graph: RoadGraph; hf: HeightField } => {
+      const ys = [-600, 0, 300, 700, 870, 1300, 1550, 1800].filter((y) => y <= lastY);
+      if (ys[ys.length - 1] !== lastY) ys.push(lastY);
+      const graph = RoadGraph.build([{ id: 1, tags, coords: ys.map(geoAt) }], proj);
+      const hf = new HeightField(
+        {
+          sample: (lon: number, lat: number) => h(-proj.toWorld(lon, lat).z),
+        } as unknown as ElevationService,
+        proj,
+      );
+      return { graph, hf };
+    };
+    const at = (g: RoadGraph, f: HeightField, y: number) => {
+      const near = g.nearest({ x: 0, z: -y });
+      if (!near) throw new Error('côte à plateau : point introuvable');
+      return findRoadClimb(g, f, near.edgeId, 1, near.s);
+    };
+    const full = make(1800);
+    const cut = make(1300); // graph reloaded before the higher bump
+    const early = make(900); // graph ending before the plateau is seen
+    const low = at(full.graph, full.hf, 100);
+    const lowCut = at(cut.graph, cut.hf, 100);
+    const lowEarly = at(early.graph, early.hf, 100);
+    if (!low || !lowCut || !lowEarly) throw new Error('côte à plateau : côte perdue');
+    check(!low.partial && !lowCut.partial, 'côte à plateau annoncée partielle');
+    check(lowEarly.partial, 'côte coupée avant le plateau annoncée complète');
+    check(low.name === 'Côte du Test', `nom de la côte à plateau faux (${low.name})`);
+    for (const c of [low, lowCut, lowEarly]) {
+      check(
+        Math.abs(c.length - 700) < 1 && Math.abs(c.remaining - 600) < 1,
+        `côte à plateau mal bornée (longueur ${c.length}, reste ${c.remaining})`,
+      );
+    }
+    check(low.key === lowCut.key, 'la côte change de clé quand la carte s’étend');
+    check(low.key.startsWith(lowEarly.key.replace(/:p$/, '')), 'sommet de la côte à plateau changé');
+    const mid = at(full.graph, full.hf, 400);
+    const nearTop = at(full.graph, full.hf, 680);
+    if (!mid || !nearTop) throw new Error('côte à plateau : côte perdue en montant');
+    check(mid.key === low.key && nearTop.key === low.key, 'la côte à plateau change de clé en montant');
+    check(
+      Math.abs(mid.remaining - 300) < 1 && Math.abs(nearTop.remaining - 20) < 1,
+      `reste faux sur la côte à plateau (${mid.remaining}, ${nearTop.remaining})`,
+    );
+    check(at(full.graph, full.hf, 700) === null, 'côte à plateau encore annoncée au sommet');
+    check(at(full.graph, full.hf, 870) === null, 'creux après le sommet pris pour une montée');
+  }
+
   console.log(
     'montée : OK (col ou côte de 500 m reconnu en montée, côte de 350 m à 6 % reconnue, ' +
       'petit col nommé sans panneau ni borne, ' +
       'côte lue sur la route sans col, pied tenu près de la côte malgré un long plat derrière, ' +
+      'côte arrêtée à son propre sommet malgré un plateau roulant et une bosse plus haute plus loin, ' +
       'montée coupée par le bord de la carte annoncée partielle, virage suivi sur la même route, ' +
       'panneau tenu jusqu’au sommet (sommet plat et derniers mètres compris), ' +
       'puis tenu pendant la descente jusqu’au pied, ' +

@@ -84,7 +84,11 @@ const ROAD_SUMMIT_DROP = 20;
 const ROAD_FOOT_RISE = 20;
 /** Average grade under which a road is not called a climb, in percent. */
 const ROAD_MIN_AVG = 2;
-/** Flat or downhill road walked ahead that proves the rider is not on a climb, in metres. */
+/**
+ * Stretch ahead with no higher ground (or, downhill, with no lower ground) that
+ * marks the end of a climb (or a descent), in metres. It also bounds the walk
+ * on a flat road so a flat ride does not read kilometres twice a second.
+ */
 const ROAD_FLAT_LOOK = 500;
 /** Rise above the rider before its foot that proves a road is a climb, not a descent, in metres. */
 const ROAD_DESCENT_MAX_RISE = 5;
@@ -450,25 +454,41 @@ export function findRoadClimb(
 ): ClimbState | null {
   const edge = graph.edge(edgeId);
   if (!edge || s < 0 || s > edge.length) return null;
-  // Walk ahead until the summit is passed, or until a long flat shows the
-  // rider is not climbing: a flat ride must not read twenty kilometres of road
-  // twice a second on a phone.
+  // Walk ahead until the summit is passed, or until a long stretch with no
+  // higher ground shows the rider is on a plateau or a flat ride: a flat ride
+  // must not read twenty kilometres of road twice a second on a phone.
   let highest = -Infinity;
+  let highestAt = 0;
+  let dropSeen = false;
+  let plateauSeen = false;
   const forward = walkRoad(graph, hf, edgeId, dir, s, ROAD_WALK, (samples) => {
-    const first = samples[0];
     const last = samples[samples.length - 1];
-    if (last.ele > highest) highest = last.ele;
-    if (highest - last.ele >= ROAD_SUMMIT_DROP) return true;
-    return last.d >= ROAD_FLAT_LOOK && highest - first.ele < 1;
+    if (last.ele > highest) {
+      highest = last.ele;
+      highestAt = last.d;
+    }
+    if (highest - last.ele >= ROAD_SUMMIT_DROP) {
+      dropSeen = true;
+      return true;
+    }
+    // The road climbed to a crest and now rolls or goes down for 500 m: the
+    // climb ends at that crest. Without this a 25 m côte was stretched to a
+    // higher bump a kilometre further, and its average fell under 2 %.
+    if (last.d - highestAt >= ROAD_FLAT_LOOK) {
+      plateauSeen = true;
+      return true;
+    }
+    return false;
   });
   if (forward.length < 2) return null;
   const rider = forward[0];
-  // Summit: the highest point ahead before the road drops again. Without a
-  // drop of ROAD_SUMMIT_DROP the walk stopped at the edge of the loaded map
-  // (or ran out): the highest point seen is no summit, only what is known.
+  // Summit: the highest point ahead before the road drops again or settles on
+  // a plateau for 500 m. Without either, the walk stopped at the edge of the
+  // loaded map (or ran out): the highest point seen is no summit, only what is
+  // known.
   let top = 0;
   let high = rider.ele;
-  let summitFound = false;
+  let summitFound = dropSeen || plateauSeen;
   for (let i = 1; i < forward.length; i++) {
     const ele = forward[i].ele;
     if (ele > high) {
