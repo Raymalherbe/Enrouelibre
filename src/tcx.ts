@@ -125,7 +125,7 @@ export function toTcx(ride: TcxRide): string {
   return lines.join('\n');
 }
 
-/** e.g. `Enrouelibre séance virtuelle 2026-12-04 1030.tcx`, in UTC like the track. */
+/** e.g. `EnRoueLibre séance virtuelle 2026-12-04 1030.tcx`, in UTC like the track. */
 export function tcxFileName(time: number): string {
   const stamp = iso(time);
   return `${GARMIN_TITLE} ${stamp.slice(0, 10)} ${stamp.slice(11, 16).replace(':', '')}.tcx`;

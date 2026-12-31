@@ -31,7 +31,7 @@ export interface FitRide {
 }
 
 /** Title Garmin shows for the ride: the sport profile name and the file name. */
-export const GARMIN_TITLE = 'Enrouelibre séance virtuelle';
+export const GARMIN_TITLE = 'EnRoueLibre séance virtuelle';
 
 /** FIT times count seconds from 1989-12-31 00:00:00 UTC, not from 1970. */
 const FIT_EPOCH = 631065600;
@@ -423,7 +423,7 @@ export function toFit(ride: FitRide): Uint8Array {
   return Uint8Array.from(all);
 }
 
-/** e.g. `Enrouelibre séance virtuelle 2026-12-04 1030.fit`, in UTC like the track. */
+/** e.g. `EnRoueLibre séance virtuelle 2026-12-04 1030.fit`, in UTC like the track. */
 export function fitFileName(time: number): string {
   const stamp = new Date(time).toISOString();
   return `${GARMIN_TITLE} ${stamp.slice(0, 10)} ${stamp.slice(11, 16).replace(':', '')}.fit`;

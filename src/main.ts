@@ -3695,7 +3695,7 @@ function exportGpx(): void {
     return;
   }
   const start = points[0].time;
-  const name = `Enrouelibre — ${new Date(start).toLocaleDateString('fr-FR')}`;
+  const name = `EnRoueLibre — ${new Date(start).toLocaleDateString('fr-FR')}`;
   const blob = new Blob([toGpx(points, { name, time: start })], {
     type: 'application/gpx+xml',
   });
@@ -4192,7 +4192,7 @@ function downloadSummaryGpx(): void {
     ui.toast('Roule un peu avant de télécharger la sortie.');
     return;
   }
-  const name = `Enrouelibre — ${new Date(ride.start).toLocaleDateString('fr-FR')}`;
+  const name = `EnRoueLibre — ${new Date(ride.start).toLocaleDateString('fr-FR')}`;
   saveBlob(
     new Blob([toGpx(ride.points, { name, time: ride.start })], { type: 'application/gpx+xml' }),
     gpxFileName(ride.start),
