@@ -40,6 +40,8 @@ const VIRTUAL_SHIFT_FLAT_GRADE = 2;
  */
 const GEAR_RATIOS = [1, 1.14, 1.31, 1.49, 1.7, 1.95, 2.22, 2.54, 2.93, 3.38, 3.9, 4.5];
 const DEFAULT_GEAR = 7;
+/** Braquet de départ par défaut, à partir de 1 : le huitième, le braquet de référence. */
+export const DEFAULT_START_GEAR = DEFAULT_GEAR + 1;
 
 /**
  * Virtual watts from a crank alone, in W: a fit rider's curve (about 235 W at
@@ -134,6 +136,8 @@ export class RidePhysics {
   maxCadence = 0;
   private sampled = 0;
   private gearIndex = DEFAULT_GEAR;
+  /** Braquet choisi pour le départ de chaque nouvelle balade. */
+  private startGearIndex = DEFAULT_GEAR;
   private cadenceSmooth = 0;
   private powerSmooth = 160;
 
@@ -212,7 +216,7 @@ export class RidePhysics {
   reset(): void {
     this.speed = 0;
     this.distance = 0;
-    this.gearIndex = DEFAULT_GEAR;
+    this.gearIndex = this.startGearIndex;
     this.time = 0;
     this.elevationGain = 0;
     this.cadence = 0;
@@ -263,6 +267,15 @@ export class RidePhysics {
   shiftGear(delta: number): number {
     this.gearIndex = Math.round(clamp(this.gearIndex + delta, 0, GEAR_RATIOS.length - 1));
     return this.gear;
+  }
+
+  /**
+   * Braquet (de 1 à `gearCount`) engagé au départ de chaque nouvelle balade.
+   * Les balades reprises gardent le braquet de leur sauvegarde.
+   */
+  setStartGear(gear: number): number {
+    this.startGearIndex = Math.round(clamp(gear, 1, GEAR_RATIOS.length)) - 1;
+    return this.startGearIndex + 1;
   }
 
   /** Le braquet de référence ne change pas l'effort d'une sortie sans braquet. */

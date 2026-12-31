@@ -1,0 +1,56 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#132218"/>
+      <stop offset="0.55" stop-color="#0a1114"/>
+      <stop offset="1" stop-color="#05080a"/>
+    </linearGradient>
+    <linearGradient id="limeArt" gradientUnits="userSpaceOnUse" x1="60" y1="150" x2="480" y2="460">
+      <stop offset="0" stop-color="#d9ff70"/>
+      <stop offset="1" stop-color="#8ee026"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="0.5" cy="0.45" r="0.58">
+      <stop offset="0" stop-color="#b6f24a" stop-opacity="0.22"/>
+      <stop offset="1" stop-color="#b6f24a" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect width="512" height="512" fill="url(#bg)"/>
+  <rect width="512" height="512" fill="url(#glow)"/>
+  <g transform="translate(256 256) scale(0.78) translate(-256 -288)">
+  <!-- speed lines -->
+  <g stroke="#45d1ff" stroke-width="8" stroke-linecap="round" opacity="0.85">
+    <path d="M34 156 H92"/>
+    <path d="M58 122 H92"/>
+  </g>
+
+  <!-- wheels -->
+  <g fill="none" stroke="url(#limeArt)" stroke-width="15">
+    <circle cx="120" cy="368" r="86"/>
+    <circle cx="392" cy="368" r="86"/>
+  </g>
+  <g stroke="#eef4fb" stroke-opacity="0.22" stroke-width="4" stroke-linecap="round">
+    <path d="M120 282V454M34 368H206M59 307L181 429M59 429L181 307"/>
+    <path d="M392 282V454M306 368H478M331 307L453 429M331 429L453 307"/>
+  </g>
+
+  <!-- stays and fork -->
+  <g fill="none" stroke="#eef4fb" stroke-width="9" stroke-linecap="round">
+    <path d="M254 356 L120 368"/>
+    <path d="M170 312 L120 368"/>
+    <path d="M322 336 L392 368"/>
+  </g>
+  <circle cx="120" cy="368" r="12" fill="url(#limeArt)"/>
+  <circle cx="392" cy="368" r="12" fill="url(#limeArt)"/>
+
+  <!-- E: saddle + seat post -->
+  <path d="M168 212 V344" fill="none" stroke="#eef4fb" stroke-width="25" stroke-linecap="round"/>
+  <path d="M146 207 C146 189 162 183 184 186 C204 189 222 194 240 198 C256 201 268 202 275 204 Q286 207 275 211 C268 214 256 215 240 216 C222 217 204 219 184 220 C162 222 146 221 146 207 Z" fill="#eef4fb"/>
+  <path d="M168 276 H220 M168 344 H240" fill="none" stroke="#eef4fb" stroke-width="25" stroke-linecap="round"/>
+
+  <!-- n: frame -->
+  <path d="M254 356 V298 Q254 268 288 268 Q322 268 322 298 V342" fill="none" stroke="#eef4fb" stroke-width="25" stroke-linecap="round"/>
+
+  <!-- R: drop handlebar, leg flowing into the front wheel -->
+  <path d="M358 188 V336 M358 188 H420 C437 188 450 201 450 218 C450 235 437 248 420 248 H358" fill="none" stroke="url(#limeArt)" stroke-width="25" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M398 250 C424 262 450 290 464 318" fill="none" stroke="url(#limeArt)" stroke-width="25" stroke-linecap="round"/>
+</g></svg>

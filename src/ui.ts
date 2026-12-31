@@ -135,6 +135,7 @@ interface SettingsPanel {
   fps: HTMLInputElement;
   autoQuality: HTMLInputElement;
   bocage: HTMLInputElement;
+  startGear: HTMLInputElement;
   voice: HTMLInputElement;
   values: {
     camdist: HTMLElement;
@@ -142,6 +143,7 @@ interface SettingsPanel {
     campitch: HTMLElement;
     fov: HTMLElement;
     bocage: HTMLElement;
+    startGear: HTMLElement;
     trainer: HTMLElement;
   };
 }
@@ -155,6 +157,11 @@ const SETTINGS_TEMPLATE = `
       <button data-q="high">Haute</button>
     </div>
   </div>
+  <div class="slider-row">
+    <label>Braquet de départ <b data-val="startGear">8/12</b></label>
+    <input data-set="startGear" type="range" min="1" max="12" step="1" value="8" />
+  </div>
+  <p class="hint">Le braquet engagé au départ de chaque nouvelle balade : 1/12 est le plus souple, 12/12 le plus dur. Il se change aussi en roulant avec le panneau Braquet.</p>
   <div class="slider-row">
     <label>Vue</label>
     <div class="seg" data-set="camview">
@@ -263,6 +270,8 @@ export interface UiHandlers {
   onPower(value: number): void;
   /** Change de braquet virtuel : +1 plus dur, -1 plus souple. */
   onGear(delta: number): void;
+  /** Braquet de départ de chaque nouvelle balade, de 1 (souple) à 12 (dur). */
+  onStartGear(gear: number): void;
   onTargetSpeed(value: number): void;
   onTargetMode(on: boolean): void;
   onGradeOverride(value: number): void;
@@ -468,6 +477,8 @@ export class Ui {
   private prerideWorkout = must('preride-workout');
   private prerideWorkoutName = must('preride-workout-name');
   private prerideErg = must('preride-erg');
+  private prerideGear = must<HTMLInputElement>('preride-gear');
+  private prerideGearVal = must('preride-gear-val');
   private envMode = must('env-mode');
   private envManual = must('env-manual');
   private envWeather = must<HTMLSelectElement>('env-weather');
@@ -1291,6 +1302,18 @@ export class Ui {
     }
   }
 
+  /** Braquet de départ dans les deux panneaux de réglages et « Avant de partir ». */
+  setStartGear(gear: number, count: number): void {
+    for (const panel of this.settingsPanels) {
+      panel.startGear.max = String(count);
+      panel.startGear.value = String(gear);
+      panel.values.startGear.textContent = `${gear}/${count}`;
+    }
+    this.prerideGear.max = String(count);
+    this.prerideGear.value = String(gear);
+    this.prerideGearVal.textContent = `${gear}/${count}`;
+  }
+
   /** Dessine la cassette : un pignon par braquet, du plus grand au plus petit. */
   private buildCassette(count: number): void {
     const width = 180;
@@ -1669,6 +1692,9 @@ export class Ui {
       if (choice !== 'on' && choice !== 'off') return;
       this.handlers.onWorkoutErg(choice === 'on');
     });
+    this.prerideGear.addEventListener('input', () =>
+      this.handlers.onStartGear(Number(this.prerideGear.value)),
+    );
     must('preride-close').addEventListener('click', () => this.closePreride());
     must('preride-start').addEventListener('click', () => {
       const pick = this.pick;
@@ -1802,6 +1828,7 @@ export class Ui {
       fps: field<HTMLInputElement>('fps'),
       autoQuality: field<HTMLInputElement>('autoQuality'),
       bocage: field<HTMLInputElement>('bocage'),
+      startGear: field<HTMLInputElement>('startGear'),
       voice: field<HTMLInputElement>('voice'),
       values: {
         camdist: label('camdist'),
@@ -1809,6 +1836,7 @@ export class Ui {
         campitch: label('campitch'),
         fov: label('fov'),
         bocage: label('bocage'),
+        startGear: label('startGear'),
         trainer: label('trainer'),
       },
     };
@@ -1852,6 +1880,9 @@ export class Ui {
       this.handlers.onAutoQuality(panel.autoQuality.checked),
     );
     panel.bocage.addEventListener('change', () => this.handlers.onBocage(panel.bocage.checked));
+    panel.startGear.addEventListener('input', () =>
+      this.handlers.onStartGear(Number(panel.startGear.value)),
+    );
     panel.voice.addEventListener('change', () => this.handlers.onVoice(panel.voice.checked));
     field<HTMLButtonElement>('trainer').addEventListener('click', () => this.handlers.onTrainer());
     return panel;

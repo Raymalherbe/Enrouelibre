@@ -113,6 +113,7 @@ import { COL_ROUTES } from './colroutes';
 import { AutoQuality, reducedQuality } from './perf';
 import {
   cadenceDrivesRide,
+  DEFAULT_START_GEAR,
   RidePhysics,
   ROLLING_RESISTANCE,
   WIND_RESISTANCE_CW,
@@ -178,6 +179,8 @@ interface SavedSettings {
   quality?: QualityPreset['id'];
   shadows?: boolean;
   bocage?: boolean;
+  /** Braquet de départ choisi, de 1 (le plus souple) à 12. */
+  startGear?: number;
 }
 
 function readSavedSettings(): SavedSettings {
@@ -192,6 +195,10 @@ function readSavedSettings(): SavedSettings {
           : undefined,
       shadows: typeof saved.shadows === 'boolean' ? saved.shadows : undefined,
       bocage: typeof saved.bocage === 'boolean' ? saved.bocage : undefined,
+      startGear:
+        typeof saved.startGear === 'number' && Number.isFinite(saved.startGear)
+          ? Math.min(physics.gearCount, Math.max(1, Math.round(saved.startGear)))
+          : undefined,
     };
   } catch {
     return {};
@@ -202,7 +209,12 @@ function saveSettings(): void {
   try {
     localStorage.setItem(
       SETTINGS_STORAGE,
-      JSON.stringify({ quality: quality.id, shadows: shadowsWanted, bocage: bocageEnabled }),
+      JSON.stringify({
+        quality: quality.id,
+        shadows: shadowsWanted,
+        bocage: bocageEnabled,
+        startGear,
+      }),
     );
   } catch {
     // Private mode: the choice lives for this session only.
@@ -210,6 +222,8 @@ function saveSettings(): void {
 }
 
 const savedSettings = readSavedSettings();
+/** Braquet engagé au départ de chaque nouvelle balade, retenu sur l'appareil. */
+let startGear = savedSettings.startGear ?? DEFAULT_START_GEAR;
 let quality: QualityPreset = QUALITY_PRESETS[savedSettings.quality ?? quality0.id] ?? quality0;
 /** The rider's shadows switch, before any automatic reduction. */
 let shadowsWanted = savedSettings.shadows ?? quality.shadows;
@@ -495,6 +509,14 @@ function shiftGear(delta: number): void {
   ui.setGear(physics.gear, physics.gearCount);
 }
 
+/** Braquet de départ des prochaines balades, retenu sur l'appareil. */
+function setStartGear(gear: number): void {
+  startGear = physics.setStartGear(gear);
+  saveSettings();
+  ui.setStartGear(startGear, physics.gearCount);
+  ui.toast(`Braquet de départ : ${startGear}/${physics.gearCount}`);
+}
+
 /**
  * La simulation s'efface dès qu'un home trainer ou un capteur de cadence pilote
  * le vélo ; le braquet a son propre panneau et reste en bas à gauche.
@@ -756,6 +778,7 @@ async function boot(): Promise<void> {
       ui.setPower(value);
     },
     onGear: (delta) => shiftGear(delta),
+    onStartGear: (gear) => setStartGear(gear),
     onTargetSpeed: (value) => {
       physics.targetSpeedKmh = value;
       ui.setPower(physics.power);
@@ -890,7 +913,9 @@ async function boot(): Promise<void> {
   ui.showHud(false);
   ui.setGpxAltInfo(savedGpxInfo(), canForgetGpx());
   ui.setSavedRoutes(savedRouteItems());
+  physics.setStartGear(startGear);
   ui.setGear(physics.gear, physics.gearCount);
+  ui.setStartGear(startGear, physics.gearCount);
   ui.setWorkoutErg(ergMode);
   ui.setStartBusy('Chargement de la carte…');
   icuKey = readIcuKey();
@@ -3172,6 +3197,7 @@ function currentBackupSettings(): BackupSettings {
     voice: voiceEnabled,
     erg: ergMode,
     gpxOff,
+    startGear,
   };
 }
 
@@ -3409,6 +3435,12 @@ function applySettingsBackup(settings: BackupSettings): boolean {
   if (typeof settings.gpxOff === 'boolean') {
     gpxOff = settings.gpxOff;
     saveGpxOff();
+    changed = true;
+  }
+  if (typeof settings.startGear === 'number' && Number.isFinite(settings.startGear)) {
+    startGear = physics.setStartGear(settings.startGear);
+    saveSettings();
+    ui.setStartGear(startGear, physics.gearCount);
     changed = true;
   }
   return changed;

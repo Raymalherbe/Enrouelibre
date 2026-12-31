@@ -281,8 +281,11 @@ d'air, un braquet plus souple les réduit, à partir du **braquet de référence
 (8/12, 2,54)** qui envoie la pente vraie ; sur le plat, un petit décalage de
 pente rend le changement perceptible même si le trainer ignore Crr et Cw. Un **home trainer** qui mesure
 puissance et cadence garde la main : ses chiffres restent ceux du vélo. Chaque
-balade repart au braquet de référence, avec sept braquets plus souples pour les
-cols et quatre plus durs pour la descente.
+balade repart au **braquet de départ** choisi dans **Avant de partir** ou dans
+les réglages : `8/12`, le braquet de référence, par défaut. Sept braquets plus
+souples ouvrent les cols, quatre plus durs servent la descente. Le choix reste
+sur l'appareil, suit la sauvegarde des réglages, et une balade reprise garde le
+braquet de sa sauvegarde.
 
 Chaque chiffre du HUD porte **sa moyenne** en dessous (`moy.`), pondérée par le
 temps passé : une longue montée compte comme une longue montée, pas comme une

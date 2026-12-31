@@ -5,7 +5,7 @@
       <stop offset="0.55" stop-color="#0a1114"/>
       <stop offset="1" stop-color="#05080a"/>
     </linearGradient>
-    <linearGradient id="lime" x1="0" y1="0" x2="1" y2="1">
+    <linearGradient id="limeArt" gradientUnits="userSpaceOnUse" x1="60" y1="150" x2="480" y2="460">
       <stop offset="0" stop-color="#d9ff70"/>
       <stop offset="1" stop-color="#8ee026"/>
     </linearGradient>
@@ -18,31 +18,38 @@
   <rect width="512" height="512" rx="96" fill="url(#glow)"/>
   <!-- speed lines -->
   <g stroke="#45d1ff" stroke-width="8" stroke-linecap="round" opacity="0.85">
-    <path d="M50 142 H114"/>
-    <path d="M78 108 H114"/>
+    <path d="M34 156 H92"/>
+    <path d="M58 122 H92"/>
   </g>
-
-  <!-- saddle + seatpost (sit behind the letters) -->
-  <path d="M210 208 L224 270" stroke="#eef4fb" stroke-width="11" stroke-linecap="round"/>
-  <path d="M164 200 Q170 181 198 182 L248 189 Q268 193 265 205 L210 207 Q182 213 164 207 Z" fill="#eef4fb"/>
-
-  <!-- drop handlebar (sits behind the R) -->
-  <path d="M404 246 L450 190" stroke="#eef4fb" stroke-width="12" stroke-linecap="round"/>
-  <path d="M450 190 H464 C484 190 493 214 483 236 C477 248 464 252 452 246" fill="none" stroke="#eef4fb" stroke-width="14" stroke-linecap="round"/>
 
   <!-- wheels -->
-  <g fill="none" stroke="url(#lime)" stroke-width="16">
-    <circle cx="132" cy="356" r="94"/>
-    <circle cx="384" cy="356" r="94"/>
+  <g fill="none" stroke="url(#limeArt)" stroke-width="15">
+    <circle cx="120" cy="368" r="86"/>
+    <circle cx="392" cy="368" r="86"/>
   </g>
   <g stroke="#eef4fb" stroke-opacity="0.22" stroke-width="4" stroke-linecap="round">
-    <path d="M132 262V450M38 356H226M66 290L198 422M66 422L198 290"/>
-    <path d="M384 262V450M290 356H478M318 290L450 422M318 422L450 290"/>
+    <path d="M120 282V454M34 368H206M59 307L181 429M59 429L181 307"/>
+    <path d="M392 282V454M306 368H478M331 307L453 429M331 429L453 307"/>
   </g>
-  <circle cx="132" cy="356" r="13" fill="url(#lime)"/>
-  <circle cx="384" cy="356" r="13" fill="url(#lime)"/>
 
-  <!-- letters EnR: they are the frame of the racing bike -->
-  <path d="M103.5 220.8H194.8L190.7 246.4H133.2L129.4 270.8H183.4L179.4 296.4H125.3L120.6 326.4H180L175.9 352H82.7Z M307.7 292.1 298.2 352H266.6L268.1 342.2L273.8 306.1Q275.8 293.4 276 288.5Q276.2 283.7 275.2 281.4Q273.8 278.3 270.9 276.6Q268 274.9 264 274.9Q254.1 274.9 247.3 282.5Q240.5 290.1 238.4 303.6L230.7 352H199.2L214.8 253.6H246.3L244 268Q252.5 259.4 261.1 255.3Q269.8 251.2 279.4 251.2Q296.5 251.2 303.7 261.6Q310.8 272.1 307.7 292.1Z M383.4 279Q394.1 279 399.3 275Q404.5 271.1 406 262Q407.4 253 403.4 249.2Q399.4 245.3 388.8 245.3H374.5L369.2 279ZM365.5 302.3 357.6 352H323.8L344.6 220.8H396.2Q422.2 220.8 432.9 229.5Q443.6 238.2 440.6 257Q438.5 270 430.9 278.3Q423.3 286.7 410 290.7Q416.7 292.2 421.3 297.8Q426 303.4 429.8 314.7L442.3 352H406.2L395.4 319.4Q392.1 309.5 387.7 305.9Q383.3 302.3 375.1 302.3Z" fill="none" stroke="#060b0e" stroke-width="17" stroke-linejoin="round"/>
-  <path d="M103.5 220.8H194.8L190.7 246.4H133.2L129.4 270.8H183.4L179.4 296.4H125.3L120.6 326.4H180L175.9 352H82.7Z M307.7 292.1 298.2 352H266.6L268.1 342.2L273.8 306.1Q275.8 293.4 276 288.5Q276.2 283.7 275.2 281.4Q273.8 278.3 270.9 276.6Q268 274.9 264 274.9Q254.1 274.9 247.3 282.5Q240.5 290.1 238.4 303.6L230.7 352H199.2L214.8 253.6H246.3L244 268Q252.5 259.4 261.1 255.3Q269.8 251.2 279.4 251.2Q296.5 251.2 303.7 261.6Q310.8 272.1 307.7 292.1Z M383.4 279Q394.1 279 399.3 275Q404.5 271.1 406 262Q407.4 253 403.4 249.2Q399.4 245.3 388.8 245.3H374.5L369.2 279ZM365.5 302.3 357.6 352H323.8L344.6 220.8H396.2Q422.2 220.8 432.9 229.5Q443.6 238.2 440.6 257Q438.5 270 430.9 278.3Q423.3 286.7 410 290.7Q416.7 292.2 421.3 297.8Q426 303.4 429.8 314.7L442.3 352H406.2L395.4 319.4Q392.1 309.5 387.7 305.9Q383.3 302.3 375.1 302.3Z" fill="#eef4fb"/>
+  <!-- stays and fork -->
+  <g fill="none" stroke="#eef4fb" stroke-width="9" stroke-linecap="round">
+    <path d="M254 356 L120 368"/>
+    <path d="M170 312 L120 368"/>
+    <path d="M322 336 L392 368"/>
+  </g>
+  <circle cx="120" cy="368" r="12" fill="url(#limeArt)"/>
+  <circle cx="392" cy="368" r="12" fill="url(#limeArt)"/>
+
+  <!-- E: saddle + seat post -->
+  <path d="M168 212 V344" fill="none" stroke="#eef4fb" stroke-width="25" stroke-linecap="round"/>
+  <path d="M146 207 C146 189 162 183 184 186 C204 189 222 194 240 198 C256 201 268 202 275 204 Q286 207 275 211 C268 214 256 215 240 216 C222 217 204 219 184 220 C162 222 146 221 146 207 Z" fill="#eef4fb"/>
+  <path d="M168 276 H220 M168 344 H240" fill="none" stroke="#eef4fb" stroke-width="25" stroke-linecap="round"/>
+
+  <!-- n: frame -->
+  <path d="M254 356 V298 Q254 268 288 268 Q322 268 322 298 V342" fill="none" stroke="#eef4fb" stroke-width="25" stroke-linecap="round"/>
+
+  <!-- R: drop handlebar, leg flowing into the front wheel -->
+  <path d="M358 188 V336 M358 188 H420 C437 188 450 201 450 218 C450 235 437 248 420 248 H358" fill="none" stroke="url(#limeArt)" stroke-width="25" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M398 250 C424 262 450 290 464 318" fill="none" stroke="url(#limeArt)" stroke-width="25" stroke-linecap="round"/>
 </svg>
