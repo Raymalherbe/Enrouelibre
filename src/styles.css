@@ -1593,6 +1593,32 @@ code {
   min-width: 0;
 }
 
+/* Logo de l'accueil : le vélo « EnR » puis le titre. */
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+
+.brand-mark {
+  flex: none;
+  display: block;
+  width: 46px;
+  height: 46px;
+  border-radius: 12px;
+  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.45);
+}
+
+.brand-text {
+  flex: 1;
+  min-width: 0;
+}
+
+.brand-text .tagline {
+  margin: 0;
+}
+
 .picker-fold {
   flex: none;
   width: 34px;
@@ -1625,6 +1651,18 @@ code {
 
 .picker.packed .tagline {
   display: none;
+}
+
+.picker.packed .brand {
+  gap: 8px;
+  margin-bottom: 0;
+}
+
+.picker.packed .brand-mark {
+  width: 32px;
+  height: 32px;
+  border-radius: 9px;
+  box-shadow: none;
 }
 
 .picker.packed .picker-title h1 {

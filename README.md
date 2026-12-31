@@ -1,6 +1,8 @@
-# Home Trainer 3D — routes réelles
+# EnRoueLibre — routes réelles
 
-Prototype fonctionnel d'un home trainer immersif en 3D, jouable **dans Chrome Android**,
+![Logo EnRoueLibre](public/logo.png)
+
+Prototype fonctionnel d'EnRoueLibre, un vélo immersif en 3D, jouable **dans Chrome Android**,
 sur les **vraies routes** et le **vrai relief** d'OpenStreetMap. Pas de parcours fictif :
 on choisit un point de départ sur la carte, on part dans le sens voulu, et à chaque
 intersection réelle on choisit sa direction (par défaut : tout droit).
