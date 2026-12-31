@@ -1,7 +1,7 @@
 {
   "id": "./",
-  "name": "Home Trainer 3D — routes réelles",
-  "short_name": "Trainer 3D",
+  "name": "EnRoueLibre",
+  "short_name": "EnRoueLibre",
   "description": "Home trainer immersif en 3D sur les routes réelles, avec relief réel et navigation libre.",
   "lang": "fr",
   "start_url": "./",
