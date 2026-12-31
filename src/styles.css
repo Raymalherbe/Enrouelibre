@@ -2512,14 +2512,43 @@ code {
   background: var(--accent);
 }
 
-/* marqueur de départ */
+/* marqueur de départ : point vert, et flèche du sens de départ */
 .pick-marker {
-  width: 26px;
-  height: 26px;
+  width: 64px;
+  height: 64px;
+  pointer-events: none;
+}
+
+.pick-marker .pick-dot {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 32px;
+  height: 32px;
+  margin: -16px 0 0 -16px;
+  box-sizing: border-box;
   border-radius: 50%;
   background: var(--accent);
   border: 3px solid #0b1207;
   box-shadow: 0 0 0 6px rgba(182, 242, 74, 0.25);
+}
+
+.pick-marker .pick-arrow {
+  position: absolute;
+  inset: 0;
+  display: none;
+  filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.45));
+}
+
+.pick-marker.with-arrow .pick-arrow {
+  display: block;
+}
+
+.pick-marker .pick-arrow path {
+  fill: var(--accent);
+  stroke: #0b1207;
+  stroke-width: 3;
+  stroke-linejoin: round;
 }
 
 /* marqueur de destination */

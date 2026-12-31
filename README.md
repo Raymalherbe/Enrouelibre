@@ -57,6 +57,14 @@ chargé, la trace est retournée, le départ passe sur son dernier point et le
 parcours est suivi dans l'autre sens ; avec une destination, il quitte sa route
 par l'autre bout quand c'est permis, puis suit l'itinéraire.
 
+Sur la carte de l'écran de départ, une **flèche verte** autour du point de départ
+montre le sens dans lequel le vélo partira. Avec un parcours chargé, elle suit la
+trace depuis son point de départ et se retourne avec la case (le départ passe à
+l'autre bout). Sans parcours, elle suit la rue sous le point choisi, lue dans les
+tuiles OSM que la balade réutilisera : la flèche montre le sens réel du vélo, et
+la case « Inverser le sens de départ » la retourne. Avec une destination,
+l'itinéraire choisit lui-même le sens : pas de flèche avant le chargement.
+
 Les onglets **Parcours**, **Paramètres** et **Personnalisation** complètent l'accueil.
 
 - **Parcours** : deux sous-onglets. **Cols** liste les parcours GPX intégrés (nom,

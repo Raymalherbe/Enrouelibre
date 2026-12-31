@@ -19,7 +19,7 @@ import {
 import { BackupData, BackupSettings, exportBackup, parseBackup } from './backup';
 import { DEFAULT_START, DEM_ZOOM, QUALITY_PRESETS, QualityPreset } from './config';
 import { ElevationService } from './elevation';
-import { haversine, LocalProjection } from './geo';
+import { bearing, GeoPoint, haversine, LocalProjection } from './geo';
 import { GpxRoute, RideTrack, gpxFileName, parseGpx, routeLength, toGpx, TrackPoint } from './gpx';
 import {
   elevationPoints,
@@ -1127,6 +1127,103 @@ function routeFromTrack(track: SavedGpxTrack): GpxRoute {
   };
 }
 
+/** Rayon lu autour du point choisi pour trouver la route du départ, en mètres. */
+const PICK_ARROW_RADIUS = 600;
+/** Longueur de trace lue pour connaître le cap de départ d'un parcours, en mètres. */
+const PICK_ARROW_LOOK = 25;
+
+/** Caps de la route sous le point choisi : sens normal et sens inversé. */
+let pickRoadBearings: { forward: number; reverse: number } | null = null;
+/** Dernier point choisi, pour refaire la flèche quand le sens ou le parcours change. */
+let pickArrowPick: { lon: number; lat: number } | null = null;
+let pickArrowController: AbortController | null = null;
+let pickArrowToken = 0;
+
+/** Cap de départ d'une trace : du premier point vers 25 m plus loin. */
+function routeDepartureBearing(points: readonly GeoPoint[]): number | null {
+  if (points.length < 2) return null;
+  let ahead = 0;
+  let metres = 0;
+  while (ahead < points.length - 1 && metres < PICK_ARROW_LOOK) {
+    metres += haversine(points[ahead], points[ahead + 1]);
+    ahead++;
+  }
+  if (ahead === 0) return null;
+  const first = points[0];
+  const target = points[ahead];
+  if (haversine(first, target) < 0.5) return null;
+  return bearing(first, target);
+}
+
+/** Met la flèche du sens de départ à jour d'après le parcours, la destination et le sens choisis. */
+function refreshPickArrow(): void {
+  if (route) {
+    pickerMap?.setPickBearing(routeDepartureBearing(route.points));
+    return;
+  }
+  if (destination || !pickRoadBearings) {
+    pickerMap?.setPickBearing(null);
+    return;
+  }
+  pickerMap?.setPickBearing(
+    ui.invertedSense ? pickRoadBearings.reverse : pickRoadBearings.forward,
+  );
+}
+
+/**
+ * Flèche du sens de départ sur la carte de l'écran de départ. Avec un parcours,
+ * elle suit la trace depuis son point de départ. Sans parcours, le cap se lit
+ * sur la route la plus proche du point choisi, dans les tuiles OSM que la
+ * balade réutilisera : la flèche montre le sens réel du vélo. Avec une
+ * destination, l'itinéraire décide : pas de flèche avant le chargement.
+ */
+async function updatePickArrow(center: { lon: number; lat: number }): Promise<void> {
+  pickArrowPick = { lon: center.lon, lat: center.lat };
+  const token = ++pickArrowToken;
+  pickArrowController?.abort();
+  pickArrowController = null;
+  if (route || destination) {
+    pickRoadBearings = null;
+    refreshPickArrow();
+    return;
+  }
+  // The previous road's heading no longer applies to the new point: the dot
+  // waits alone until the road below is read.
+  pickRoadBearings = null;
+  refreshPickArrow();
+  await new Promise((resolve) => window.setTimeout(resolve, 250));
+  if (token !== pickArrowToken) return;
+  const controller = new AbortController();
+  pickArrowController = controller;
+  try {
+    const world = await tileLoader.loadAround(
+      { lon: center.lon, lat: center.lat },
+      PICK_ARROW_RADIUS,
+      undefined,
+      undefined,
+      controller.signal,
+    );
+    if (token !== pickArrowToken) return;
+    const local = new LocalProjection(center.lon, center.lat);
+    const roads = RoadGraph.build(world.roads, local);
+    const near = roads.nearest({ x: 0, z: 0 });
+    pickRoadBearings = null;
+    if (near) {
+      const edge = roads.edge(near.edgeId);
+      pickRoadBearings = {
+        forward: roads.pose(edge, near.s, 1).bearing,
+        reverse: roads.pose(edge, edge.length - near.s, -1).bearing,
+      };
+    }
+    refreshPickArrow();
+  } catch {
+    // No road read (network down): the departure dot stays alone.
+    if (token === pickArrowToken) refreshPickArrow();
+  } finally {
+    if (pickArrowController === controller) pickArrowController = null;
+  }
+}
+
 let pickerMarkerLon: number | null = null;
 function pickPlace(lon: number, lat: number, label: string): void {
   ui.setPick(lon, lat, label);
@@ -1135,6 +1232,7 @@ function pickPlace(lon: number, lat: number, label: string): void {
     if (pickerMarkerLon === null) pickerMap.centerOn(lon, lat, 15);
     pickerMarkerLon = lon;
   }
+  void updatePickArrow({ lon, lat });
 }
 
 /** Choose the place to reach: the itinerary is computed when the ride starts. */
@@ -1146,6 +1244,8 @@ function setDestination(lon: number, lat: number, label: string): void {
   destinationArrived = false;
   ui.setDestination(lon, lat, label);
   pickerMap?.setDestination(lon, lat);
+  // The itinerary decides its own way out: the departure arrow goes away.
+  if (pickArrowPick) void updatePickArrow(pickArrowPick);
   ui.toast(
     replacedRoute ? `Destination : ${label} · parcours GPX retiré` : `Destination : ${label}`,
     3000,
@@ -1165,6 +1265,8 @@ function clearDestination(quiet = false): void {
   if (!quiet) {
     ui.toast('Destination retirée : chaque carrefour te propose ses directions.', 3600);
   }
+  // Free ride again: the arrow of the road under the chosen point comes back.
+  if (pickArrowPick) void updatePickArrow(pickArrowPick);
 }
 
 /** A destination inside the loaded area snaps to its nearest road, however far it sits. */
@@ -2655,6 +2757,7 @@ function setStartSense(inverted: boolean): void {
   if (started) return;
   if (!route) {
     const where = destination ? ` vers ${destination.label}` : '';
+    refreshPickArrow();
     ui.toast(
       inverted ? `Départ dans l’autre sens${where}` : `Sens de départ rétabli${where}`,
       2400,
@@ -3751,6 +3854,8 @@ function dropGpxRoute(): void {
 
 function clearRoute(): void {
   dropGpxRoute();
+  // Free ride again: the arrow of the road under the chosen point comes back.
+  if (pickArrowPick) void updatePickArrow(pickArrowPick);
   ui.toast(
     'Parcours GPX retiré : choix libre aux carrefours. Les pentes GPX gardées restent actives.',
     4200,

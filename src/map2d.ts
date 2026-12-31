@@ -438,18 +438,42 @@ export class MapView {
     });
   }
 
-  /** Marker used on the start screen to show the chosen departure point. */
-  setPick(lon: number, lat: number): void {
+  /**
+   * Marker used on the start screen to show the chosen departure point, with
+   * the arrow of the departure sense when its bearing is known (degrees from
+   * north; null keeps the plain dot).
+   */
+  setPick(lon: number, lat: number, bearing: number | null = null): void {
     this.onReady(() => {
       if (!this.pickMarker) {
         const element = document.createElement('div');
         element.className = 'pick-marker';
-        this.pickMarker = new maplibregl.Marker({ element, anchor: 'center' })
+        element.innerHTML =
+          '<svg class="pick-arrow" viewBox="0 0 64 64" width="64" height="64" aria-hidden="true">' +
+          '<path d="M32 1 L60 26 L41 22 L41 40 L23 40 L23 22 L4 26 Z"/></svg>' +
+          '<span class="pick-dot"></span>';
+        // `map` keeps the arrow on its true heading if the map is ever turned.
+        this.pickMarker = new maplibregl.Marker({
+          element,
+          anchor: 'center',
+          rotationAlignment: 'map',
+        })
           .setLngLat([lon, lat])
           .addTo(this.map);
       } else {
         this.pickMarker.setLngLat([lon, lat]);
       }
+      this.setPickBearing(bearing);
+    });
+  }
+
+  /** Turns the departure arrow to `bearing` (degrees from north); null hides it. */
+  setPickBearing(bearing: number | null): void {
+    this.onReady(() => {
+      if (!this.pickMarker) return;
+      const element = this.pickMarker.getElement();
+      element.classList.toggle('with-arrow', bearing !== null);
+      if (bearing !== null) this.pickMarker.setRotation(bearing);
     });
   }
 
