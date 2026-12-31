@@ -185,19 +185,20 @@ interface RealSite {
  * hedge line and the hedge on the green line, and the band along the roadside
  * hedge down to the lane mouth. That lower hedge leaves the house's left
  * gable corner and runs back to the west field hedge, on the green line shown
- * by the owner. The west field hedge is straight and starts at the corner of
- * the roadside hedge, where the two touch; the gable hedge reaches it. On the
- * back gable side of the house a pale gravel yard, the same gravel as the
- * entrance lane, fills the wedge between the gable wall, the south edge of
- * the rose court and the lane. No hedge borders the yard or the lane (the
- * owner asked to remove it). A small green steel gate closes the yard against
- * the back corner of the house (owner's photo): a welded-mesh gate between a
- * grey wooden plank wall on each side, with a wooden upright on one side and
- * a pale concrete post at the house corner. Two cream stone walls stand at
- * the mouth of the lane, one on each side: a pillar on each side of the lane
- * opening at the court edge, the left wall running straight from its pillar
- * toward the road side of the lane, the right wall bowing along the lane edge
- * from its pillar up to just before the roadside hedge.
+ * by the owner. On the back gable side of the house a pale gravel yard, the
+ * same gravel as the entrance lane, fills the wedge between the gable wall,
+ * the south edge of the rose court, the lane and the lane-side hedge. That
+ * hedge goes on round the yard along the owner's green line: from its lane
+ * end on to a corner off the pad, then back along the pad's south-west edge
+ * to the back corner of the house. Where that hedge ends, a small green steel
+ * gate closes the yard against the back corner of the house (owner's photo):
+ * a welded-mesh gate between a grey wooden plank wall on each side, with a
+ * wooden upright at the hedge end and a pale concrete post at the house
+ * corner. Two cream stone walls stand at the mouth of the lane, one on
+ * each side: a pillar on each side of the lane opening at the court edge, the
+ * left wall leaving the road-side end of the lane hedge square to that hedge
+ * and running straight to its pillar, the right wall bowing along the lane
+ * edge from its pillar up to just before the roadside hedge.
  *
  * Flower beds stand in front of both walls (checked on the owner's photo):
  * a dark soil bed on the lane side of each wall, planted with sage, grey-blue,
@@ -240,9 +241,9 @@ function bedShrub(
 
 /**
  * The green steel mesh gate between two short grey plank walls, from the
- * owner's photo, closing the gravel yard from `from` to the back corner of
- * the house (`to`), in plan metres. The parts sit on top of the gravel,
- * 0.14 m above the pad ground.
+ * owner's photo, closing the gravel yard from the end of the lane-side hedge
+ * (`from`) to the back corner of the house (`to`), in plan metres. The parts
+ * sit on top of the gravel, 0.14 m above the pad ground.
  */
 function gardenGate(from: [number, number], to: [number, number]): RealSite['props'] {
   const dx = to[0] - from[0];
@@ -278,7 +279,7 @@ function gardenGate(from: [number, number], to: [number, number]): RealSite['pro
   const plankWall = (s0: number, s1: number): void => {
     BOARDS.forEach((color, k) => slab(s0, s1, 0.14 + k * 0.261, 0.255, 0.05, color));
   };
-  slab(0.05, 0.12, 0, 1.36, 0.11, [0.4, 0.33, 0.26]); // end wooden upright
+  slab(0.05, 0.12, 0, 1.36, 0.11, [0.4, 0.33, 0.26]); // wooden upright at the hedge end
   plankWall(0.12, 0.42);
   slab(0.42, 0.46, 0, 1.32, 0.05, GATE); // hinge post
   const g0 = 0.46;
@@ -304,10 +305,11 @@ function gardenGate(from: [number, number], to: [number, number]): RealSite['pro
 }
 
 /**
- * Outer corner of the gravel yard by the garden gate: 0.40 m past the gate's
- * outer end ([4.6, -14.0]), so the gravel still runs under the wooden wall.
+ * Where the lane-side hedge and the gravel yard stop at the gate: 0.40 m back
+ * along the hedge from the gate line ([4.6, -14.0]), so the leaf clumps that
+ * overrun the hedge end do not hide the wooden wall.
  */
-const YARD_GATE_END: [number, number] = [4.206, -13.931];
+const YARD_HEDGE_END: [number, number] = [4.206, -13.931];
 
 const SITE_19: RealSite = {
   origin: [49.47712, -1.52265],
@@ -321,7 +323,7 @@ const SITE_19: RealSite = {
   ramp: 7.5,
   skirt: 10,
   pad: [
-    [-1.8, 22.44],
+    [-1.7, 20.5],
     [21.5, 7.3],
     [22.9, 6.4],
     [26.6, 3.9],
@@ -329,6 +331,7 @@ const SITE_19: RealSite = {
     [10.5, -14.2],
     [-10.0, -10.5],
     [-16.4, 3.8],
+    [-5.6, 12.2],
   ],
   surfaces: [
     // Gravel court in front of the house, down to the garage side.
@@ -374,7 +377,8 @@ const SITE_19: RealSite = {
     // Pale gravel yard on the lane side of the house, at the back gable end:
     // the same gravel as the entrance lane, on the side of the house shown by
     // the owner. It fills the wedge between the gable wall, the south edge of
-    // the rose court and the lane.
+    // the rose court, the lane and the hedge running from the lane hedge round
+    // the yard to the back corner of the house.
     {
       ring: [
         [9.3, -4.6],
@@ -386,7 +390,7 @@ const SITE_19: RealSite = {
         [20.8, -6.4],
         [17.475, -8.165],
         [13.2, -15.5],
-        YARD_GATE_END,
+        YARD_HEDGE_END,
         [4.9, -12.4],
       ],
       color: [0.72, 0.69, 0.63],
@@ -468,28 +472,47 @@ const SITE_19: RealSite = {
       color: [0.12, 0.23, 0.1],
     },
     // From the house's left gable corner back to the west field hedge, on
-    // the green line shown by the owner: it closes the courtyard on the west
-    // and ends on the straight field hedge.
+    // the green line shown by the owner: it closes the courtyard on the west.
     {
       pts: [
         [-4.3, 3.45],
-        [-12.49, 8.8],
+        [-10.5, 7.5],
       ],
       height: 1.5,
       thickness: 0.95,
       color: [0.17, 0.29, 0.13],
     },
-    // Field boundary on the west side: one straight hedge from the corner of
-    // the roadside hedge, where the two touch, back to the south-west corner
-    // of the pad.
+    // Field boundary on the west side.
     {
       pts: [
-        [-1.8, 22.44],
+        [-1.7, 20.5],
+        [-5.6, 12.2],
+        [-10.5, 7.5],
         [-16.4, 3.8],
       ],
       height: 1.7,
       thickness: 1.2,
       color: [0.14, 0.25, 0.11],
+    },
+    // Along the lane side, across the house's long wall (same direction as
+    // the gable hedge on the other side), clear of the house corner. On the
+    // owner's green line it goes on round the gravel yard: past the lane end
+    // to a corner off the pad, then back along the pad's south-west edge to
+    // the back corner of the house, where it stops at the wooden wall of the
+    // garden gate.
+    {
+      pts: [
+        YARD_HEDGE_END,
+        [13.2, -15.5],
+        [17.475, -8.165],
+        [18.315, -6.725],
+        [19.155, -5.285],
+        [19.995, -3.855],
+        [21.242, -1.723],
+      ],
+      height: 1.55,
+      thickness: 1.3,
+      color: [0.13, 0.22, 0.11],
     },
     // Bed in front of the right wall (lane side), from the pillar to the
     // roadside hedge: yellow-green shrubs, a big sage one, a low mauve one,
@@ -502,10 +525,10 @@ const SITE_19: RealSite = {
     bedShrub(20.3, 4.7, 0.45, 0.75, 0.8, 0.95, SHRUB_YELLOW),
     bedShrub(20.75, 4.95, 0.2, 0.7, 0.75, 0.7, SHRUB_SAGE),
     bedShrub(21.5, 5.5, 0.98, 0.6, 0.95, 1.8, SHRUB_DARK),
-    // Bed in front of the left wall (lane side), from the pillar to the
-    // road side of the lane: the tall plum grass at the pillar, then sage,
-    // grey-blue, mauve and yellow-green shrubs along the wall, and a small
-    // dark one at the end.
+    // Bed in front of the left wall (lane side), from the pillar to the lane
+    // hedge: the tall plum grass at the pillar, then sage, grey-blue, mauve
+    // and yellow-green shrubs along the wall, and a small dark one at the
+    // hedge.
     bedShrub(19.29, 0.69, -0.52, 0.95, 1.05, 1.3, GRASS_PLUM),
     bedShrub(18.92, 0.3, -0.4, 0.85, 0.85, 0.78, SHRUB_SAGE),
     bedShrub(19.55, 0.12, -0.65, 0.8, 0.85, 0.55, SHRUB_BLUE),
@@ -518,9 +541,10 @@ const SITE_19: RealSite = {
   ],
   walls: [
     // Low stone wall on the left of the lane as seen from the road (the south
-    // side): a short straight wall from its pillar toward the road side of the
-    // lane, where it stops (about 3.5 m long). The pillar sits on the wall's
-    // line. Shrubs stand in front of it in real life.
+    // side): a short straight wall square to the lane hedge, from its pillar to
+    // the road-side end of the lane hedge, where it stops (about 3.5 m long).
+    // The pillar sits on the wall's line. Shrubs stand in front of it in real
+    // life.
     {
       pts: [
         [18.26, 0.02],
@@ -557,7 +581,7 @@ const SITE_19: RealSite = {
     { x: 22.66, y: 5.96, w: 0.09, d: 0.09, h: 0.95, angle: -0.6, color: [0.3, 0.27, 0.24] },
     { x: 22.66, y: 5.96, w: 0.4, d: 0.3, h: 0.3, angle: -0.6, color: [0.17, 0.36, 0.25], bottom: 0.95 },
     // Green steel gate with a short grey plank wall on each side, closing the
-    // gravel yard at the back corner of the house.
+    // gravel yard at the back corner of the house, just past the hedge end.
     ...gardenGate([4.6, -14.0], [4.9, -12.4]),
   ],
 };
