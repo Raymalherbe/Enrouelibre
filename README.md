@@ -260,9 +260,13 @@ ceinture connectée à l'app. C'est une estimation, que la chaleur et la fatigue
 peuvent décaler.
 
 Un **capteur de cadence seul** suffit à faire avancer le vélo : les watts sont
-déduits de la cadence (environ 235 W à 90 rpm, 104 W à 60), puis la pente, le
-poids et l'air font le reste — plus vite on tourne les jambes, plus on avance,
-et la même cadence va moins vite en montée. Sur un bloc **sans cible en
+déduits de la cadence (environ 235 W à 90 rpm, 104 W à 60) et du braquet, puis
+la pente, le poids (cycliste + vélo) et l'air font le reste — plus vite on
+tourne les jambes, plus on avance, et la même cadence va moins vite en montée.
+La vitesse vient toujours du même modèle physique, avec ou sans home trainer :
+le home trainer ne fournit que les watts mesurés et la cadence. Pour un ensemble
+de 84 kg : 160 W donnent environ 28 km/h à plat et 10 km/h à 6 % ; 235 W donnent
+33 km/h à plat et 14 km/h à 6 %. Sur un bloc **sans cible en
 watts** (séance construite sur le cœur, au bpm), le capteur entraîne le vélo
 comme en balade libre ; seuls les blocs en watts gardent la main. Un **home trainer connecté** garde
 la priorité : sa cadence est celle affichée au HUD et celle des manivelles 3D,
@@ -298,6 +302,12 @@ puissance et cadence garde la main : ses chiffres restent ceux du vélo. Chaque
 balade repart au braquet de référence, avec sept braquets plus souples pour les
 cols et quatre plus durs pour la descente.
 
+Pendant la balade, le panneau **⚙ Réglages** (et l'onglet **Paramètres** de
+l'accueil) liste les trois capteurs — home trainer, cardio, cadence — pour les
+reconnecter sans quitter la sortie. Une coupure Bluetooth remet le capteur sur
+« Non connecté » et le signale ; sans capteur de cadence, la barre de
+simulation revient et le vélo ne pédale plus tout seul.
+
 Chaque chiffre du HUD porte **sa moyenne** en dessous (`moy.`), pondérée par le
 temps passé : une longue montée compte comme une longue montée, pas comme une
 seconde. Tout repart à zéro au départ de chaque balade.
@@ -311,7 +321,9 @@ chargée, le **détail bloc par bloc** : ce qui était demandé, le temps réell
 roulé et la puissance moyenne de chaque bloc, coché quand il est allé au bout.
 Fermer ce résumé quitte la balade, mais **elle n'est pas perdue** : l'écran
 d'accueil affiche un bouton **« Reprendre la balade »** (distance et durée
-restantes au compteur). Un toucher recharge la route au même endroit et remet
+restantes au compteur). Un toucher ouvre la fenêtre **« Reprendre la balade »** :
+comme avant une balade, on y rebranche home trainer, cardio et capteur de
+cadence, puis **Reprendre la balade** recharge la route au même endroit et remet
 le chrono, la trace, le parcours ou la destination et la séance en cours au bloc
 près. La balade en cours est **gardée sur le téléphone** toutes les 5 secondes
 et dès que la page passe en arrière-plan : si Android Chrome ferme l'onglet,

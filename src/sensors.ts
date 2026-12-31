@@ -23,6 +23,7 @@ interface ServerLike {
 interface DeviceLike {
   name?: string;
   gatt?: { connect(): Promise<ServerLike> };
+  addEventListener?(type: string, listener: () => void): void;
 }
 
 interface BluetoothLike {
@@ -50,6 +51,7 @@ abstract class BleSensor {
   protected server: ServerLike | null = null;
   protected listeners: Array<(value: number) => void> = [];
   protected status: Array<(status: string) => void> = [];
+  private dropListeners: Array<() => void> = [];
 
   onSample(listener: (value: number) => void): void {
     this.listeners.push(listener);
@@ -59,11 +61,26 @@ abstract class BleSensor {
     this.status.push(listener);
   }
 
+  /** The link dropped on its own (out of range, Bluetooth off). */
+  onDisconnect(listener: () => void): void {
+    this.dropListeners.push(listener);
+  }
+
   disconnect(): void {
-    this.server?.disconnect();
+    const server = this.server;
+    this.server = null;
+    // Cleared first: the server may fire its disconnect event right away.
+    this.connected = false;
+    server?.disconnect();
+  }
+
+  private onDropped = (): void => {
+    // A disconnect we asked for has already set `connected` to false.
+    if (!this.connected) return;
     this.server = null;
     this.connected = false;
-  }
+    this.dropListeners.forEach((fn) => fn());
+  };
 
   protected emit(value: number): void {
     this.listeners.forEach((fn) => fn(value));
@@ -92,6 +109,7 @@ abstract class BleSensor {
     const primary = await server.getPrimaryService(service);
     const char = await primary.getCharacteristic(characteristic);
     await char.startNotifications();
+    device.addEventListener?.('gattserverdisconnected', this.onDropped);
     this.connected = true;
     return char;
   }
@@ -154,6 +172,11 @@ export class CadenceSensor extends BleSensor {
       if (turns < 0) turns += 0x10000;
       let ticks = time - this.lastTime;
       if (ticks < 0) ticks += 0x10000;
+      // A frame with no new crank turn is not a stopped rider: some sensors
+      // notify on every wheel event or on a timer between two crank pulses.
+      // Keep the last revolution as the reference; the ride's silence timeout
+      // turns a crank that really stopped to 0.
+      if (turns === 0) return;
       if (ticks > 0) {
         const rpm = (turns * 60 * 1024) / ticks;
         // A crank cannot turn that fast: a gap in the notifications is not a

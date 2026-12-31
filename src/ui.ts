@@ -136,6 +136,7 @@ interface SettingsPanel {
   autoQuality: HTMLInputElement;
   bocage: HTMLInputElement;
   voice: HTMLInputElement;
+  sensors: Record<SensorKind, { state: HTMLElement; button: HTMLButtonElement }>;
   values: {
     camdist: HTMLElement;
     camheight: HTMLElement;
@@ -204,10 +205,33 @@ const SETTINGS_TEMPLATE = `
     Lit à voix haute les directions, le parcours et les blocs d'entraînement, sur
     cet appareil.
   </p>
-  <button data-set="trainer" class="wide">Connecter un home trainer Bluetooth (FTMS)</button>
+  <div class="slider-row">
+    <label>Capteurs Bluetooth</label>
+  </div>
+  <div class="sensor-row">
+    <div class="sensor-name">
+      <b>Home trainer</b><small>FTMS · puissance et résistance</small>
+    </div>
+    <span class="sensor-state" data-val="sensor-state-trainer">Non connecté</span>
+    <button class="sensor-btn" data-set="sensor-btn-trainer">Connecter</button>
+  </div>
+  <div class="sensor-row">
+    <div class="sensor-name">
+      <b>Cardio</b><small>ceinture ou capteur optique</small>
+    </div>
+    <span class="sensor-state" data-val="sensor-state-hr">Non connecté</span>
+    <button class="sensor-btn" data-set="sensor-btn-hr">Connecter</button>
+  </div>
+  <div class="sensor-row">
+    <div class="sensor-name">
+      <b>Cadence</b><small>capteur de manivelle</small>
+    </div>
+    <span class="sensor-state" data-val="sensor-state-cadence">Non connecté</span>
+    <button class="sensor-btn" data-set="sensor-btn-cadence">Connecter</button>
+  </div>
   <p class="hint" data-val="trainer">
-    Simulation sans matériel active. La connexion Bluetooth FTMS est préparée dans le code
-    (voir <code>src/trainer.ts</code>) mais expérimentale.
+    Simulation sans matériel active. Sans home trainer, un capteur de cadence fait avancer le
+    vélo ; la ceinture cardio affiche la fréquence cardiaque.
   </p>
 `;
 
@@ -231,6 +255,8 @@ export interface UiHandlers {
   onStartSense(inverted: boolean): void;
   /** Continue the ride left aside on the phone. */
   onResumeRide(): void;
+  /** Confirm the resume window: the saved ride starts where it stopped. */
+  onResumeStart(): void;
   onSearch(query: string): void;
   onPickPlace(hit: PlaceHit): void;
   /** Search and choose the destination the ride is guided to. */
@@ -298,7 +324,6 @@ export interface UiHandlers {
   /** Forget the GPX altitudes kept on the phone. */
   onClearGpxAlt(): void;
   onFullscreen(): void;
-  onTrainer(): void;
   onVoice(on: boolean): void;
   onQuit(): void;
   onMapToggle(collapsed: boolean): void;
@@ -466,10 +491,14 @@ export class Ui {
   private turnRight = must<HTMLButtonElement>('turn-right');
 
   private preride = must('preride');
+  private prerideTitle = must('preride-title');
   private preridePlace = must('preride-place');
+  private prerideStart = must<HTMLButtonElement>('preride-start');
   private prerideWorkout = must('preride-workout');
   private prerideWorkoutName = must('preride-workout-name');
   private prerideErg = must('preride-erg');
+  /** The window is open for a resume: its button continues the saved ride. */
+  private prerideResume = false;
   private envMode = must('env-mode');
   private envManual = must('env-manual');
   private envWeather = must<HTMLSelectElement>('env-weather');
@@ -1675,7 +1704,12 @@ export class Ui {
       this.handlers.onWorkoutErg(choice === 'on');
     });
     must('preride-close').addEventListener('click', () => this.closePreride());
-    must('preride-start').addEventListener('click', () => {
+    this.prerideStart.addEventListener('click', () => {
+      if (this.prerideResume) {
+        this.closePreride();
+        this.handlers.onResumeStart();
+        return;
+      }
       const pick = this.pick;
       if (!pick) return;
       this.closePreride();
@@ -1695,6 +1729,9 @@ export class Ui {
   /** The window opened by « Démarrer la balade », before anything loads. */
   openPreride(): void {
     if (!this.pick) return;
+    this.prerideResume = false;
+    this.prerideTitle.textContent = 'Avant de partir';
+    this.prerideStart.textContent = 'Démarrer la balade';
     this.preridePlace.textContent = this.destination
       ? `Départ : ${this.pick.label} · Destination : ${this.destination.label}`
       : `Départ : ${this.pick.label}`;
@@ -1705,8 +1742,25 @@ export class Ui {
     this.emitEnvironment();
   }
 
+  /**
+   * The same window when « Reprendre la balade » is tapped: the sensors are
+   * connected again first, then the saved ride starts where it stopped.
+   */
+  openResumePreride(text: string): void {
+    this.prerideResume = true;
+    this.prerideTitle.textContent = 'Reprendre la balade';
+    this.prerideStart.textContent = 'Reprendre la balade';
+    this.preridePlace.textContent = text;
+    this.preride.classList.remove('hidden');
+    this.renderEnv();
+    this.emitEnvironment();
+  }
+
   closePreride(): void {
     this.preride.classList.add('hidden');
+    this.prerideResume = false;
+    this.prerideTitle.textContent = 'Avant de partir';
+    this.prerideStart.textContent = 'Démarrer la balade';
   }
 
   setEnvironment(env: EnvChoice): void {
@@ -1726,11 +1780,25 @@ export class Ui {
     this.sensorsNote.classList.toggle('hidden', available);
     for (const kind of ['trainer', 'hr', 'cadence'] as const) {
       this.sensors[kind].button.disabled = !available;
+      for (const panel of this.settingsPanels) {
+        panel.sensors[kind].button.disabled = !available;
+      }
     }
   }
 
   setSensorState(kind: SensorKind, state: 'off' | 'busy' | 'on', label: string): void {
-    const row = this.sensors[kind];
+    this.paintSensorRow(this.sensors[kind], state, label);
+    // The same three sensors sit in the ride's ⚙ panel and in Paramètres.
+    for (const panel of this.settingsPanels) {
+      this.paintSensorRow(panel.sensors[kind], state, label);
+    }
+  }
+
+  private paintSensorRow(
+    row: { state: HTMLElement; button: HTMLButtonElement },
+    state: 'off' | 'busy' | 'on',
+    label: string,
+  ): void {
     row.state.textContent = label;
     row.state.classList.toggle('on', state === 'on');
     row.button.textContent =
@@ -1808,6 +1876,20 @@ export class Ui {
       autoQuality: field<HTMLInputElement>('autoQuality'),
       bocage: field<HTMLInputElement>('bocage'),
       voice: field<HTMLInputElement>('voice'),
+      sensors: {
+        trainer: {
+          state: label('sensor-state-trainer'),
+          button: field<HTMLButtonElement>('sensor-btn-trainer'),
+        },
+        hr: {
+          state: label('sensor-state-hr'),
+          button: field<HTMLButtonElement>('sensor-btn-hr'),
+        },
+        cadence: {
+          state: label('sensor-state-cadence'),
+          button: field<HTMLButtonElement>('sensor-btn-cadence'),
+        },
+      },
       values: {
         camdist: label('camdist'),
         camheight: label('camheight'),
@@ -1858,7 +1940,9 @@ export class Ui {
     );
     panel.bocage.addEventListener('change', () => this.handlers.onBocage(panel.bocage.checked));
     panel.voice.addEventListener('change', () => this.handlers.onVoice(panel.voice.checked));
-    field<HTMLButtonElement>('trainer').addEventListener('click', () => this.handlers.onTrainer());
+    for (const kind of ['trainer', 'hr', 'cadence'] as const) {
+      panel.sensors[kind].button.addEventListener('click', () => this.handlers.onSensor(kind));
+    }
     return panel;
   }
 

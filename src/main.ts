@@ -320,6 +320,28 @@ cadenceSensor.onSample((rpm) => {
   sensorCadence = rpm;
   lastCadenceAt = performance.now();
 });
+// A sensor that drops on its own (out of range, Bluetooth off) is shown as
+// disconnected so the rider can connect it again from ⚙ without quitting.
+heartSensor.onDisconnect(() => {
+  heartRate = null;
+  lastBeatAt = 0;
+  ui.setSensorState('hr', 'off', 'Non connecté');
+  ui.setHeartRate(null);
+  if (started) ui.toast('Cardio déconnecté. Rebranche-le dans ⚙ Réglages.', 5000);
+});
+cadenceSensor.onDisconnect(() => {
+  sensorCadence = null;
+  lastCadenceAt = 0;
+  // The cranks were driving the bike: without the sensor, let it freewheel
+  // instead of running on the last virtual power of the slider.
+  if (started && physics.cadenceDrives) {
+    physics.power = 0;
+    ui.setPower(0);
+  }
+  ui.setSensorState('cadence', 'off', 'Non connecté');
+  syncSimPanel();
+  if (started) ui.toast('Capteur de cadence déconnecté. Rebranche-le dans ⚙ Réglages.', 5000);
+});
 const rideTrack = new RideTrack();
 /** GPX imported on the start screen: the track the cyclist follows. */
 let route: GpxRoute | null = null;
@@ -697,7 +719,8 @@ async function boot(): Promise<void> {
       void startRide(center, radius, inverted);
     },
     onStartSense: (inverted) => setStartSense(inverted),
-    onResumeRide: () => void resumeSavedRide(),
+    onResumeRide: () => void openResumeRide(),
+    onResumeStart: () => void resumeSavedRide(),
     onSearch: (query) => {
       ui.setStartBusy('Recherche du lieu…');
       searchPlace(query)
@@ -825,7 +848,6 @@ async function boot(): Promise<void> {
     onClearRoute: () => clearRoute(),
     onClearGpxAlt: () => forgetSavedGpx(),
     onFullscreen: () => toggleFullscreen(),
-    onTrainer: () => void connectTrainer(),
     onVoice: (on) => setVoice(on),
     onQuit: () => quitRide(),
     onMapToggle: () => {
@@ -4087,7 +4109,29 @@ function watchGraphics(canvas: HTMLCanvasElement | null): void {
   });
 }
 
-/** The home button « Reprendre la balade »: load the saved ride again. */
+/**
+ * The home button « Reprendre la balade »: open the pre-ride window so the
+ * sensors can be connected again before the ride starts where it stopped.
+ */
+async function openResumeRide(): Promise<void> {
+  if (loading || started) return;
+  const data = savedRide ?? (await readSavedRide());
+  if (!data) {
+    savedRide = null;
+    ui.setResumeRide(null);
+    ui.toast('Aucune balade à reprendre.');
+    return;
+  }
+  savedRide = data;
+  const parts = [
+    `Reprise : ${formatKm(data.physics.distance)} km · ${clock(data.physics.time)} au compteur`,
+  ];
+  if (data.route) parts.push(`parcours « ${data.route.name} »`);
+  else if (data.destination) parts.push(`vers ${data.destination.label}`);
+  ui.openResumePreride(parts.join(' · '));
+}
+
+/** « Reprendre la balade » in the pre-ride window: load the saved ride again. */
 async function resumeSavedRide(): Promise<void> {
   if (loading || started) return;
   const data = savedRide ?? (await readSavedRide());
