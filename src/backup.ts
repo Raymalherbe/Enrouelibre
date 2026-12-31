@@ -44,8 +44,6 @@ export interface BackupSettings {
   voice?: boolean;
   erg?: boolean;
   gpxOff?: boolean;
-  /** Braquet de départ de chaque balade, de 1 (le plus souple) à 12. */
-  startGear?: number;
 }
 
 /** Everything the file can hold. Sections other than the settings are optional when read. */
@@ -79,9 +77,6 @@ function readSettings(raw: unknown): BackupSettings {
   for (const key of ['shadows', 'bocage', 'fps', 'autoQuality', 'voice', 'erg', 'gpxOff'] as const) {
     const value = raw[key];
     if (typeof value === 'boolean') settings[key] = value;
-  }
-  if (typeof raw.startGear === 'number' && Number.isFinite(raw.startGear)) {
-    settings.startGear = raw.startGear;
   }
   if (isObject(raw.camera)) {
     const camera = raw.camera;

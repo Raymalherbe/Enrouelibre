@@ -113,7 +113,6 @@ import { COL_ROUTES } from './colroutes';
 import { AutoQuality, reducedQuality } from './perf';
 import {
   cadenceDrivesRide,
-  DEFAULT_START_GEAR,
   RidePhysics,
   ROLLING_RESISTANCE,
   WIND_RESISTANCE_CW,
@@ -179,8 +178,6 @@ interface SavedSettings {
   quality?: QualityPreset['id'];
   shadows?: boolean;
   bocage?: boolean;
-  /** Braquet de départ choisi, de 1 (le plus souple) à 12. */
-  startGear?: number;
 }
 
 function readSavedSettings(): SavedSettings {
@@ -195,10 +192,6 @@ function readSavedSettings(): SavedSettings {
           : undefined,
       shadows: typeof saved.shadows === 'boolean' ? saved.shadows : undefined,
       bocage: typeof saved.bocage === 'boolean' ? saved.bocage : undefined,
-      startGear:
-        typeof saved.startGear === 'number' && Number.isFinite(saved.startGear)
-          ? Math.min(physics.gearCount, Math.max(1, Math.round(saved.startGear)))
-          : undefined,
     };
   } catch {
     return {};
@@ -213,7 +206,6 @@ function saveSettings(): void {
         quality: quality.id,
         shadows: shadowsWanted,
         bocage: bocageEnabled,
-        startGear,
       }),
     );
   } catch {
@@ -222,8 +214,6 @@ function saveSettings(): void {
 }
 
 const savedSettings = readSavedSettings();
-/** Braquet engagé au départ de chaque nouvelle balade, retenu sur l'appareil. */
-let startGear = savedSettings.startGear ?? DEFAULT_START_GEAR;
 let quality: QualityPreset = QUALITY_PRESETS[savedSettings.quality ?? quality0.id] ?? quality0;
 /** The rider's shadows switch, before any automatic reduction. */
 let shadowsWanted = savedSettings.shadows ?? quality.shadows;
@@ -335,6 +325,8 @@ const rideTrack = new RideTrack();
 let route: GpxRoute | null = null;
 /** Panels and kilometre signs of a built-in col route, read from its GPX trace. */
 let routeCols: ColInfo[] | null = null;
+/** Relief note of the loaded route's start-screen message, reused when it turns around. */
+let routeInfoRelief = '';
 /** Cols found around the rider: the HUD climb panel follows their profiles. */
 let nearbyCols: ColInfo[] = [];
 let lastClimbCheck = 0;
@@ -507,14 +499,6 @@ const BOCAGE_OFF = `Désactivé. OSM reste prioritaire : rien n'est ajouté là 
 function shiftGear(delta: number): void {
   physics.shiftGear(delta);
   ui.setGear(physics.gear, physics.gearCount);
-}
-
-/** Braquet de départ des prochaines balades, retenu sur l'appareil. */
-function setStartGear(gear: number): void {
-  startGear = physics.setStartGear(gear);
-  saveSettings();
-  ui.setStartGear(startGear, physics.gearCount);
-  ui.toast(`Braquet de départ : ${startGear}/${physics.gearCount}`);
 }
 
 /**
@@ -712,6 +696,7 @@ async function boot(): Promise<void> {
     onStart: (center, radius, inverted) => {
       void startRide(center, radius, inverted);
     },
+    onStartSense: (inverted) => setStartSense(inverted),
     onResumeRide: () => void resumeSavedRide(),
     onSearch: (query) => {
       ui.setStartBusy('Recherche du lieu…');
@@ -778,7 +763,6 @@ async function boot(): Promise<void> {
       ui.setPower(value);
     },
     onGear: (delta) => shiftGear(delta),
-    onStartGear: (gear) => setStartGear(gear),
     onTargetSpeed: (value) => {
       physics.targetSpeedKmh = value;
       ui.setPower(physics.power);
@@ -913,9 +897,7 @@ async function boot(): Promise<void> {
   ui.showHud(false);
   ui.setGpxAltInfo(savedGpxInfo(), canForgetGpx());
   ui.setSavedRoutes(savedRouteItems());
-  physics.setStartGear(startGear);
   ui.setGear(physics.gear, physics.gearCount);
-  ui.setStartGear(startGear, physics.gearCount);
   ui.setWorkoutErg(ergMode);
   ui.setStartBusy('Chargement de la carte…');
   icuKey = readIcuKey();
@@ -1199,26 +1181,32 @@ function destinationPlanOptions(): { destinationInArea: boolean } {
 /**
  * Direction to leave from when a destination is chosen: try both legal ways
  * along the starting edge and keep the itinerary that gets closest to the
- * destination, then the shortest.
+ * destination, then the shortest. With `inverted`, the other legal way out is
+ * kept instead (a one-way road keeps its only way).
  */
 function destinationStart(
   edgeId: number,
   sFromA: number,
+  inverted = false,
 ): { dir: 1 | -1; sFromA: number } | null {
   if (!graph || !proj || !destination) return null;
   const edge = graph.edge(edgeId);
   const target = proj.toWorld(destination.lon, destination.lat);
   const opts = destinationPlanOptions();
-  let best: { dir: 1 | -1; sFromA: number; plan: RoutePlan } | null = null;
+  const plans: Array<{ dir: 1 | -1; sFromA: number; plan: RoutePlan }> = [];
   for (const dir of [1, -1] as const) {
     if (edge.oneway !== 0 && edge.oneway !== dir) continue;
     const s = dir === 1 ? sFromA : edge.length - sFromA;
     const plan = planRoute(graph, { edgeId, s, dir }, target, opts);
-    if (!plan) continue;
-    if (best && !betterPlan(plan, target, best.plan)) continue;
-    best = { dir, sFromA, plan };
+    if (plan) plans.push({ dir, sFromA, plan });
   }
-  return best ? { dir: best.dir, sFromA: best.sFromA } : null;
+  const first = plans[0];
+  if (!first) return null;
+  const second = plans[1];
+  let chosen = first;
+  if (second && betterPlan(second.plan, target, first.plan)) chosen = second;
+  if (inverted && second) chosen = chosen === first ? second : first;
+  return { dir: chosen.dir, sFromA: chosen.sFromA };
 }
 
 /** Closer to the destination wins; at equal closeness, the shorter itinerary. */
@@ -1394,9 +1382,9 @@ async function startRide(
       let startDir: 1 | -1 = inverted ? -1 : 1;
       let startS = inverted ? edge.length - nearest.s : nearest.s;
       if (destination) {
-        // The guided ride leaves in the direction of the itinerary, whatever the
-        // sense checkbox says: the route decides which way is shorter.
-        const best = destinationStart(nearest.edgeId, nearest.s);
+        // The shortest itinerary decides the way out; the sense box asks for
+        // the other end of the road when the road allows it.
+        const best = destinationStart(nearest.edgeId, nearest.s, inverted);
         if (best) {
           startDir = best.dir;
           startS = best.dir === 1 ? best.sFromA : edge.length - best.sFromA;
@@ -2576,15 +2564,17 @@ async function renameSavedRoute(index: number, name: string): Promise<void> {
 async function applyRoute(parsed: GpxRoute, alreadySaved = false): Promise<void> {
   // One guidance at a time: a loaded GPX replaces the chosen destination.
   if (destination) clearDestination(true);
-  route = parsed;
+  // Chosen departure sense: ticked, the trace is turned around so the
+  // departure moves to the end of the parcours and the ride follows it back.
+  route = routeForSense(parsed, ui.invertedSense);
   guide = null;
   guideEnded = false;
-  const start = parsed.points[0];
-  pickPlace(start.lon, start.lat, parsed.name);
+  const start = route.points[0];
+  pickPlace(start.lon, start.lat, route.name);
   pickerMap?.centerOn(start.lon, start.lat, 14);
-  const km = formatKm(routeLength(parsed.points));
   // Altitudes of the file replace the game's relief on the roads the GPX
-  // follows, and stay saved for later rides without a GPX.
+  // follows, and stay saved for later rides without a GPX. The saved track
+  // keeps the order of the file, whatever the departure sense.
   const track = trackFromRoute(parsed);
   const hasAlt = track !== null && elevationPoints(track) !== null;
   let relief = ' Ce GPX n’a pas d’altitude : les pentes suivent le relief du jeu.';
@@ -2619,20 +2609,77 @@ async function applyRoute(parsed: GpxRoute, alreadySaved = false): Promise<void>
     ui.setGpxAltInfo(savedGpxInfo(), canForgetGpx());
     ui.setSavedRoutes(savedRouteItems());
   }
-  ui.setRouteInfo(
-    `« ${parsed.name} » · ${km} km · ` +
-      `${parsed.points.length} points. Départ placé sur le début du parcours ; ` +
-      `les carrefours sont pris automatiquement.${relief}`,
-  );
+  routeInfoRelief = relief;
+  paintRouteInfo();
   // The whole trace is drawn on the start-screen map, framed to its bounds.
+  // Reversed, the start and end markers swap places.
   pickerMap?.showRoute(
-    parsed.points.map((point) => [point.lon, point.lat]),
+    route.points.map((point) => [point.lon, point.lat]),
     true,
   );
+  const name = `Parcours « ${parsed.name} » chargé`;
+  const sense = ui.invertedSense ? ' dans l’autre sens' : '';
   ui.toast(
-    hasAlt
-      ? `Parcours « ${parsed.name} » chargé · pentes du GPX utilisées`
-      : `Parcours « ${parsed.name} » chargé`,
+    hasAlt ? `${name}${sense} · pentes du GPX utilisées` : `${name}${sense}`,
+    3200,
+  );
+}
+
+/** Text of the loaded route on the start screen, naming the departure end. */
+function paintRouteInfo(): void {
+  if (!route) {
+    ui.setRouteInfo(null);
+    return;
+  }
+  const km = formatKm(routeLength(route.points));
+  const sense = ui.invertedSense
+    ? 'Départ placé sur la fin du parcours, suivi dans l’autre sens ; '
+    : 'Départ placé sur le début du parcours ; ';
+  ui.setRouteInfo(
+    `« ${route.name} » · ${km} km · ${route.points.length} points. ${sense}` +
+      `les carrefours sont pris automatiquement.${routeInfoRelief}`,
+  );
+}
+
+/** The route in the chosen departure sense: reversed when the box is ticked. */
+function routeForSense(parsed: GpxRoute, inverted: boolean): GpxRoute {
+  return inverted ? { ...parsed, points: [...parsed.points].reverse() } : parsed;
+}
+
+/**
+ * « Inverser le sens de départ » on the start screen: a loaded route turns
+ * around here (departure at the other end); a free ride or a destination
+ * takes the other way when the ride starts.
+ */
+function setStartSense(inverted: boolean): void {
+  if (started) return;
+  if (!route) {
+    const where = destination ? ` vers ${destination.label}` : '';
+    ui.toast(
+      inverted ? `Départ dans l’autre sens${where}` : `Sens de départ rétabli${where}`,
+      2400,
+    );
+    return;
+  }
+  route = { ...route, points: [...route.points].reverse() };
+  guide = null;
+  guideEnded = false;
+  const start = route.points[0];
+  pickPlace(start.lon, start.lat, route.name);
+  pickerMap?.showRoute(
+    route.points.map((point) => [point.lon, point.lat]),
+    true,
+  );
+  // A built-in col keeps its foot and summit panels, now at the other end.
+  if (routeCols) {
+    const col = colFromRoute(route);
+    if (col) setRouteCols([col]);
+  }
+  paintRouteInfo();
+  ui.toast(
+    inverted
+      ? `« ${route.name} » suivi dans l’autre sens : départ à la fin du parcours`
+      : `« ${route.name} » : départ au début du parcours`,
     3200,
   );
 }
@@ -3197,7 +3244,6 @@ function currentBackupSettings(): BackupSettings {
     voice: voiceEnabled,
     erg: ergMode,
     gpxOff,
-    startGear,
   };
 }
 
@@ -3435,12 +3481,6 @@ function applySettingsBackup(settings: BackupSettings): boolean {
   if (typeof settings.gpxOff === 'boolean') {
     gpxOff = settings.gpxOff;
     saveGpxOff();
-    changed = true;
-  }
-  if (typeof settings.startGear === 'number' && Number.isFinite(settings.startGear)) {
-    startGear = physics.setStartGear(settings.startGear);
-    saveSettings();
-    ui.setStartGear(startGear, physics.gearCount);
     changed = true;
   }
   return changed;
@@ -3700,6 +3740,7 @@ async function removeJersey(): Promise<void> {
 /** Remove the imported GPX track and its guidance, without any message. */
 function dropGpxRoute(): void {
   route = null;
+  routeInfoRelief = '';
   guide = null;
   guideEnded = false;
   setRouteCols(null);

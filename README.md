@@ -51,6 +51,12 @@ alors que le MNT descend de 10 m sous lui).
    premier point et le cycliste suit la trace aux carrefours.
 4. Cocher « Inverser le sens de départ » si besoin, puis **Démarrer la balade**.
 
+La case « Inverser le sens de départ » vaut pour toute la balade : sans parcours,
+le cycliste part dans l'autre sens sur la route de départ ; avec un parcours
+chargé, la trace est retournée, le départ passe sur son dernier point et le
+parcours est suivi dans l'autre sens ; avec une destination, il quitte sa route
+par l'autre bout quand c'est permis, puis suit l'itinéraire.
+
 Les onglets **Parcours**, **Paramètres** et **Personnalisation** complètent l'accueil.
 
 - **Parcours** : deux sous-onglets. **Cols** liste les parcours GPX intégrés (nom,
@@ -281,11 +287,8 @@ d'air, un braquet plus souple les réduit, à partir du **braquet de référence
 (8/12, 2,54)** qui envoie la pente vraie ; sur le plat, un petit décalage de
 pente rend le changement perceptible même si le trainer ignore Crr et Cw. Un **home trainer** qui mesure
 puissance et cadence garde la main : ses chiffres restent ceux du vélo. Chaque
-balade repart au **braquet de départ** choisi dans **Avant de partir** ou dans
-les réglages : `8/12`, le braquet de référence, par défaut. Sept braquets plus
-souples ouvrent les cols, quatre plus durs servent la descente. Le choix reste
-sur l'appareil, suit la sauvegarde des réglages, et une balade reprise garde le
-braquet de sa sauvegarde.
+balade repart au braquet de référence, avec sept braquets plus souples pour les
+cols et quatre plus durs pour la descente.
 
 Chaque chiffre du HUD porte **sa moyenne** en dessous (`moy.`), pondérée par le
 temps passé : une longue montée compte comme une longue montée, pas comme une
@@ -378,7 +381,8 @@ la balade ou quand la page passe en arrière-plan.
   d'inventer des haies.
 - **Parcours GPX importé** (écran de départ) : un fichier `.gpx` (trace `trkpt` ou
   route `rtept`, GPX 1.0/1.1) est lu sur l'appareil, sans envoi. Le départ se place
-  sur son premier point et, à chaque carrefour, la branche dont la route reste la
+  sur son premier point (ou sur son dernier si « Inverser le sens de départ » est
+  coché) et, à chaque carrefour, la branche dont la route reste la
   plus proche de la trace sur 180 m est prise automatiquement à la place du choix
   en 2 s. La trace est reprojetée à chaque rechargement de zone, le guidage reprend
   donc au bon endroit ; un message prévient au-delà de 40 m d'écart et la fin du
