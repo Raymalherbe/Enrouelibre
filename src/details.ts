@@ -323,7 +323,7 @@ const SITE_19: RealSite = {
   ramp: 7.5,
   skirt: 10,
   pad: [
-    [-1.7, 20.5],
+    [-1.8, 22.44],
     [21.5, 7.3],
     [22.9, 6.4],
     [26.6, 3.9],
@@ -331,7 +331,6 @@ const SITE_19: RealSite = {
     [10.5, -14.2],
     [-10.0, -10.5],
     [-16.4, 3.8],
-    [-5.6, 12.2],
   ],
   surfaces: [
     // Gravel court in front of the house, down to the garage side.
@@ -471,23 +470,24 @@ const SITE_19: RealSite = {
       thickness: 1.4,
       color: [0.12, 0.23, 0.1],
     },
-    // From the house's left gable corner back to the west field hedge, on
-    // the green line shown by the owner: it closes the courtyard on the west.
+    // From the house's left gable corner, on the green line shown by the
+    // owner: it closes the courtyard on the west and ends on the straight
+    // field hedge, so the two touch.
     {
       pts: [
         [-4.3, 3.45],
-        [-10.5, 7.5],
+        [-12.49, 8.8],
       ],
       height: 1.5,
       thickness: 0.95,
       color: [0.17, 0.29, 0.13],
     },
-    // Field boundary on the west side.
+    // West field boundary: one straight hedge from the end of the roadside
+    // hedge, where the two touch at the corner of the service road, down to
+    // the south-west corner of the pad.
     {
       pts: [
-        [-1.7, 20.5],
-        [-5.6, 12.2],
-        [-10.5, 7.5],
+        [-1.8, 22.44],
         [-16.4, 3.8],
       ],
       height: 1.7,
