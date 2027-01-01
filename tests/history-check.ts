@@ -28,7 +28,8 @@ export function runHistoryChecks(): void {
       maxCadence: 104,
       maxSpeed: 11.5,
     },
-    track: [{ lon: 6.03, lat: 45.05, ele: 720, time: now - 600_000 }],
+    track: [{ lon: 6.03, lat: 45.05, ele: 720, time: now - 600_000, heartRate: 138 }],
+    place: 'Bourg-d’Oisans',
   };
   check(readHistoryEntry(JSON.parse(JSON.stringify(good)) as unknown) !== null, 'sortie valide refusée');
   check(readHistoryEntry({ ...good, version: 2 }) === null, 'version inconnue acceptée');
@@ -40,6 +41,7 @@ export function runHistoryChecks(): void {
   check(readHistoryEntry({ ...good, metrics: { ...good.metrics, start: 'hier' } }) === null, 'date abîmée acceptée');
   check(readHistoryEntry({ ...good, track: 'x' }) === null, 'trace abîmée acceptée');
   check(readHistoryEntry({ ...good, stats: null }) === null, 'statistiques abîmées acceptées');
+  check(readHistoryEntry({ ...good, place: 42 }) === null, 'lieu abîmé accepté');
   check(readHistoryEntry(null) === null, 'enregistrement vide accepté');
 
   console.log('historique : OK (sortie valide relue, enregistrements abîmés refusés)');

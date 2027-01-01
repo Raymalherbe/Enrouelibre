@@ -648,3 +648,50 @@ export async function searchPlace(query: string, near?: GeoPoint): Promise<Place
   return json.map((r) => ({ name: r.display_name, lat: Number(r.lat), lon: Number(r.lon) }));
 }
 
+/**
+ * Short place name taken from a start-screen label: « Le Poiré, Morville » →
+ * « Le Poiré », « Bourg-d'Oisans — pied de l'Alpe d'Huez » → « Bourg-d'Oisans ».
+ * Empty when the label is no place name (« Ma position » or tapped coordinates).
+ */
+export function shortPlaceName(label: string): string {
+  const text = label.replace(/\s+/g, ' ').trim();
+  if (text.length === 0 || /^ma position$/i.test(text)) return '';
+  // A tap on the map gives "lat, lon": no name to show, the point is reverse-geocoded.
+  if (/^-?\d+(?:[.,]\d+)?\s*,\s*-?\d+(?:[.,]\d+)?$/.test(text)) return '';
+  const first = text.split(/\s+—\s+|,/)[0].trim();
+  return first.slice(0, 48).trim();
+}
+
+/**
+ * Name of the place at a point (village, town or commune), for the Garmin
+ * activity title. Null when Nominatim cannot be read (offline, no answer).
+ */
+export async function reversePlace(
+  lon: number,
+  lat: number,
+  signal?: AbortSignal,
+): Promise<string | null> {
+  try {
+    const params = new URLSearchParams({
+      format: 'jsonv2',
+      zoom: '14',
+      lat: lat.toFixed(6),
+      lon: lon.toFixed(6),
+      'accept-language': 'fr',
+    });
+    const res = await fetch(`https://nominatim.openstreetmap.org/reverse?${params.toString()}`, {
+      headers: { Accept: 'application/json' },
+      signal,
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as { address?: Record<string, string>; name?: string };
+    const a = json.address ?? {};
+    const name =
+      a.village ?? a.town ?? a.municipality ?? a.city ?? a.hamlet ?? a.county ?? json.name ?? '';
+    const clean = name.replace(/\s+/g, ' ').trim();
+    return clean.length > 0 ? clean : null;
+  } catch {
+    return null;
+  }
+}
+

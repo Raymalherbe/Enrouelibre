@@ -11,7 +11,7 @@
 // Each message type is described once, as a layout of fields (number and type),
 // and every data message then carries only its values, in that order.
 
-import { TrackPoint } from './gpx';
+import { heartRateStats, TrackPoint } from './gpx';
 import { haversine } from './geo';
 
 export interface FitRide {
@@ -28,10 +28,23 @@ export interface FitRide {
   avgCadence: number;
   maxCadence: number;
   maxSpeed: number;
+  /** Place of the ride (start), added to the title Garmin shows. */
+  place?: string;
 }
 
 /** Title Garmin shows for the ride: the sport profile name and the file name. */
-export const GARMIN_TITLE = 'EnRoueLibre séance virtuelle';
+export const GARMIN_TITLE = 'EnRoueLibre sortie virtuelle';
+
+/** The title written in the file: the app's name, then the place when known. */
+export function garminTitle(place?: string | null): string {
+  const clean = (place ?? '').replace(/\s+/g, ' ').trim();
+  return clean.length > 0 ? `${GARMIN_TITLE} — ${clean}` : GARMIN_TITLE;
+}
+
+/** Characters a phone file system refuses: kept out of the downloaded file name. */
+function fileNameSafe(text: string): string {
+  return text.replace(/[\\/:*?"<>|]/g, '-').replace(/\s+/g, ' ').trim();
+}
 
 /** FIT times count seconds from 1989-12-31 00:00:00 UTC, not from 1970. */
 const FIT_EPOCH = 631065600;
@@ -186,13 +199,14 @@ const FILE_ID: Layout = [
   { num: 4, type: BASE_UINT32 }, // time created
 ];
 
-/** `record`: one tracked point, with the watts and cadence of that moment. */
+/** `record`: one tracked point, with the heart rate, watts and cadence of that moment. */
 const RECORD: Layout = [
   { num: 253, type: BASE_UINT32 }, // timestamp
   { num: 0, type: BASE_SINT32 }, // latitude, semicircles
   { num: 1, type: BASE_SINT32 }, // longitude, semicircles
   { num: 2, type: BASE_UINT16 }, // altitude, fifths of a metre offset by 500 m
   { num: 5, type: BASE_UINT32 }, // distance, centimetres
+  { num: 3, type: BASE_UINT8 }, // heart rate, bpm
   { num: 4, type: BASE_UINT8 }, // cadence, rpm
   { num: 7, type: BASE_UINT16 }, // power, watts
 ];
@@ -214,6 +228,8 @@ const LAP: Layout = [
   { num: 11, type: BASE_UINT16 }, // total calories
   { num: 13, type: BASE_UINT16 }, // average speed, mm/s
   { num: 14, type: BASE_UINT16 }, // maximum speed, mm/s
+  { num: 15, type: BASE_UINT8 }, // average heart rate, bpm
+  { num: 16, type: BASE_UINT8 }, // maximum heart rate, bpm
   { num: 17, type: BASE_UINT8 }, // average cadence
   { num: 18, type: BASE_UINT8 }, // maximum cadence
   { num: 19, type: BASE_UINT16 }, // average power
@@ -227,7 +243,7 @@ const LAP: Layout = [
 const SPORT: Layout = [
   { num: 0, type: BASE_ENUM }, // sport
   { num: 1, type: BASE_ENUM }, // sub-sport
-  { num: 3, type: BASE_STRING, size: 32 }, // name: activity title
+  { num: 3, type: BASE_STRING, size: 96 }, // name: activity title, with the place
 ];
 
 /** `session`: the lap again, plus the sport and the sub-sport Garmin files it by. */
@@ -247,6 +263,8 @@ const SESSION: Layout = [
   { num: 11, type: BASE_UINT16 }, // total calories
   { num: 14, type: BASE_UINT16 }, // average speed, mm/s
   { num: 15, type: BASE_UINT16 }, // maximum speed, mm/s
+  { num: 16, type: BASE_UINT8 }, // average heart rate, bpm
+  { num: 17, type: BASE_UINT8 }, // maximum heart rate, bpm
   { num: 18, type: BASE_UINT8 }, // average cadence
   { num: 19, type: BASE_UINT8 }, // maximum cadence
   { num: 20, type: BASE_UINT16 }, // average power
@@ -254,7 +272,7 @@ const SESSION: Layout = [
   { num: 22, type: BASE_UINT16 }, // total ascent, metres
   { num: 25, type: BASE_UINT16 }, // first lap index
   { num: 26, type: BASE_UINT16 }, // number of laps
-  { num: 110, type: BASE_STRING, size: 32 }, // sport profile name: activity title
+  { num: 110, type: BASE_STRING, size: 96 }, // sport profile name: activity title, with the place
 ];
 
 /** `activity`: which sessions this file holds, and the local clock of the ride. */
@@ -303,6 +321,7 @@ export function toFit(ride: FitRide): Uint8Array {
     // Distance at each point, measured on the ground the wheels covered.
     if (previous) ridden += haversine(previous, point);
     previous = point;
+    const hr = point.heartRate;
     data.write(1, [
       setTimestamp(point.time),
       semicircles(point.lat),
@@ -310,7 +329,8 @@ export function toFit(ride: FitRide): Uint8Array {
       clampUint(altitudeFifths(point.ele), 0xffff),
       clampUint(ridden * 100, 0xfffffffe),
       // 0xff / 0xffff are FIT's « no value » for those two widths.
-      point.cadence === undefined ? 0xff : point.cadence,
+      hr === undefined || hr <= 0 ? 0xff : clampUint(hr, 0xfe),
+      point.cadence === undefined ? 0xff : clampUint(point.cadence, 0xfe),
       point.power === undefined ? 0xffff : point.power,
     ]);
   }
@@ -324,6 +344,10 @@ export function toFit(ride: FitRide): Uint8Array {
   const ascent = clampUint(Math.max(ride.elevationGain, 0), 0xffff);
   const kcal = clampUint(calories(ride.avgPower, durationMs / 1000), 0xffff);
   const cycles = clampUint((ride.avgCadence * durationMs) / 1000 / 60, 0xfffffffe);
+  const heart = heartRateStats(points);
+  const avgHr = heart ? clampUint(heart.avg, 0xfe) : 0xff;
+  const maxHr = heart ? clampUint(heart.max, 0xfe) : 0xff;
+  const title = garminTitle(ride.place);
 
   const distance = clampUint(totalMetres * 100, 0xfffffffe);
 
@@ -345,8 +369,10 @@ export function toFit(ride: FitRide): Uint8Array {
     kcal,
     clampUint(avgSpeed, 0xffff),
     clampUint(maxSpeed, 0xffff),
-    clampUint(ride.avgCadence, 0xff),
-    clampUint(ride.maxCadence, 0xff),
+    avgHr,
+    maxHr,
+    clampUint(ride.avgCadence, 0xfe),
+    clampUint(ride.maxCadence, 0xfe),
     clampUint(ride.avgPower, 0xffff),
     clampUint(ride.maxPower, 0xffff),
     ascent,
@@ -372,14 +398,16 @@ export function toFit(ride: FitRide): Uint8Array {
     kcal,
     clampUint(avgSpeed, 0xffff),
     clampUint(maxSpeed, 0xffff),
-    clampUint(ride.avgCadence, 0xff),
-    clampUint(ride.maxCadence, 0xff),
+    avgHr,
+    maxHr,
+    clampUint(ride.avgCadence, 0xfe),
+    clampUint(ride.maxCadence, 0xfe),
     clampUint(ride.avgPower, 0xffff),
     clampUint(ride.maxPower, 0xffff),
     ascent,
     0, // first lap index
     1, // one lap
-    GARMIN_TITLE,
+    title,
   ]);
 
   // --- activity ----------------------------------------------------------
@@ -398,7 +426,7 @@ export function toFit(ride: FitRide): Uint8Array {
 
   // --- sport: the title Garmin shows for the ride -------------------------
   data.define(5, 12, SPORT);
-  data.write(5, [RECORD_SPORT_CYCLING, SUB_SPORT_VIRTUAL_ACTIVITY, GARMIN_TITLE]);
+  data.write(5, [RECORD_SPORT_CYCLING, SUB_SPORT_VIRTUAL_ACTIVITY, title]);
 
   // --- header, data, CRC ------------------------------------------------
   const headerSize = 14;
@@ -423,8 +451,10 @@ export function toFit(ride: FitRide): Uint8Array {
   return Uint8Array.from(all);
 }
 
-/** e.g. `EnRoueLibre séance virtuelle 2026-12-04 1030.fit`, in UTC like the track. */
-export function fitFileName(time: number): string {
+/** e.g. `EnRoueLibre sortie virtuelle — Le Poiré 2026-12-04 1030.fit`, in UTC like the track. */
+export function fitFileName(time: number, place?: string | null): string {
   const stamp = new Date(time).toISOString();
-  return `${GARMIN_TITLE} ${stamp.slice(0, 10)} ${stamp.slice(11, 16).replace(':', '')}.fit`;
+  return fileNameSafe(
+    `${garminTitle(place)} ${stamp.slice(0, 10)} ${stamp.slice(11, 16).replace(':', '')}.fit`,
+  );
 }

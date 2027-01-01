@@ -46,6 +46,8 @@ export interface SavedRide {
   workout: SavedRideWorkout;
   destination: { lon: number; lat: number; label: string } | null;
   route: GpxRoute | null;
+  /** Place of the ride (start), for the Garmin title; absent in older records. */
+  place?: string;
 }
 
 /** Object store of the ride in the shared database (see helmet.ts). */

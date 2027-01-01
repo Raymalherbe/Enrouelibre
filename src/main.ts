@@ -20,7 +20,16 @@ import { BackupData, BackupSettings, exportBackup, parseBackup } from './backup'
 import { DEFAULT_START, DEM_ZOOM, QUALITY_PRESETS, QualityPreset } from './config';
 import { ElevationService } from './elevation';
 import { bearing, GeoPoint, haversine, LocalProjection } from './geo';
-import { GpxRoute, RideTrack, gpxFileName, parseGpx, routeLength, toGpx, TrackPoint } from './gpx';
+import {
+  GpxRoute,
+  RideTrack,
+  gpxFileName,
+  heartRateStats,
+  parseGpx,
+  routeLength,
+  toGpx,
+  TrackPoint,
+} from './gpx';
 import {
   elevationPoints,
   GpxElevation,
@@ -86,7 +95,7 @@ import {
 } from './jersey';
 import { MapView } from './map2d';
 import { tcxFileName, toTcx } from './tcx';
-import { GARMIN_TITLE, fitFileName, toFit } from './fit';
+import { fitFileName, garminTitle, toFit } from './fit';
 import { RiderPreview } from './preview';
 import {
   BIKE_MASS_KG,
@@ -96,7 +105,7 @@ import {
   saveRider,
   wheelRadiusM,
 } from './rider';
-import { searchPlace, WorldData } from './osm';
+import { reversePlace, searchPlace, shortPlaceName, WorldData } from './osm';
 import { TILE_PREFETCH_MARGIN, TileWorldLoader, WorldAccumulator } from './tiles';
 import { climbRoad, colFromRoute, ColInfo, ColService, roadKey } from './cols';
 import { ClimbState, findClimb, findColDescent, findRoadClimb, findRoadDescent } from './climb';
@@ -239,6 +248,10 @@ let voiceEnabled = false;
 const VOICE_STORAGE = 'enrouelibre.voice';
 let trainer: TrainerLink = new SimulatedTrainer();
 let region = { lon: DEFAULT_START.lon, lat: DEFAULT_START.lat, radius: 1200 };
+/** Libellé du lieu de départ choisi sur l'écran d'accueil. */
+let startLabel = DEFAULT_START.label;
+/** Lieu court de la sortie en cours, écrit dans le titre des fichiers Garmin. */
+let ridePlace = '';
 
 // -- Sensors and environment chosen before leaving ---------------------------
 const heartSensor = new HeartRateSensor();
@@ -1256,6 +1269,7 @@ async function updatePickArrow(center: { lon: number; lat: number }): Promise<vo
 let pickerMarkerLon: number | null = null;
 let pickerMarkerLat: number | null = null;
 function pickPlace(lon: number, lat: number, label: string): void {
+  startLabel = label;
   ui.setPick(lon, lat, label);
   const first = pickerMarkerLon === null;
   pickerMarkerLon = lon;
@@ -1265,6 +1279,24 @@ function pickPlace(lon: number, lat: number, label: string): void {
     if (first) pickerMap.centerOn(lon, lat, 15);
   }
   void updatePickArrow({ lon, lat });
+}
+
+/**
+ * Lieu court de la sortie, pour le titre des fichiers Garmin : le nom choisi au
+ * départ, sinon le village lu sur la carte autour du point de départ.
+ */
+async function resolveRidePlace(lon: number, lat: number, label: string): Promise<string> {
+  const named = shortPlaceName(label);
+  if (named) return named;
+  // « Ma position » ou un point touché sur la carte : Nominatim donne le lieu.
+  // Une réponse lente est abandonnée plutôt que de retarder la balade.
+  const controller = new AbortController();
+  const timer = window.setTimeout(() => controller.abort(), 3500);
+  const reversed = await reversePlace(lon, lat, controller.signal);
+  window.clearTimeout(timer);
+  if (reversed) return shortPlaceName(reversed) || reversed;
+  const fallback = label.replace(/\s+/g, ' ').trim();
+  return /^ma position$/i.test(fallback) ? '' : fallback;
 }
 
 /** Choose the place to reach: the itinerary is computed when the ride starts. */
@@ -1409,6 +1441,18 @@ async function startRide(
   summaryOpen = false;
   loading = true;
   lastStartAttempt = { center, radius, inverted, restore };
+  // The ride's place is read while the world loads (one reverse lookup only
+  // when the start came from the map or the GPS and has no name yet).
+  const placePromise =
+    restore && restore.place !== undefined
+      ? Promise.resolve(restore.place)
+      : restore
+        ? resolveRidePlace(
+            restore.track[0]?.lon ?? center.lon,
+            restore.track[0]?.lat ?? center.lat,
+            '',
+          )
+        : resolveRidePlace(center.lon, center.lat, startLabel);
   // Each ride starts on the quality the rider chose; the automatic reduction
   // measures the new ride from zero.
   autoQuality.reset();
@@ -1466,6 +1510,7 @@ async function startRide(
     if (!nearest) throw new Error('Impossible de trouver une route à ce point de départ.');
 
     // A fallback source may have delivered a smaller area than requested.
+    ridePlace = await placePromise;
     region = { lon: center.lon, lat: center.lat, radius: data.radius };
     pruneAnchor = { lon: center.lon, lat: center.lat };
     tilePrefetchAnchor = null;
@@ -2005,6 +2050,8 @@ function loop(): void {
   scene.render();
 
   const now = performance.now();
+  // A belt silent for a few seconds is a rider who lost it or took it off.
+  const heartNow = heartSensor.connected && now - lastBeatAt < 6000 ? heartRate : null;
 
   // Keep the ride on the phone while it rolls: a quit or a closed tab can
   // continue it from the home screen.
@@ -2016,9 +2063,7 @@ function loop(): void {
   if (now - lastUiPaint > 90) {
     lastUiPaint = now;
     ui.updateTelemetry(telemetry);
-    ui.setHeartRate(
-      heartSensor.connected && performance.now() - lastBeatAt < 6000 ? heartRate : null,
-    );
+    ui.setHeartRate(heartNow);
     ui.setTurns(ride.awaitingChoice, autoSide);
     if (ride.awaitingChoice) ui.updateCountdown(ride.countdownRemaining);
     if (ride.awaitingChoice) ui.setRoadName(ride.roadLabel);
@@ -2093,6 +2138,7 @@ function loop(): void {
       rideTrack.add(geo.lon, geo.lat, pose.altitude, Date.now(), {
         power: telemetry.power,
         cadence: telemetry.cadence,
+        heartRate: heartNow,
       })
     ) {
       // The whole trace goes to MapLibre as one GeoJSON: redrawing it at every
@@ -4068,6 +4114,7 @@ function captureRide(): SavedRide | null {
     },
     destination: destination ? { ...destination } : null,
     route: route ? { name: route.name, points: route.points.map((point) => ({ ...point })) } : null,
+    place: ridePlace,
   };
 }
 
@@ -4444,6 +4491,8 @@ function quitToSummary(): void {
   ui.setRunning(false);
   const t = physics.telemetry();
   const kmh = (mps: number) => `${(mps * 3.6).toFixed(1).replace('.', ',')} km/h`;
+  const track = rideTrack.points.map((point) => ({ ...point }));
+  const heart = heartRateStats(track);
   const stats: SummaryStat[] = [
     { label: 'Durée', value: clock(t.time) },
     { label: 'Distance', value: `${(t.distance / 1000).toFixed(2).replace('.', ',')} km` },
@@ -4454,6 +4503,12 @@ function quitToSummary(): void {
     { label: 'Puissance max', value: `${Math.round(physics.maxPower)} W` },
     { label: 'Cadence moy.', value: `${Math.round(t.avgCadence)} rpm` },
     { label: 'Cadence max', value: `${Math.round(physics.maxCadence)} rpm` },
+    ...(heart
+      ? [
+          { label: 'FC moy.', value: `${heart.avg} bpm` },
+          { label: 'FC max', value: `${heart.max} bpm` },
+        ]
+      : []),
     { label: 'Pente moy.', value: `${t.avgGrade.toFixed(1).replace('.', ',')} %` },
     { label: 'Altitude moy.', value: `${Math.round(t.avgAltitude)} m` },
   ];
@@ -4461,7 +4516,6 @@ function quitToSummary(): void {
   viewedHistory = null;
   // The finished ride joins the history of the phone: its summary, its track
   // and the raw figures the GPX, TCX and FIT downloads need later.
-  const track = rideTrack.points.map((point) => ({ ...point }));
   if (t.time > 0 && track.length > 0) {
     const entry: RideHistoryEntry = {
       version: 1,
@@ -4480,6 +4534,7 @@ function quitToSummary(): void {
         maxSpeed: physics.maxSpeed,
       },
       track,
+      place: ridePlace,
     };
     void addRideHistory(entry).then(() => refreshRideHistory());
   }
@@ -4494,8 +4549,10 @@ function quitToSummary(): void {
 }
 
 /** The figures and trace of the ride open in the summary: the live ride, or one of the history. */
-function summaryRide(): (RideHistoryMetrics & { points: readonly TrackPoint[] }) | null {
-  if (viewedHistory) return { points: viewedHistory.track, ...viewedHistory.metrics };
+function summaryRide(): (RideHistoryMetrics & { points: readonly TrackPoint[]; place: string }) | null {
+  if (viewedHistory) {
+    return { points: viewedHistory.track, ...viewedHistory.metrics, place: viewedHistory.place ?? '' };
+  }
   if (!started || rideTrack.points.length === 0) return null;
   const t = physics.telemetry();
   return {
@@ -4509,6 +4566,7 @@ function summaryRide(): (RideHistoryMetrics & { points: readonly TrackPoint[] })
     avgCadence: t.avgCadence,
     maxCadence: physics.maxCadence,
     maxSpeed: physics.maxSpeed,
+    place: ridePlace,
   };
 }
 
@@ -4531,18 +4589,23 @@ function downloadTcx(): void {
     ui.toast('Aucune sortie à télécharger.');
     return;
   }
+  const title = garminTitle(ride.place);
   const tcx = toTcx({
-    name: GARMIN_TITLE,
+    name: title,
     points: ride.points,
     start: ride.start,
     duration: ride.duration,
     distance: ride.distance,
     elevationGain: ride.elevationGain,
     avgPower: ride.avgPower,
+    avgCadence: ride.avgCadence,
     maxSpeed: ride.maxSpeed,
   });
-  saveBlob(new Blob([tcx], { type: 'application/vnd.garmin.tcx+xml' }), tcxFileName(ride.start));
-  ui.toast(`Séance « ${GARMIN_TITLE} » téléchargée (.tcx).`, 4000);
+  saveBlob(
+    new Blob([tcx], { type: 'application/vnd.garmin.tcx+xml' }),
+    tcxFileName(ride.start, ride.place),
+  );
+  ui.toast(`Séance « ${title} » téléchargée (.tcx).`, 4000);
 }
 
 /** The same ride as a FIT: the only file Garmin files under « Vélo virtuel ». */
@@ -4552,6 +4615,7 @@ function downloadFit(): void {
     ui.toast('Aucune sortie à télécharger.');
     return;
   }
+  const title = garminTitle(ride.place);
   const bytes = toFit({
     points: ride.points,
     start: ride.start,
@@ -4563,12 +4627,13 @@ function downloadFit(): void {
     avgCadence: ride.avgCadence,
     maxCadence: ride.maxCadence,
     maxSpeed: ride.maxSpeed,
+    place: ride.place,
   });
   saveBlob(
     new Blob([bytes.buffer as ArrayBuffer], { type: 'application/vnd.garmin.fit' }),
-    fitFileName(ride.start),
+    fitFileName(ride.start, ride.place),
   );
-  ui.toast(`Séance « ${GARMIN_TITLE} » téléchargée (.fit, vélo virtuel).`, 4000);
+  ui.toast(`Séance « ${title} » téléchargée (.fit, vélo virtuel).`, 4000);
 }
 
 /** The trace of the ride open in the summary, as a GPX 1.1 file. */
@@ -4622,6 +4687,7 @@ function quitRide(): void {
   world = null;
   accumulator = null;
   pruneAnchor = null;
+  ridePlace = '';
   graph = null;
   hf = null;
   proj = null;

@@ -29,6 +29,8 @@ export interface RideHistoryEntry {
   workout: SummaryWorkout | null;
   metrics: RideHistoryMetrics;
   track: TrackPoint[];
+  /** Place of the ride (start), for the Garmin title; absent in older entries. */
+  place?: string;
 }
 
 /** Object store of finished rides, in the shared database (see helmet.ts). */
@@ -59,6 +61,7 @@ export function readHistoryEntry(value: unknown): RideHistoryEntry | null {
   if (!entry.metrics || typeof entry.metrics !== 'object') return null;
   if (METRIC_KEYS.some((key) => !finite(entry.metrics?.[key]))) return null;
   if (!Array.isArray(entry.stats) || !Array.isArray(entry.track)) return null;
+  if (entry.place !== undefined && typeof entry.place !== 'string') return null;
   return entry as RideHistoryEntry;
 }
 

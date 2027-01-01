@@ -1,13 +1,13 @@
 // Ride export for Garmin: a TCX file (Training Center Database v2), the format
 // Garmin Connect imports as a recorded activity — the virtual ride "En roue
-// libre", with its track, its altitude and, point by point, the watts and the
-// cadence when the ride kept them.
+// libre", with its track, its altitude and, point by point, the heart rate,
+// the watts and the cadence when the ride kept them.
 //
 // Everything is XML written here, by hand: no dependency, and the file stays
 // small enough to send from a phone.
 
-import { TrackPoint } from './gpx';
-import { GARMIN_TITLE } from './fit';
+import { heartRateStats, TrackPoint } from './gpx';
+import { garminTitle } from './fit';
 
 export interface TcxRide {
   /** Ride name, shown by Garmin Connect. */
@@ -21,6 +21,8 @@ export interface TcxRide {
   distance: number;
   elevationGain: number;
   avgPower: number;
+  /** Average cadence of the ride, in rpm; the lap carries it as its Cadence. */
+  avgCadence?: number;
   maxSpeed: number;
 }
 
@@ -57,6 +59,8 @@ function calories(avgPower: number, duration: number): number {
 export function toTcx(ride: TcxRide): string {
   const points = ride.points;
   const first = points.length > 0 ? points[0].time : ride.start;
+  const heart = heartRateStats(points);
+  const cadence = ride.avgCadence !== undefined && ride.avgCadence > 0 ? Math.round(ride.avgCadence) : null;
   const lines = [
     '<?xml version="1.0" encoding="UTF-8"?>',
     '<TrainingCenterDatabase',
@@ -72,10 +76,22 @@ export function toTcx(ride: TcxRide): string {
     `        <DistanceMeters>${ride.distance.toFixed(1)}</DistanceMeters>`,
     `        <MaximumSpeed>${ride.maxSpeed.toFixed(2)}</MaximumSpeed>`,
     `        <Calories>${calories(ride.avgPower, ride.duration)}</Calories>`,
-    '        <Intensity>Active</Intensity>',
-    '        <TriggerMethod>Manual</TriggerMethod>',
-    '        <Track>',
   ];
+  // Schema order of a Lap: Calories, AverageHeartRateBpm, MaximumHeartRateBpm,
+  // Intensity, Cadence, TriggerMethod, Track, Notes, Extensions. A strict
+  // reader (Garmin Connect among them) rejects the file in another order.
+  if (heart) {
+    lines.push('        <AverageHeartRateBpm>');
+    lines.push(`          <Value>${heart.avg}</Value>`);
+    lines.push('        </AverageHeartRateBpm>');
+    lines.push('        <MaximumHeartRateBpm>');
+    lines.push(`          <Value>${heart.max}</Value>`);
+    lines.push('        </MaximumHeartRateBpm>');
+  }
+  lines.push('        <Intensity>Active</Intensity>');
+  if (cadence !== null) lines.push(`        <Cadence>${Math.min(254, cadence)}</Cadence>`);
+  lines.push('        <TriggerMethod>Manual</TriggerMethod>');
+  lines.push('        <Track>');
 
   for (const point of points) {
     lines.push('          <Trackpoint>');
@@ -85,8 +101,13 @@ export function toTcx(ride: TcxRide): string {
     lines.push(`              <LongitudeDegrees>${point.lon.toFixed(6)}</LongitudeDegrees>`);
     lines.push('            </Position>');
     lines.push(`            <AltitudeMeters>${point.ele.toFixed(1)}</AltitudeMeters>`);
+    if (point.heartRate !== undefined && point.heartRate > 0) {
+      lines.push('            <HeartRateBpm>');
+      lines.push(`              <Value>${Math.min(254, Math.round(point.heartRate))}</Value>`);
+      lines.push('            </HeartRateBpm>');
+    }
     if (point.cadence !== undefined) {
-      lines.push(`            <Cadence>${Math.round(point.cadence)}</Cadence>`);
+      lines.push(`            <Cadence>${Math.min(254, Math.round(point.cadence))}</Cadence>`);
     }
     if (point.power !== undefined) {
       lines.push('            <Extensions>');
@@ -108,7 +129,7 @@ export function toTcx(ride: TcxRide): string {
   // The schema fixes the order of an Activity: Id, Lap, Notes, Training,
   // Creator, Extensions. Notes before Creator, or a strict reader (Garmin
   // Connect among them) rejects the whole file.
-  lines.push(`      <Notes>${escapeXml(ride.name || GARMIN_TITLE)}</Notes>`);
+  lines.push(`      <Notes>${escapeXml(ride.name || garminTitle())}</Notes>`);
   lines.push('      <Creator xsi:type="Device_t">');
   lines.push(`        <Name>${escapeXml(TCX_CREATOR)}</Name>`);
   lines.push('        <UnitId>0</UnitId>');
@@ -125,8 +146,9 @@ export function toTcx(ride: TcxRide): string {
   return lines.join('\n');
 }
 
-/** e.g. `EnRoueLibre séance virtuelle 2026-12-04 1030.tcx`, in UTC like the track. */
-export function tcxFileName(time: number): string {
+/** e.g. `EnRoueLibre sortie virtuelle — Le Poiré 2026-12-04 1030.tcx`, in UTC like the track. */
+export function tcxFileName(time: number, place?: string | null): string {
   const stamp = iso(time);
-  return `${GARMIN_TITLE} ${stamp.slice(0, 10)} ${stamp.slice(11, 16).replace(':', '')}.tcx`;
+  const base = `${garminTitle(place)} ${stamp.slice(0, 10)} ${stamp.slice(11, 16).replace(':', '')}.tcx`;
+  return base.replace(/[\\/:*?"<>|]/g, '-').replace(/\s+/g, ' ').trim();
 }

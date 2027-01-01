@@ -10,9 +10,11 @@ export interface TrackPoint {
   ele: number;
   /** Timestamp, milliseconds since the epoch. */
   time: number;
-  /** Watts and cadence ridden at that point (TCX export; absent in GPX reads). */
+  /** Watts and cadence ridden at that point (Garmin exports; absent in GPX reads). */
   power?: number;
   cadence?: number;
+  /** Heart rate in bpm when a belt or watch measured it (Garmin exports). */
+  heartRate?: number;
 }
 
 export interface TrackMeta {
@@ -38,16 +40,19 @@ export class RideTrack {
     lat: number,
     ele: number,
     time: number,
-    /** Watts and cadence at that point, for the TCX a Garmin can read. */
-    effort?: { power: number; cadence: number },
+    /** Watts, cadence and heart rate at that point, for Garmin exports. */
+    effort?: { power: number; cadence: number; heartRate?: number | null },
   ): boolean {
     const last = this.points[this.points.length - 1];
     if (last && haversine(last, { lon, lat }) < TRACK_SPACING) return false;
-    this.points.push(
-      effort
-        ? { lon, lat, ele, time, power: effort.power, cadence: effort.cadence }
-        : { lon, lat, ele, time },
-    );
+    const point: TrackPoint = effort
+      ? { lon, lat, ele, time, power: effort.power, cadence: effort.cadence }
+      : { lon, lat, ele, time };
+    const hr = effort?.heartRate;
+    if (hr !== undefined && hr !== null && Number.isFinite(hr) && hr > 0) {
+      point.heartRate = Math.round(hr);
+    }
+    this.points.push(point);
     if (this.points.length > TRACK_MAX_POINTS) {
       // Halving the points doubles the spacing: the start of the ride is kept,
       // unlike dropping the oldest point at every tick.
@@ -66,6 +71,25 @@ export class RideTrack {
   pairs(): Array<[number, number]> {
     return this.points.map((point) => [point.lon, point.lat]);
   }
+}
+
+/**
+ * Average and maximum heart rate of the tracked points that carry one, or null
+ * when no belt measured the ride. Shared by the summary and the Garmin files.
+ */
+export function heartRateStats(points: readonly TrackPoint[]): { avg: number; max: number } | null {
+  let sum = 0;
+  let count = 0;
+  let max = 0;
+  for (const point of points) {
+    const hr = point.heartRate;
+    if (hr === undefined || !Number.isFinite(hr) || hr <= 0) continue;
+    sum += hr;
+    count++;
+    if (hr > max) max = hr;
+  }
+  if (count === 0) return null;
+  return { avg: Math.round(sum / count), max: Math.round(max) };
 }
 
 export function isoTime(ms: number): string {

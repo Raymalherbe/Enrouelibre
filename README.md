@@ -316,7 +316,8 @@ Le bouton **■ en haut à droite** met la balade en pause et ouvre une feuille 
 **Reprendre**, ou **Quitter la balade**. Quitter n'enlève rien : l'écran de
 **résumé de la sortie** s'affiche, avec le **parcours sur une carte**, toutes
 les statistiques (durée, distance, D+, vitesses, puissances et cadences
-moyennes et maximales, pente et altitude moyennes) et, si une séance était
+moyennes et maximales, fréquence cardiaque moyenne et maximale quand un
+capteur cardio a mesuré la sortie, pente et altitude moyennes) et, si une séance était
 chargée, le **détail bloc par bloc** : ce qui était demandé, le temps réellement
 roulé et la puissance moyenne de chaque bloc, coché quand il est allé au bout.
 Fermer ce résumé quitte la balade, mais **elle n'est pas perdue** : l'écran
@@ -330,21 +331,29 @@ et dès que la page passe en arrière-plan : si Android Chrome ferme l'onglet,
 le bouton **Reprendre la balade** revient à l'ouverture suivante. Démarrer une
 nouvelle balade remplace celle qui était mise de côté.
 
-Deux boutons écrivent la **séance virtuelle « Enrouelibre séance virtuelle »**,
-avec la trace, l'altitude, la cadence et les watts point par point :
+Deux boutons écrivent la **sortie virtuelle « EnRoueLibre sortie virtuelle — lieu de départ »**
+(par exemple « EnRoueLibre sortie virtuelle — Le Poiré »), avec la trace, l'altitude, la
+fréquence cardiaque, la cadence et les watts point par point. Le lieu est celui du départ
+choisi sur l'écran d'accueil ; pour « Ma position » ou un point touché sur la carte, le
+village est lu autour du point par Nominatim, et à défaut le titre reste
+« EnRoueLibre sortie virtuelle ».
 
 - **« Télécharger pour Garmin (.fit — vélo virtuel) »** : un fichier **FIT**
   dont le sport est `cycling` et le sous-sport `virtual_activity` (58). Garmin
   Connect le classe tout seul en **Vélo virtuel**, avec l'icône et le type
-  d'activité correspondants. Le titre « Enrouelibre séance virtuelle » est
-  inscrit dans le message `sport` (nom du profil) et dans le nom du fichier
-  (`Enrouelibre séance virtuelle AAAA-MM-JJ HHMM.fit`).
+  d'activité correspondants. Le titre complet est inscrit dans le message `sport`
+  (nom du profil), dans `sport_profile_name` de la session et dans le nom du
+  fichier (`EnRoueLibre sortie virtuelle — Lieu AAAA-MM-JJ HHMM.fit`). Chaque
+  point porte la cadence (champ 4) et la fréquence cardiaque (champ 3) ; le tour
+  et la session ont leurs moyennes et maxima (cadence 17/18 et 18/19, cœur 15/16
+  et 16/17).
 - **« Télécharger pour Garmin (.tcx) »** : un fichier **TCX** (Training Center
   Database v2). Le TCX ne sait pas décrire un type : `Sport` n'accepte que
   `Running`, `Biking` ou `Other`. Garmin Connect crée donc une activité
-  **Vélo**, et le titre « Enrouelibre séance virtuelle » reste dans les
-  **notes** et dans le nom du fichier ; le type se change à la main
-  (⚙ → Modifier → Type d'activité).
+  **Vélo**, et le titre complet reste dans les **notes** et dans le nom du
+  fichier ; le type se change à la main (⚙ → Modifier → Type d'activité). Chaque
+  point porte `<HeartRateBpm>` et `<Cadence>`, et le tour porte
+  `<AverageHeartRateBpm>`, `<MaximumHeartRateBpm>` et sa cadence moyenne.
 
 Les deux s'importent dans Garmin Connect par *Activités → Importer une
 activité*.
