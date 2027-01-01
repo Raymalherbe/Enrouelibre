@@ -464,6 +464,14 @@ export class TileWorldLoader {
   }
 
   /**
+   * Forget that some tiles were already handed to this ride: the ground they
+   * cover was dropped from the kept world, so coming back claims them again.
+   */
+  release(keys: string[]): void {
+    for (const key of keys) this.claimed.delete(key);
+  }
+
+  /**
    * Like `loadAround`, but remembers which tiles the ride has already added to
    * its scene: `fresh` holds only the tiles never delivered before. A tile
    * warmed by `prefetch` is still fresh until a ride claims it.
@@ -628,6 +636,28 @@ export interface AccumulationResult {
   totalTiles: number;
 }
 
+/** What one prune removed from the accumulated world. */
+export interface PruneResult {
+  /** Tiles the caller must release from the ride's claims. */
+  released: string[];
+  droppedWays: number;
+  droppedTrees: number;
+  droppedFurniture: number;
+}
+
+/** Distance from a point to a tile rectangle, in metres (zero inside). */
+function tileGap(bbox: BBox, center: GeoPoint): number {
+  const kx = METRES_PER_DEG * Math.cos(clampLat(center.lat) * DEG);
+  const kz = METRES_PER_DEG;
+  const west = (bbox.west - center.lon) * kx;
+  const east = (bbox.east - center.lon) * kx;
+  const south = (bbox.south - center.lat) * kz;
+  const north = (bbox.north - center.lat) * kz;
+  const gapX = Math.max(-east, 0, west);
+  const gapZ = Math.max(-north, 0, south);
+  return Math.hypot(gapX, gapZ);
+}
+
 /**
  * The decor world of a ride, grown tile after tile. Each way and each tree
  * enters once, even when two adjacent tiles both return it: the scene can then
@@ -642,6 +672,8 @@ export class WorldAccumulator {
   private sources = new Set<string>();
   private tileKeys = new Set<string>();
   private tileCount = 0;
+  /** Rectangle of every tile still held in the world. */
+  private tiles = new Map<string, BBox>();
 
   constructor(center: GeoPoint = { lon: 0, lat: 0 }, radius = 0) {
     this.world = emptyWorld(center, radius, 'OSM');
@@ -656,7 +688,62 @@ export class WorldAccumulator {
     this.sources.clear();
     this.tileKeys.clear();
     this.tileCount = 0;
+    this.tiles.clear();
     for (const bucket of WAY_BUCKETS) this.seen.set(bucket, new Set());
+  }
+
+  /**
+   * Drop everything that lies wholly outside a disc around `center`.
+   *
+   * A very long ride used to keep the roads and decor of every tile it ever
+   * crossed. Once the rider has left that ground far behind, the old part is
+   * removed and its keys are forgotten: back in the place, the tiles are
+   * claimed again and their content enters the world a second time. A way
+   * that still reaches into the disc is kept whole, so no road is cut at the
+   * edge of the kept ground.
+   */
+  prune(center: GeoPoint, radius: number): PruneResult {
+    const limit = Math.max(0, radius);
+    const kx = METRES_PER_DEG * Math.cos(clampLat(center.lat) * DEG);
+    const kz = METRES_PER_DEG;
+    let droppedWays = 0;
+    for (const bucket of WAY_BUCKETS) {
+      const kept = this.world[bucket].filter((way) => wayTouchesDisc(way, center, limit));
+      droppedWays += this.world[bucket].length - kept.length;
+      this.world[bucket] = kept;
+      // Keys of the dropped ways leave the dedupe set: seen again, the way
+      // enters the world again.
+      const seen = this.seen.get(bucket)!;
+      seen.clear();
+      for (const way of kept) seen.add(`${bucket}:${wayKey(way)}`);
+    }
+    const limit2 = (limit + 2) ** 2;
+    const within = (point: GeoPoint): boolean => {
+      const x = (point.lon - center.lon) * kx;
+      const z = (point.lat - center.lat) * kz;
+      return x * x + z * z <= limit2;
+    };
+    const trees = this.world.trees.filter(within);
+    const droppedTrees = this.world.trees.length - trees.length;
+    this.world.trees = trees;
+    this.seenTrees.clear();
+    for (const tree of trees) this.seenTrees.add(`${tree.lat.toFixed(7)},${tree.lon.toFixed(7)}`);
+    const furniture = this.world.furniture.filter(within);
+    const droppedFurniture = this.world.furniture.length - furniture.length;
+    this.world.furniture = furniture;
+    this.seenFurniture.clear();
+    for (const point of furniture) {
+      this.seenFurniture.add(`${point.lat.toFixed(7)},${point.lon.toFixed(7)}`);
+    }
+    const released: string[] = [];
+    for (const [key, bbox] of [...this.tiles]) {
+      if (tileGap(bbox, center) <= limit) continue;
+      released.push(key);
+      this.tiles.delete(key);
+    }
+    this.world.center = { lon: center.lon, lat: center.lat };
+    this.world.radius = limit;
+    return { released, droppedWays, droppedTrees, droppedFurniture };
   }
 
   /** Add tile samples and return only what was not already in the world. */
@@ -700,6 +787,7 @@ export class WorldAccumulator {
         this.world.furniture.push(point);
       }
       if (sample.data.source) this.sources.add(sample.data.source);
+      this.tiles.set(sample.tile.key, sample.tile.bbox);
       if (!this.tileKeys.has(sample.tile.key)) {
         this.tileKeys.add(sample.tile.key);
         this.tileCount++;

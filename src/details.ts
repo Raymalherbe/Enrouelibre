@@ -3843,6 +3843,58 @@ export class DetailLayer {
   }
 
   /**
+   * Drop the cell data far behind the rider. A very long ride kept the
+   * buildings, trees and barriers of every tile it ever crossed, while the
+   * layer only draws the cells around the rider. The kept cells stay on
+   * screen; the dropped ones are built again from their tiles if the rider
+   * ever comes back. Returns the number of cells removed.
+   */
+  prune(centerX: number, centerZ: number, radius: number, roads: RawWay[]): number {
+    const keep = Math.max(0, radius) + CELL;
+    let dropped = 0;
+    for (const key of [...this.data.keys()]) {
+      const [cx, cz] = key.split(',').map(Number);
+      const d = Math.hypot((cx + 0.5) * CELL - centerX, (cz + 0.5) * CELL - centerZ);
+      if (d <= keep) continue;
+      this.data.delete(key);
+      const cell = this.cells.get(key);
+      if (cell) this.removeCell(key, cell);
+      this.boxesByCell.delete(key);
+      this.photoCells.delete(key);
+      this.photoRefreshQueued.delete(key);
+      dropped++;
+    }
+    if (dropped === 0) return 0;
+    this.boxCache = null;
+    this.pending = this.pending.filter((key) => this.data.has(key));
+    for (const key of [...this.queued]) if (!this.data.has(key)) this.queued.delete(key);
+    // Street plates: forget the roads and positions that left with the cells,
+    // so a way met again gets its plate back.
+    const wayIds = new Set<number>();
+    for (const way of roads) wayIds.add(way.id);
+    for (const id of [...this.seenStreetWays]) if (!wayIds.has(id)) this.seenStreetWays.delete(id);
+    // A kept cell can carry a plate up to one cell radius from its centre:
+    // keep that margin so no disposed texture stays on a standing plate.
+    const plateKeep = keep + CELL * 2;
+    for (const [label, list] of [...this.streetNamePlaced]) {
+      const kept = list.filter((p) => Math.hypot(p.x - centerX, p.z - centerZ) <= plateKeep);
+      if (kept.length > 0) this.streetNamePlaced.set(label, kept);
+      else this.streetNamePlaced.delete(label);
+    }
+    // Textures of street names no longer standing on any kept plate.
+    for (const [label, material] of [...this.nameMaterials]) {
+      if (this.streetNamePlaced.has(label)) continue;
+      material.map?.dispose();
+      material.dispose();
+      this.nameMaterials.delete(label);
+    }
+    this.roads = roads;
+    if (this.proj) this.roadIndex = buildRoadIndex(roads, this.proj, this.junctions);
+    this.hedgeDetailDirty = true;
+    return dropped;
+  }
+
+  /**
    * Wanted camera position, pulled in front of the first building between the
    * rider and that position: the chase camera slides along the façade instead of
    * ending up inside a house.

@@ -6,7 +6,7 @@
 import { ElevationService } from '../src/elevation';
 import { DEG, GeoPoint, LocalProjection } from '../src/geo';
 import { RoadGraph } from '../src/graph';
-import { LandCover } from '../src/landcover';
+import { LandCover, SURFACE } from '../src/landcover';
 import { oldestKeys, type DemStorage, type TileStorage } from '../src/offline';
 import { buildBboxQuery, type BBox, type RawWay, type WorldData } from '../src/osm';
 import {
@@ -690,6 +690,122 @@ async function checkOfflineElevationCache(): Promise<void> {
   );
 }
 
+/**
+ * A long ride must not keep the roads and decor of the whole trace: once the
+ * rider has left the start far behind, pruning drops them and releases their
+ * tiles, so coming back claims and adds them again without doubling anything.
+ */
+async function checkPruneOldGround(): Promise<void> {
+  const nearTile = tileAt(CENTER.lon, CENTER.lat);
+  const farPoint = geoAt(8000, 0);
+  const farTile = tileAt(farPoint.lon, farPoint.lat);
+  if (nearTile.key === farTile.key) throw new Error('élagage : les deux lieux doivent être dans deux tuiles');
+  const nearRoad = way(1, [geoAt(-50, 0), geoAt(50, 0)]);
+  const nearTree = geoAt(20, 20);
+  const farRoad = way(2, [geoAt(7950, 0), geoAt(8050, 0)]);
+  const farTree = geoAt(8000, 10);
+  // A road spanning both places: it still reaches the rider, so it stays whole.
+  const longRoad = way(3, [geoAt(-50, 30), geoAt(8050, 30)]);
+  const nearData = emptyWorld('Test', CENTER);
+  nearData.roads = [nearRoad, longRoad];
+  nearData.trees = [nearTree];
+  const farData = emptyWorld('Test', farPoint);
+  farData.roads = [farRoad];
+  farData.trees = [farTree];
+
+  const acc = new WorldAccumulator(CENTER, 1000);
+  acc.addSamples(CENTER, 1000, [
+    { tile: nearTile, data: nearData },
+    { tile: farTile, data: farData },
+  ]);
+  const initialRoads = acc.world.roads.length;
+  const initialTrees = acc.world.trees.length;
+  if (initialRoads !== 3 || initialTrees !== 2) {
+    throw new Error('élagage : le monde initial doit contenir 3 routes et 2 arbres');
+  }
+
+  // The rider is now 8 km east: the start is far behind and leaves the world.
+  const keep = 1500;
+  const pruned = acc.prune(farPoint, keep);
+  if (pruned.droppedWays !== 1 || pruned.droppedTrees !== 1) {
+    throw new Error(
+      `élagage : ${pruned.droppedWays} route(s) et ${pruned.droppedTrees} arbre(s) retirés au lieu de 1 et 1`,
+    );
+  }
+  const keptIds = acc.world.roads.map((item) => item.id).sort();
+  if (keptIds.join() !== '2,3') {
+    throw new Error(`élagage : routes gardées ${keptIds.join()} au lieu de 2,3 (la longue route reste entière)`);
+  }
+  const remainingTrees = acc.world.trees.length;
+  if (remainingTrees !== 1 || acc.world.trees[0].lat !== farTree.lat) {
+    throw new Error('élagage : seul l’arbre proche du coureur doit rester');
+  }
+  if (!pruned.released.includes(nearTile.key) || pruned.released.includes(farTile.key)) {
+    throw new Error(
+      `élagage : tuiles relâchées ${pruned.released.join() || 'aucune'} (la tuile de départ doit l’être, pas celle du coureur)`,
+    );
+  }
+
+  // Back at the start: the same tiles come again and add only what left.
+  const back = acc.prune(CENTER, keep);
+  if (!back.released.includes(farTile.key)) throw new Error('élagage : retour au départ, la tuile lointaine doit être relâchée');
+  const again = acc.addSamples(CENTER, 1000, [
+    { tile: nearTile, data: nearData },
+    { tile: farTile, data: farData },
+  ]);
+  if (again.addedWays !== 2 || again.addedTrees !== 2) {
+    throw new Error(
+      `élagage : au retour, ${again.addedWays} route(s) et ${again.addedTrees} arbre(s) ajoutés au lieu de 2 et 2 (la route longue n’est pas doublée)`,
+    );
+  }
+  const backRoads = acc.world.roads.length;
+  const backTrees = acc.world.trees.length;
+  if (backRoads !== 3 || backTrees !== 2) {
+    throw new Error('élagage : au retour, le monde doit retrouver ses 3 routes et 2 arbres sans doublon');
+  }
+
+  // The loader releases the tiles with the ground, so a return claims them again.
+  const loader = new TileWorldLoader(tileFetcher(() => {}), { maxCached: 40, maxConcurrent: 2, storage: null });
+  const radius = 400;
+  const claimed = await loader.claimAround(CENTER, radius);
+  const keys = claimed.samples.map((sample) => sample.tile.key);
+  loader.release(keys);
+  const reclaimed = await loader.claimAround(CENTER, radius);
+  if (reclaimed.fresh.length !== keys.length) {
+    throw new Error(
+      `élagage : ${reclaimed.fresh.length} tuile(s) fraîches après libération au lieu de ${keys.length}`,
+    );
+  }
+
+  // The land cover drops the woods far behind and keeps those around the rider.
+  const proj = new LocalProjection(CENTER.lon, CENTER.lat);
+  const nearWood = way(
+    10,
+    [geoAt(-60, -60), geoAt(60, -60), geoAt(60, 60), geoAt(-60, 60), geoAt(-60, -60)],
+    { natural: 'wood' },
+  );
+  const farWood = way(
+    11,
+    [geoAt(7940, -60), geoAt(8060, -60), geoAt(8060, 60), geoAt(7940, 60), geoAt(7940, -60)],
+    { natural: 'wood' },
+  );
+  const cover = LandCover.build([nearWood, farWood], proj);
+  if (cover.at(0, 0) !== SURFACE.Forest || cover.at(8000, 0) !== SURFACE.Forest) {
+    throw new Error('élagage : le couvert doit connaître les deux forêts avant le nettoyage');
+  }
+  const dropped = cover.retain(0, 0, 2000);
+  if (dropped !== 1 || cover.areas.length !== 1) {
+    throw new Error(`élagage : ${dropped} forêt(s) retirée(s) au lieu de 1`);
+  }
+  if (cover.at(0, 0) !== SURFACE.Forest || cover.at(8000, 0) !== -1) {
+    throw new Error('élagage : la forêt proche doit rester et la lointaine disparaître');
+  }
+
+  console.log(
+    'élagage : vieux sol retiré OK (routes, arbres et tuiles relâchées, retour sans doublon, forêts lointaines retirées)',
+  );
+}
+
 export async function runTileChecks(): Promise<void> {
   checkGrid();
   checkMergeAndSeam();
@@ -698,4 +814,5 @@ export async function runTileChecks(): Promise<void> {
   checkCacheEvictionOrder();
   await checkOfflineTileCache();
   await checkOfflineElevationCache();
+  await checkPruneOldGround();
 }

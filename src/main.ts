@@ -225,6 +225,8 @@ let pickerMap: MapView | null = null;
 let hudMap: MapView | null = null;
 let world: WorldData | null = null;
 let accumulator: WorldAccumulator | null = null;
+/** Rider position where the old part of the world was last dropped. */
+let pruneAnchor: { lon: number; lat: number } | null = null;
 let proj: LocalProjection | null = null;
 let graph: RoadGraph | null = null;
 let hf: HeightField | null = null;
@@ -1152,6 +1154,10 @@ function routeFromTrack(track: SavedGpxTrack): GpxRoute {
 
 /** Rayon lu autour du point choisi pour trouver la route du départ, en mètres. */
 const PICK_ARROW_RADIUS = 600;
+/** Distance ridden before the ground behind is dropped from the world (m). */
+const WORLD_PRUNE_TRIGGER = 2000;
+/** Ground kept around the rider when the old part of the world is dropped (m). */
+const WORLD_KEEP_MIN = 3500;
 /** Longueur de trace lue pour connaître le cap de départ d'un parcours, en mètres. */
 const PICK_ARROW_LOOK = 25;
 
@@ -1461,6 +1467,7 @@ async function startRide(
 
     // A fallback source may have delivered a smaller area than requested.
     region = { lon: center.lon, lat: center.lat, radius: data.radius };
+    pruneAnchor = { lon: center.lon, lat: center.lat };
     tilePrefetchAnchor = null;
     lastTilePrefetch = 0;
     rideTrack.clear();
@@ -2220,15 +2227,27 @@ async function reloadRegion(lat: number, lon: number): Promise<void> {
     const acc = accumulator.addSamples({ lat, lon }, radius, claim.samples);
     const current = accumulator.world;
     world = current;
+    const pos = ride?.position ?? { x: 0, z: 0 };
+    const centerX = pos.x;
+    const centerZ = pos.z;
+    const here = proj!.toGeo(centerX, centerZ);
+    // Once the rider has left the start far behind, the tiles, roads and decor
+    // of the ground behind are dropped: a very long ride keeps only the world
+    // around the rider instead of growing with the whole trace. The tiles are
+    // released, so coming back claims them and builds that ground again.
+    let trimmed = false;
+    const keepRadius = Math.max(WORLD_KEEP_MIN, radius + 1500);
+    if (pruneAnchor && haversine(here, pruneAnchor) > WORLD_PRUNE_TRIGGER) {
+      pruneAnchor = { lon: here.lon, lat: here.lat };
+      const pruned = accumulator.prune(here, keepRadius);
+      if (pruned.released.length > 0) tileLoader.release(pruned.released);
+      trimmed = pruned.droppedWays + pruned.droppedTrees + pruned.droppedFurniture > 0;
+    }
     ui.setRegionLoading('Zone suivante · relief (MNT)');
     ui.setRegionProgress(0.58);
     await elevation.loadArea(lon, lat, radius + 300, (done, total) =>
       ui.setRegionProgress(0.58 + 0.32 * (done / total)),
     );
-    const pos = ride?.position ?? { x: 0, z: 0 };
-    const centerX = pos.x;
-    const centerZ = pos.z;
-    const here = proj!.toGeo(centerX, centerZ);
     let newEdges: GraphEdge[] = [];
     const hasNew =
       acc.addedWays > 0 ||
@@ -2239,15 +2258,16 @@ async function reloadRegion(lat: number, lon: number): Promise<void> {
       acc.delta.coastlines.length > 0 ||
       acc.delta.railways.length > 0 ||
       acc.delta.barriers.length > 0;
-    if (hasNew && proj && graph && hf) {
-      ui.setRegionLoading('Zone suivante · décor 3D');
-      ui.setRegionProgress(0.92);
-      await hf.ensure(centerX, centerZ, Math.min(radius, 900));
-      if (acc.delta.roads.length > 0) {
+    if (proj && graph && hf) {
+      if (trimmed || acc.delta.roads.length > 0) {
         const newWayIds = new Set(acc.delta.roads.map((way) => way.id));
         graph.rebuild(current.roads, proj);
-        for (const edge of graph.edges) {
-          if (newWayIds.has(edge.wayId)) newEdges.push(edge);
+        // After a trim the edge numbers moved: the scene rebuilds its roads
+        // from the whole kept graph and must not append the new ones twice.
+        if (!trimmed) {
+          for (const edge of graph.edges) {
+            if (newWayIds.has(edge.wayId)) newEdges.push(edge);
+          }
         }
         if (ride) {
           const resume = graph.resumeOnNearest(
@@ -2257,24 +2277,37 @@ async function reloadRegion(lat: number, lon: number): Promise<void> {
           if (resume) ride.retarget(resume.edgeId, resume.s, resume.dir);
         }
       }
-      const touchedNodes = new Map<number, GraphNode>();
-      for (const edge of newEdges) {
-        touchedNodes.set(edge.a, graph.node(edge.a));
-        touchedNodes.set(edge.b, graph.node(edge.b));
+      if (trimmed) {
+        signsNodeId = null;
+        ui.setRegionLoading('Zone suivante · nettoyage du décor');
+        ui.setRegionProgress(0.7);
+        await scene.trimWorld(current, proj, hf, gpxElevation, centerX, centerZ, keepRadius, radius);
       }
-      await scene.extendWorld(
-        acc.delta,
-        current,
-        proj,
-        hf,
-        graph,
-        newEdges,
-        Array.from(touchedNodes.values()),
-        centerX,
-        centerZ,
-        radius,
-        gpxElevation,
-      );
+      if (hasNew) {
+        ui.setRegionLoading('Zone suivante · décor 3D');
+        ui.setRegionProgress(0.92);
+        await hf.ensure(centerX, centerZ, Math.min(radius, 900));
+        const touchedNodes = new Map<number, GraphNode>();
+        if (!trimmed) {
+          for (const edge of newEdges) {
+            touchedNodes.set(edge.a, graph.node(edge.a));
+            touchedNodes.set(edge.b, graph.node(edge.b));
+          }
+        }
+        await scene.extendWorld(
+          acc.delta,
+          current,
+          proj,
+          hf,
+          graph,
+          trimmed ? [] : newEdges,
+          trimmed ? [] : Array.from(touchedNodes.values()),
+          centerX,
+          centerZ,
+          radius,
+          gpxElevation,
+        );
+      }
     }
     // Re-centre on where the rider is once the tiles are added: a slow append
     // must not leave the region centre behind and trigger another reload at once.
@@ -4588,6 +4621,7 @@ function quitRide(): void {
   nearbyCols = [];
   world = null;
   accumulator = null;
+  pruneAnchor = null;
   graph = null;
   hf = null;
   proj = null;

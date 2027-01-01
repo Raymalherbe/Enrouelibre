@@ -79,6 +79,12 @@ interface WorldRefs {
   blocks: Block[];
 }
 
+/**
+ * Land cover kept around the rider when the old part of the world is dropped:
+ * the far relief still colours the massif out to 5.6 km.
+ */
+const LAND_KEEP_RADIUS = 8000;
+
 /** Touch devices keep the smaller shadow map: 1024² is a quarter of the pixels. */
 const TOUCH_DEVICE =
   typeof window !== 'undefined' && (window.matchMedia?.('(pointer: coarse)').matches ?? false);
@@ -580,6 +586,108 @@ export class Scene3D {
       this.colShown = this.colData;
     }
     this.distant.recenter(hf, proj, land, seaMask, centerX, centerZ);
+  }
+
+  /**
+   * Drop the ground the rider left far behind. The ride calls this once the
+   * accumulated tiles were pruned around the rider: the roads, bridges,
+   * tunnels and rails are rebuilt once from the kept graph, the far cover and
+   * coastlines lose what is out of reach, and the detail cells far behind are
+   * removed. Everything near the rider stays as it was.
+   */
+  async trimWorld(
+    world: WorldData,
+    proj: LocalProjection,
+    hf: HeightField,
+    gpxElev: GpxElevation | null,
+    centerX: number,
+    centerZ: number,
+    keepRadius: number,
+    seaRadius: number,
+  ): Promise<void> {
+    const refs = this.world;
+    if (!refs) return;
+    const graph = refs.graph;
+    const land = refs.land;
+    // Woods and fields: the far relief still colours the massif around the
+    // rider, so the cover keeps a wider disc than the roads.
+    land.retain(centerX, centerZ, Math.max(keepRadius, LAND_KEEP_RADIUS));
+
+    // Coastlines far behind: the sea mask is rebuilt from those kept, and the
+    // far relief learns again whether it stands on a coast or inland.
+    const coastReach = keepRadius + 1200;
+    const keptCoast = this.coastlines.filter((line) =>
+      line.some((p) => Math.hypot(p.x - centerX, p.z - centerZ) <= coastReach),
+    );
+    if (keptCoast.length !== this.coastlines.length) {
+      this.coastlines = keptCoast;
+      const seaMask = SeaMask.build(
+        keptCoast,
+        (x, z) => hf.rawGroundAt(x, z),
+        seaRadius + 300,
+        160,
+        centerX,
+        centerZ,
+      );
+      this.seaMask = seaMask;
+      this.terrain.setSeaMask(seaMask);
+      this.sea.build(seaMask);
+      this.sea.group.visible = true;
+      this.distant.build(hf, proj, land, seaMask, centerX, centerZ);
+    }
+
+    // Building walls: only those around the rider still matter to the signs.
+    refs.blocks = refs.blocks.filter((block) => {
+      const gapX = Math.max(block.minX - centerX, 0, centerX - block.maxX);
+      const gapZ = Math.max(block.minZ - centerZ, 0, centerZ - block.maxZ);
+      return Math.hypot(gapX, gapZ) <= keepRadius;
+    });
+
+    // Buildings, trees, barriers and furniture of the cells far behind.
+    this.details.prune(centerX, centerZ, keepRadius, world.roads);
+
+    // Road levels, decks, bores, ramps and river beds of the pruned roads go
+    // with them: the layers are rebuilt once from the kept roads, like a new
+    // world but without touching the terrain chunks or the detail cells.
+    hf.clearDecks();
+    hf.clearTunnels();
+    hf.clearShelf();
+    hf.clearRamps();
+    hf.setRivers(
+      (world.waterways ?? [])
+        .filter((way) => way.tags.waterway === 'river' || way.tags.waterway === 'canal')
+        .map((way) => ({
+          pts: way.coords.map((c) => proj.toWorld(c.lon, c.lat)),
+          half: waterHalfWidth(way.tags),
+        })),
+    );
+    this.roads.plan(graph, hf, gpxElev);
+    await this.breathe();
+    const under = buildUnderWorld(graph, world, proj, hf, land, this.seaMask);
+    const built = this.bridges.build(graph, hf, under);
+    hf.setDecks(built.decks);
+    hf.setRamps(built.ramps);
+    const bored = this.tunnels.build(graph, hf);
+    hf.setTunnels(bored.spans);
+    await this.breathe();
+    await this.roads.build(graph, hf, () => this.breathe(), true, gpxElev);
+    this.rails.build(world.railways ?? [], proj, hf, under);
+    await this.breathe();
+
+    // Pass panels and signs stand on the new heights and clear new walls.
+    if (this.colData.length > 0) {
+      this.cols.build(
+        hf,
+        proj,
+        this.colRadius,
+        this.colData,
+        refs.blocks,
+        this.colCenterX,
+        this.colCenterZ,
+      );
+      this.colShown = this.colData;
+    }
+    this.clearSigns();
   }
 
   /** Hand the frame back so the ride keeps rendering between build steps. */

@@ -454,7 +454,12 @@ la balade ou quand la page passe en arrière-plan.
   la grande carte d'ombres sont coupés ; la carte de la balade garde 32 tuiles en
   cache et son rendu est plafonné à 2 pixels par point ; le relief garde 180
   dalles en mémoire au lieu de 260 ; la trace n'est redessinée sur la carte que
-  toutes les 5 secondes et plus du tout quand la carte est repliée.
+  toutes les 5 secondes et plus du tout quand la carte est repliée. Sur les très
+  longues balades, le monde suit le coureur au lieu de garder toute la trace :
+  dès qu'il s'est éloigné de 2 km du dernier nettoyage, les routes, bâtiments,
+  arbres, haies et forêts laissés à plus de 3,5 à 4 km derrière lui sont retirés
+  de la mémoire (données et géométrie 3D) et leurs tuiles sont relâchées. En y
+  revenant, les tuiles sont reprises et ce décor est reconstruit.
 - **Sortie GPX** : la trace réellement parcourue est enregistrée dès le départ (un point
   tous les 5 m, altitude du MNT, horodatage) et téléchargée en GPX 1.1 depuis ⚙
   (« Télécharger la sortie »), pour l'ouvrir dans un logiciel de cartographie ou de sport.

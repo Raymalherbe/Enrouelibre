@@ -144,6 +144,28 @@ export class LandCover {
     return cover;
   }
 
+  /**
+   * Drop the polygons that lie wholly outside a disc around a world point.
+   * The cover only colours the ground near the rider and the far relief around
+   * it (see `distant.ts`): woods and fields far behind are not needed any more.
+   * Returns the number of polygons removed.
+   */
+  retain(centerX: number, centerZ: number, radius: number): number {
+    const keep = Math.max(0, radius);
+    const kept = this.areas.filter((area) => {
+      const [minX, minZ, maxX, maxZ] = area.bbox;
+      const gapX = Math.max(minX - centerX, 0, centerX - maxX);
+      const gapZ = Math.max(minZ - centerZ, 0, centerZ - maxZ);
+      return Math.hypot(gapX, gapZ) <= keep;
+    });
+    if (kept.length === this.areas.length) return 0;
+    const dropped = this.areas.length - kept.length;
+    this.areas.length = 0;
+    this.areas.push(...kept);
+    this.reindex();
+    return dropped;
+  }
+
   /** Surface id at a world position, or -1 when unknown. */
   at(x: number, z: number): number {
     const list = this.cells.get(
