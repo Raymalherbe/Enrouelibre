@@ -193,6 +193,8 @@ export class RiderPreview {
       (mesh.material as THREE.Material).dispose();
     }
     this.renderer.dispose();
+    // Hand the GPU memory back at once: the ride needs it for its own world.
+    this.renderer.forceContextLoss();
   }
 
   private placeCamera(): void {

@@ -160,6 +160,10 @@ export class MapView {
       pitchWithRotate: false,
       attributionControl: false,
       fadeDuration: 120,
+      // A map is a second WebGL view: keep its tile textures and its canvas
+      // small on phones (DPR 3 draws nine times the pixels of DPR 1).
+      maxTileCacheSize: 32,
+      pixelRatio: Math.min(window.devicePixelRatio || 1, 2),
     });
     this.map.addControl(new maplibregl.AttributionControl({ compact: true }), 'bottom-right');
     this.map.addControl(new maplibregl.NavigationControl({ showCompass: false }), 'top-right');
@@ -547,6 +551,8 @@ export class MapView {
   destroy(): void {
     this.marker?.remove();
     this.destinationMarker?.remove();
+    this.pickMarker?.remove();
+    this.pickMarker = null;
     this.map.remove();
   }
 

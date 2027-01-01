@@ -325,7 +325,7 @@ restantes au compteur). Un toucher ouvre la fenêtre **« Reprendre la balade »
 comme avant une balade, on y rebranche home trainer, cardio et capteur de
 cadence, puis **Reprendre la balade** recharge la route au même endroit et remet
 le chrono, la trace, le parcours ou la destination et la séance en cours au bloc
-près. La balade en cours est **gardée sur le téléphone** toutes les 5 secondes
+près. La balade en cours est **gardée sur le téléphone** toutes les 15 secondes
 et dès que la page passe en arrière-plan : si Android Chrome ferme l'onglet,
 le bouton **Reprendre la balade** revient à l'ouverture suivante. Démarrer une
 nouvelle balade remplace celle qui était mise de côté.
@@ -446,6 +446,15 @@ la balade ou quand la page passe en arrière-plan.
 - **Écran allumé pendant la balade** : le verrou d'écran (`Screen Wake Lock`) est
   repris au départ et à chaque retour dans l'application, avec ou sans parcours GPX,
   pour que le téléphone ne se mette pas en veille en roulant.
+- **Mémoire du téléphone** : une seule grande vue 3D pendant la balade. La carte de
+  l'écran de départ et l'aperçu du cycliste sont **fermés au départ** (contexte
+  WebGL, worker et modèle libérés) puis reconstruits au retour à l'accueil. Le
+  monde 3D est **libéré** sur le résumé et à la sortie de la balade, avant qu'une
+  autre balade en construise un nouveau. Sur un écran dense, le lissage (MSAA) et
+  la grande carte d'ombres sont coupés ; la carte de la balade garde 32 tuiles en
+  cache et son rendu est plafonné à 2 pixels par point ; le relief garde 180
+  dalles en mémoire au lieu de 260 ; la trace n'est redessinée sur la carte que
+  toutes les 5 secondes et plus du tout quand la carte est repliée.
 - **Sortie GPX** : la trace réellement parcourue est enregistrée dès le départ (un point
   tous les 5 m, altitude du MNT, horodatage) et téléchargée en GPX 1.1 depuis ⚙
   (« Télécharger la sortie »), pour l'ouvrir dans un logiciel de cartographie ou de sport.
@@ -505,6 +514,15 @@ bretelle qui rejoint l'approche à un carrefour ne coupe pas cette rampe
 
 ## Limites assumées (non implémenté / à vérifier)
 
+- **Android peut toujours fermer l'application** : le code de la page ne peut pas
+  empêcher le système de tuer un onglet quand la mémoire manque, ni de couper
+  l'accès au GPU (contexte WebGL perdu). Les fermetures de vues cachées, la
+  libération du monde 3D et les caches plus petits réduisent la mémoire et la
+  charge GPU pour que la balade tienne plus longtemps, et l'état de la balade est
+  gardé sur le téléphone (toutes les 15 s et dès que la page passe en arrière-plan)
+  pour la reprendre. La cause exacte d'une coupure sur un téléphone réel n'est pas
+  vérifiable ici : ni téléphone, ni vrais capteurs Bluetooth dans l'environnement
+  de développement.
 - **FTMS à confirmer sur chaque home trainer** : le décodage des flags, la pente
   (`0x11`, bornée à ±20 %) et l'ERG (`0x05`) suivent la spécification et la réponse
   du Control Point est maintenant lue, mais chaque marque expose un sous-ensemble

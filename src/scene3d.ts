@@ -79,6 +79,14 @@ interface WorldRefs {
   blocks: Block[];
 }
 
+/** Touch devices keep the smaller shadow map: 1024² is a quarter of the pixels. */
+const TOUCH_DEVICE =
+  typeof window !== 'undefined' && (window.matchMedia?.('(pointer: coarse)').matches ?? false);
+
+function shadowMapSize(quality: QualityPreset): number {
+  return quality.id === 'high' && !TOUCH_DEVICE ? 2048 : 1024;
+}
+
 const ARROWS: Record<string, string> = {
   left: '↰',
   straight: '↑',
@@ -167,7 +175,9 @@ export class Scene3D {
     this.quality = quality;
     this.renderer = new THREE.WebGLRenderer({
       canvas,
-      antialias: quality.id !== 'low',
+      // Multisampling a dense screen (DPR ≥ 1.5) costs GPU memory and bandwidth
+      // for a difference the eye cannot see: only coarse screens keep it.
+      antialias: quality.id !== 'low' && (window.devicePixelRatio || 1) < 1.5,
       powerPreference: 'high-performance',
       stencil: false,
     });
@@ -230,7 +240,8 @@ export class Scene3D {
     this.sun = new THREE.DirectionalLight(0xfff4e0, 2.3);
     this.sun.position.set(-120, 180, 90);
     this.sun.castShadow = quality.shadows;
-    this.sun.shadow.mapSize.set(2048, 2048);
+    const shadowSize = shadowMapSize(quality);
+    this.sun.shadow.mapSize.set(shadowSize, shadowSize);
     const cam = this.sun.shadow.camera;
     cam.left = -70;
     cam.right = 70;
@@ -682,7 +693,8 @@ export class Scene3D {
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, quality.maxPixelRatio));
     this.renderer.shadowMap.enabled = quality.shadows;
     this.sun.castShadow = quality.shadows;
-    this.sun.shadow.mapSize.set(quality.id === 'high' ? 2048 : 1024, quality.id === 'high' ? 2048 : 1024);
+    const shadowSize = shadowMapSize(quality);
+    this.sun.shadow.mapSize.set(shadowSize, shadowSize);
     this.sun.shadow.map?.dispose();
     this.sun.shadow.map = null;
     this.applyEnvironment(this.look);
@@ -1207,6 +1219,28 @@ export class Scene3D {
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(w, h, false);
+  }
+
+  /**
+   * Free the streamed world while the rider is on the start screen or the
+   * summary. Keeping it alive kept terrain, buildings, trees and their GPU
+   * buffers in memory between rides, and a new region then built a second
+   * world on top of the old one.
+   */
+  releaseWorld(): void {
+    if (!this.world) return;
+    this.clearWorld();
+    this.world = null;
+    this.seaMask = null;
+    this.coastlines = [];
+    this.colData = [];
+    this.colRadius = 0;
+    this.colCenterX = 0;
+    this.colCenterZ = 0;
+    this.tunnelDark = 0;
+    this.distant.clear();
+    this.sea.clear();
+    this.applyTunnelLight();
   }
 
   private clearWorld(): void {

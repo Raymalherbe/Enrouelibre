@@ -491,6 +491,14 @@ let summaryMap: MapView | null = null;
 /** The ride left aside, kept on the phone so the home screen can resume it. */
 let savedRide: SavedRide | null = null;
 let lastRideSave = 0;
+/** One save at a time: a slow phone must not queue copies of a long track. */
+let rideSaveBusy = false;
+/** The summary sheet is open: the 3D view behind it has nothing to draw. */
+let summaryOpen = false;
+/** The ride map is folded away: no need to feed it the trace or the marker. */
+let mapCollapsed = false;
+/** Last time the whole trace was handed to MapLibre, in milliseconds. */
+let lastTrackMapPaint = 0;
 /** Finished rides kept on the phone, and the one open in the summary sheet. */
 let rideHistory: RideHistoryEntry[] = [];
 let viewedHistory: RideHistoryEntry | null = null;
@@ -503,6 +511,8 @@ let lastStartAttempt: {
 } | null = null;
 /** Longest a start load may take before the rider is offered to retry. */
 const START_TIMEOUT_MS = 180_000;
+/** The ride is written to the phone every 15 s, and again at once when the tab hides. */
+const RIDE_SAVE_INTERVAL_MS = 15_000;
 
 // Bocage read from aerial photos: opt-in, off by default, kept once chosen.
 let bocageEnabled = savedSettings.bocage === true;
@@ -850,7 +860,13 @@ async function boot(): Promise<void> {
     onFullscreen: () => toggleFullscreen(),
     onVoice: (on) => setVoice(on),
     onQuit: () => quitRide(),
-    onMapToggle: () => {
+    onMapToggle: (collapsed) => {
+      mapCollapsed = collapsed;
+      if (!collapsed) {
+        // The folded map missed the trace and the marker: show them now.
+        lastTrackMapPaint = 0;
+        lastMapPaint = 0;
+      }
       window.setTimeout(() => hudMap?.resize(), 240);
     },
     onTab: (tab) => {
@@ -957,28 +973,13 @@ async function boot(): Promise<void> {
   }
 
   let pickerReady = false;
-  try {
-    pickerMap = new MapView(document.getElementById('pick-map')!, {
-      lon: DEFAULT_START.lon,
-      lat: DEFAULT_START.lat,
-      zoom: 13,
-      onClick: (lon, lat) => {
-        const label = `${lat.toFixed(5)}, ${lon.toFixed(5)}`;
-        if (ui.pickTarget === 'destination') setDestination(lon, lat, label);
-        else pickPlace(lon, lat, label);
-      },
-    });
-    watchGraphics(pickerMap.map.getCanvas());
-    pickerMap.onReady(() => {
-      pickerReady = true;
-      ui.setStartBusy(null);
-      pickPlace(DEFAULT_START.lon, DEFAULT_START.lat, DEFAULT_START.label);
-    });
-  } catch {
-    // No picker map (graphics refused): the start screen still works from the
-    // default place, and the start button comes alive with the fallback below.
-    pickerMap = null;
-  }
+  // No picker map (graphics refused): the start screen still works from the
+  // default place, and the start button comes alive with the fallback below.
+  openPickerMap(() => {
+    pickerReady = true;
+    ui.setStartBusy(null);
+    pickPlace(DEFAULT_START.lon, DEFAULT_START.lat, DEFAULT_START.label);
+  });
   // Offline, the basemap tiles cannot load: the start screen must still work.
   window.setTimeout(() => {
     if (pickerReady) return;
@@ -1247,12 +1248,15 @@ async function updatePickArrow(center: { lon: number; lat: number }): Promise<vo
 }
 
 let pickerMarkerLon: number | null = null;
+let pickerMarkerLat: number | null = null;
 function pickPlace(lon: number, lat: number, label: string): void {
   ui.setPick(lon, lat, label);
+  const first = pickerMarkerLon === null;
+  pickerMarkerLon = lon;
+  pickerMarkerLat = lat;
   if (pickerMap) {
     pickerMap.setPick(lon, lat);
-    if (pickerMarkerLon === null) pickerMap.centerOn(lon, lat, 15);
-    pickerMarkerLon = lon;
+    if (first) pickerMap.centerOn(lon, lat, 15);
   }
   void updatePickArrow({ lon, lat });
 }
@@ -1391,6 +1395,12 @@ async function startRide(
     scheduleSceneRetry();
     return;
   }
+  // Build the ride with only what it needs: the start-screen map and the rider
+  // preview are hidden from here on, and their WebGL contexts, workers and
+  // models are freed before the new world takes memory (the phone's peak).
+  closePickerMap();
+  releaseRiderPreview();
+  summaryOpen = false;
   loading = true;
   lastStartAttempt = { center, radius, inverted, restore };
   // Each ride starts on the quality the rider chose; the automatic reduction
@@ -1597,6 +1607,10 @@ async function startRide(
     }, 0);
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
+    // Back on the start screen: give it its map and its preview again.
+    closeHudMap();
+    openPickerMap();
+    restoreRiderPreviewIfShown();
     ui.setStartBusy(null);
     ui.setStartError(`Échec du chargement : ${message}`);
     ui.toast(`Échec du chargement : ${message}`, 7000);
@@ -1862,6 +1876,8 @@ function showSigns(options: DirectionOption[]): void {
 
 function setupHudMap(center: { lon: number; lat: number }): void {
   if (!graph || !proj) return;
+  mapCollapsed =
+    document.getElementById('map-panel')?.classList.contains('collapsed') ?? false;
   if (!hudMap) {
     try {
       hudMap = new MapView(document.getElementById('map')!, {
@@ -1932,6 +1948,8 @@ function loop(): void {
     // it kept the GPU busy for nothing and warmed the phone up between rides.
     return;
   }
+  // The summary sheet covers the 3D view: draw nothing and keep the phone cool.
+  if (summaryOpen) return;
 
   // A crank sensor only talks while the cranks turn: after a couple of silent
   // seconds the rider has stopped pedalling, even if the last packet said 85.
@@ -1983,7 +2001,7 @@ function loop(): void {
 
   // Keep the ride on the phone while it rolls: a quit or a closed tab can
   // continue it from the home screen.
-  if (started && !loading && now - lastRideSave > 5000) {
+  if (started && !loading && now - lastRideSave > RIDE_SAVE_INTERVAL_MS) {
     lastRideSave = now;
     persistRideNow();
   }
@@ -2070,14 +2088,23 @@ function loop(): void {
         cadence: telemetry.cadence,
       })
     ) {
-      hudMap?.setTrack(rideTrack.pairs());
+      // The whole trace goes to MapLibre as one GeoJSON: redrawing it at every
+      // point made the worker re-read thousands of points every second on a
+      // long ride. A few seconds between redraws is plenty for a small map,
+      // and a folded map is not fed at all.
+      if (hudMap && !mapCollapsed && now - lastTrackMapPaint > 5000) {
+        lastTrackMapPaint = now;
+        hudMap.setTrack(rideTrack.pairs());
+      }
     }
   }
 
   if (now - lastMapPaint > 400) {
     lastMapPaint = now;
-    const geo = proj.toGeo(pose.x, pose.z);
-    hudMap?.setRider(geo.lon, geo.lat, pose.bearing);
+    if (hudMap && !mapCollapsed) {
+      const geo = proj.toGeo(pose.x, pose.z);
+      hudMap.setRider(geo.lon, geo.lat, pose.bearing);
+    }
   }
 
   // The climb under the rider: its panel follows a col profile twice a second.
@@ -4017,7 +4044,12 @@ function persistRideNow(): void {
   const snapshot = captureRide();
   if (!snapshot) return;
   savedRide = snapshot;
-  void writeSavedRide(snapshot);
+  // One write at a time: a slow phone must not queue copies of a long track.
+  if (rideSaveBusy) return;
+  rideSaveBusy = true;
+  void writeSavedRide(snapshot).finally(() => {
+    rideSaveBusy = false;
+  });
 }
 
 // ---------------------------------------------------------------------------
@@ -4107,6 +4139,96 @@ function watchGraphics(canvas: HTMLCanvasElement | null): void {
     lostGraphics.delete(canvas);
     if (lostGraphics.size === 0) ui.toast('Affichage rétabli.');
   });
+}
+
+/** Stop following a canvas whose graphics context is gone for good. */
+function unwatchGraphics(canvas: HTMLCanvasElement | null): void {
+  if (!canvas) return;
+  watchedGraphics.delete(canvas);
+  const timer = lostGraphics.get(canvas);
+  if (timer !== undefined) {
+    window.clearInterval(timer);
+    lostGraphics.delete(canvas);
+  }
+}
+
+/**
+ * Build the start-screen map. It is closed while riding and built again on
+ * return: a second MapLibre map behind the ride kept its WebGL context, its
+ * worker and its tiles in memory for nothing, and Android kills tabs that hold
+ * too much.
+ */
+function openPickerMap(onReady?: () => void): void {
+  if (pickerMap) {
+    if (onReady) pickerMap.onReady(onReady);
+    return;
+  }
+  const container = document.getElementById('pick-map');
+  if (!container) return;
+  try {
+    pickerMap = new MapView(container, {
+      lon: pickerMarkerLon ?? DEFAULT_START.lon,
+      lat: pickerMarkerLat ?? DEFAULT_START.lat,
+      zoom: 14,
+      onClick: (lon, lat) => {
+        const label = `${lat.toFixed(5)}, ${lon.toFixed(5)}`;
+        if (ui.pickTarget === 'destination') setDestination(lon, lat, label);
+        else pickPlace(lon, lat, label);
+      },
+    });
+  } catch {
+    pickerMap = null;
+    return;
+  }
+  watchGraphics(pickerMap.map.getCanvas());
+  pickerMap.onReady(() => {
+    if (!pickerMap) return;
+    if (pickerMarkerLon !== null && pickerMarkerLat !== null) {
+      pickerMap.setPick(pickerMarkerLon, pickerMarkerLat);
+      refreshPickArrow();
+    }
+    if (route) pickerMap.showRoute(route.points.map((point) => [point.lon, point.lat]));
+    if (destination) pickerMap.setDestination(destination.lon, destination.lat);
+  });
+  if (onReady) pickerMap.onReady(onReady);
+}
+
+function closePickerMap(): void {
+  if (!pickerMap) return;
+  unwatchGraphics(pickerMap.map.getCanvas());
+  pickerMap.destroy();
+  pickerMap = null;
+}
+
+function closeHudMap(): void {
+  if (!hudMap) return;
+  unwatchGraphics(hudMap.map.getCanvas());
+  hudMap.destroy();
+  hudMap = null;
+}
+
+/**
+ * Let the rider preview go while the ride runs: its WebGL context and the
+ * second cyclist model stayed alive behind the 3D view for the whole ride.
+ * The canvas is replaced so the next preview gets a fresh graphics context.
+ */
+function releaseRiderPreview(): void {
+  if (!riderPreview) return;
+  const old = document.getElementById('rider-preview') as HTMLCanvasElement | null;
+  riderPreview.dispose();
+  riderPreview = null;
+  if (!old) return;
+  unwatchGraphics(old);
+  const fresh = document.createElement('canvas');
+  fresh.id = old.id;
+  fresh.className = old.className;
+  old.replaceWith(fresh);
+}
+
+/** Build the preview again when its tab is the one open on the start screen. */
+function restoreRiderPreviewIfShown(): void {
+  const tab = document.getElementById('tab-rider');
+  if (tab && !tab.classList.contains('hidden')) showRiderPreview();
 }
 
 /**
@@ -4266,6 +4388,9 @@ function openHistoryEntry(id: string): void {
   }
   viewedHistory = entry;
   ui.showSummary({ stats: entry.stats, workout: entry.workout });
+  // The start-screen map hides behind the summary: close it before the
+  // summary map takes a graphics context of its own.
+  closePickerMap();
   showSummaryMap(entry.track);
 }
 
@@ -4274,6 +4399,7 @@ function closeHistorySummary(): void {
   viewedHistory = null;
   summaryMap?.destroy();
   summaryMap = null;
+  openPickerMap();
 }
 
 /** Leaving the ride: the summary of what was done, then the home screen. */
@@ -4326,6 +4452,11 @@ function quitToSummary(): void {
   }
   ui.showSummary(data);
   ui.showHud(false);
+  // The ride is over: the live map goes now, the 3D view stops drawing and its
+  // world is freed before the summary map takes the graphics memory.
+  summaryOpen = true;
+  closeHudMap();
+  scene.releaseWorld();
   showSummaryMap(track);
 }
 
@@ -4440,8 +4571,7 @@ function quitRide(): void {
   summaryMap = null;
   // The ride map closes with the ride and frees its WebGL context for the
   // next maps instead of staying alive behind the home screen.
-  hudMap?.destroy();
-  hudMap = null;
+  closeHudMap();
   viewedHistory = null;
   shownClimb = null;
   ui.showClimb(null);
@@ -4450,6 +4580,18 @@ function quitRide(): void {
   workoutLogDuration = 0;
   workoutLogBlocks = 0;
   started = false;
+  summaryOpen = false;
+  // Free the streamed world and what the ride was built from: on the home
+  // screen the next ride used to build its world on top of this one.
+  scene.releaseWorld();
+  colsToken++;
+  nearbyCols = [];
+  world = null;
+  accumulator = null;
+  graph = null;
+  hf = null;
+  proj = null;
+  gpxElevation = null;
   physics.running = false;
   ride = null;
   guide = null;
@@ -4468,6 +4610,8 @@ function quitRide(): void {
   ui.showStart(true);
   ui.setStartBusy(null);
   ui.setResumeRide(savedRide ? resumeLabel(savedRide) : null);
+  openPickerMap();
+  restoreRiderPreviewIfShown();
 }
 
 async function connectTrainer(): Promise<void> {

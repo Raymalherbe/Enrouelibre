@@ -472,6 +472,15 @@ export class SeaLayer {
     this.foam.geometry = foamGeometry;
   }
 
+  /** Free the water mesh while no region is loaded; build() makes a new one. */
+  clear(): void {
+    this.mesh.geometry.dispose();
+    this.foam.geometry.dispose();
+    this.mesh.geometry = new THREE.BufferGeometry();
+    this.foam.geometry = new THREE.BufferGeometry();
+    this.group.visible = false;
+  }
+
   /** Advance the waves; the geometry is fixed for the loaded region. */
   update(dt: number): void {
     this.time += Math.max(0, Math.min(0.1, dt));
@@ -479,8 +488,7 @@ export class SeaLayer {
   }
 
   dispose(): void {
-    this.mesh.geometry.dispose();
-    this.foam.geometry.dispose();
+    this.clear();
     this.material.dispose();
     this.foamMaterial.dispose();
   }

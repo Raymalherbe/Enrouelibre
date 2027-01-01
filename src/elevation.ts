@@ -34,7 +34,10 @@ export class ElevationService {
   private failed = 0;
   private concurrency = 6;
   private active = 0;
-  maxTiles = 260;
+  // 256 × 256 heights of 4 bytes each: 180 tiles is about 46 MB of RAM, where
+  // 260 was 66 MB. The tiles around the rider fit, and an evicted one comes
+  // back from the on-device cache without the network.
+  maxTiles = 180;
   private readonly store: DemStorage | null;
 
   /** `store` keeps decoded tiles on the device; null disables the local cache. */
