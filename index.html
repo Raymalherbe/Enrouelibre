@@ -17,8 +17,8 @@
     <link rel="icon" href="/Enrouelibre/icon.svg" type="image/svg+xml" />
     <link rel="icon" type="image/png" sizes="192x192" href="/Enrouelibre/icon-192.png" />
     <link rel="apple-touch-icon" sizes="180x180" href="/Enrouelibre/apple-touch-icon.png" />
-    <script type="module" crossorigin src="/Enrouelibre/assets/index-BuEmQH5Z.js"></script>
-    <link rel="stylesheet" crossorigin href="/Enrouelibre/assets/index-B4_FsJ3w.css">
+    <script type="module" crossorigin src="/Enrouelibre/assets/index-Dx3Hv8zg.js"></script>
+    <link rel="stylesheet" crossorigin href="/Enrouelibre/assets/index-50oQJlQg.css">
   </head>
   <body>
     <div id="app">
@@ -87,7 +87,12 @@
           <p class="wk-sub">
             <span id="wk-time">0:00</span> · <span id="wk-next">dernier bloc</span>
           </p>
+          <!-- Intervalle en cours ou terminé : s'affiche dans la séance chargée. -->
+          <div id="wk-interval" class="wk-interval hidden"></div>
         </div>
+
+        <!-- Intervalle en cours ou terminé, hors séance : même contenu, sous la barre de stats. -->
+        <div id="interval-panel" class="panel interval-panel hidden"></div>
 
         <!-- Montée en cours : au-dessus de la carte, avec le profil coloré
              selon la pente et un point à la place du cycliste. Deux boutons
@@ -814,8 +819,10 @@
 
           <button id="preride-start" class="wide primary">Démarrer la balade</button>
           <p class="hint">
-            Le décor suit ce choix — ciel, lumière, brouillard, pluie ou neige, couleurs de
-            saison — sans rien télécharger de plus.
+            Le ciel, la lumière, le brouillard, la pluie ou la neige et les couleurs de saison
+            suivent ce choix. Pendant la balade, la photo aérienne du pays (© IGN BD ORTHO®,
+            © swisstopo, © Beeldmateriaal Nederland / PDOK, © IGN España PNOA, © basemap.at)
+            est posée sur le sol et les montagnes.
           </p>
         </div>
       </div>
