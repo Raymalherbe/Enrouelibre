@@ -1,8 +1,10 @@
 // All DOM wiring: start screen, HUD stats, simulation bar, junction choice,
 // settings panel. The engine talks to the UI only through this class.
 
+import { SummaryCharts } from './chartsview';
 import { ClimbState, gradeColor } from './climb';
 import { COL_ROUTES } from './colroutes';
+import type { TrackPoint } from './gpx';
 import { QualityPreset } from './config';
 import { MAX_SAVED_TRACKS } from './gpxelev';
 import { DirectionOption } from './graph';
@@ -64,9 +66,25 @@ export interface SummaryWorkout {
   blocks: SummaryBlock[];
 }
 
+/** One manually triggered interval, as the summary lists it. */
+export interface SummaryInterval {
+  number: number;
+  /** Seconds. */
+  duration: number;
+  /** Metres. */
+  distance: number;
+  avgPower: number | null;
+  avgCadence: number | null;
+  avgHeartRate: number | null;
+}
+
 export interface SummaryData {
   stats: SummaryStat[];
   workout: SummaryWorkout | null;
+  /** Track and rider profile for the charts; absent when there is no track. */
+  charts?: { points: readonly TrackPoint[]; profile: RiderProfile } | null;
+  /** Manually triggered intervals, when the ride has some. */
+  intervals?: SummaryInterval[];
 }
 
 /** One finished ride of the start screen list, already written. */
@@ -271,6 +289,8 @@ export interface UiHandlers {
   onRideStop(): void;
   onRideResume(): void;
   onRideQuit(): void;
+  /** Bouton d'intervalle : démarre un intervalle, ou termine celui en cours. */
+  onLapToggle(): void;
   /** Fermer le résumé de la sortie (la balade est alors quittée). */
   onSummaryClose(): void;
   /** Télécharger la sortie en fichier Garmin (.tcx). */
@@ -429,6 +449,13 @@ export class Ui {
   private summaryWorkoutName = must('summary-workout-name');
   private summaryWorkoutHead = must('summary-workout-head');
   private summaryWorkoutRows = must('summary-workout-rows');
+  private summaryCharts = new SummaryCharts(must('summary-charts'));
+  private summaryIntervals = must('summary-intervals');
+  private lapBtn = must<HTMLButtonElement>('lap-btn');
+  private lapMain = must('lap-main');
+  private lapSub = must('lap-sub');
+  /** Dernier état écrit sur le bouton d'intervalle, pour éviter de le repeindre. */
+  private lapShown = '';
   private btnRetryStart = must<HTMLButtonElement>('btn-retry-start');
   private startError = must('start-error');
   private historyBlock = must('history-block');
@@ -1036,6 +1063,7 @@ export class Ui {
     must('btn-stop').addEventListener('click', () => this.handlers.onRideStop());
     must('btn-ride-resume').addEventListener('click', () => this.handlers.onRideResume());
     must('btn-ride-quit').addEventListener('click', () => this.handlers.onRideQuit());
+    this.lapBtn.addEventListener('click', () => this.handlers.onLapToggle());
     must('summary-close').addEventListener('click', () => this.handlers.onSummaryClose());
     must('summary-download').addEventListener('click', () => this.handlers.onSummaryDownload());
     must('summary-download-fit').addEventListener('click', () =>
@@ -1086,8 +1114,58 @@ export class Ui {
           this.summaryWorkoutRows.append(row);
         }
       }
+      this.summaryCharts.show(data.charts?.points ?? [], data.charts?.profile ?? DEFAULT_RIDER);
+      this.showSummaryIntervals(data.intervals ?? []);
+    } else {
+      this.summaryCharts.clear();
+      this.summaryIntervals.replaceChildren();
+      this.summaryIntervals.classList.add('hidden');
     }
     this.summarySheet.classList.toggle('hidden', !data);
+  }
+
+  /** Les intervalles déclarés avec le bouton, avec leurs chiffres. */
+  private showSummaryIntervals(intervals: readonly SummaryInterval[]): void {
+    this.summaryIntervals.replaceChildren();
+    this.summaryIntervals.classList.toggle('hidden', intervals.length === 0);
+    if (intervals.length === 0) return;
+    const title = document.createElement('h3');
+    title.textContent = 'Intervalles';
+    this.summaryIntervals.append(title);
+    for (const interval of intervals) {
+      const row = document.createElement('div');
+      row.className = 'summary-interval';
+      const name = document.createElement('b');
+      name.textContent = `Intervalle ${interval.number}`;
+      const time = document.createElement('span');
+      time.textContent = formatDuration(interval.duration);
+      const detail = document.createElement('i');
+      const parts = [`${(interval.distance / 1000).toFixed(2).replace('.', ',')} km`];
+      if (interval.avgPower !== null) parts.push(`${Math.round(interval.avgPower)} W moy.`);
+      if (interval.avgCadence !== null) parts.push(`${Math.round(interval.avgCadence)} rpm`);
+      if (interval.avgHeartRate !== null) parts.push(`FC ${Math.round(interval.avgHeartRate)} bpm`);
+      detail.textContent = parts.join(' · ');
+      row.append(name, time, detail);
+      this.summaryIntervals.append(row);
+    }
+  }
+
+  /** État du bouton d'intervalle : au repos, ou en cours avec son chrono. */
+  setLap(active: boolean, nextNumber: number, elapsedSeconds: number): void {
+    const seconds = active ? Math.max(0, Math.floor(elapsedSeconds)) : 0;
+    const key = `${active ? 1 : 0}:${nextNumber}:${seconds}`;
+    if (key === this.lapShown) return;
+    this.lapShown = key;
+    this.lapBtn.classList.toggle('active', active);
+    this.lapBtn.setAttribute('aria-pressed', String(active));
+    const number = Math.max(1, Math.round(nextNumber));
+    this.lapMain.textContent = active ? 'Stop' : 'Intervalle';
+    this.lapSub.textContent = active ? formatDuration(seconds) : `N° ${number}`;
+    this.lapBtn.title = active ? 'Terminer l’intervalle' : 'Démarrer un intervalle';
+    this.lapBtn.setAttribute(
+      'aria-label',
+      active ? 'Terminer l’intervalle' : `Démarrer l’intervalle ${number}`,
+    );
   }
 
   /** The climb panel's enlarge and fold buttons. */

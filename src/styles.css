@@ -277,6 +277,248 @@ input[type='password'] {
 .summary-block .short {
   color: #ffb4a2;
 }
+
+/* ---------------- résumé : graphiques, zones et intervalles ---------------- */
+
+.summary-charts {
+  display: flex;
+  flex-direction: column;
+  flex: 0 0 auto;
+  gap: 10px;
+}
+
+.summary-charts:empty {
+  display: none;
+}
+
+.rc-readout {
+  min-height: 34px;
+  display: flex;
+  align-items: center;
+  padding: 7px 10px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.045);
+  border: 1px solid var(--panel-b);
+  font-size: 12px;
+  line-height: 1.35;
+  color: var(--dim);
+  font-variant-numeric: tabular-nums;
+}
+
+.rc-plots {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  touch-action: pan-y;
+  user-select: none;
+  -webkit-user-select: none;
+  cursor: crosshair;
+}
+
+.rc-chart {
+  margin: 0;
+  padding: 8px 10px 6px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.035);
+  border: 1px solid var(--panel-b);
+}
+
+.rc-chart figcaption {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 2px;
+  font-size: 11px;
+  color: var(--dim);
+  font-variant-numeric: tabular-nums;
+}
+
+.rc-chart figcaption b {
+  font-size: 10px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--fg);
+}
+
+.rc-plot {
+  position: relative;
+}
+
+.rc-alt .rc-plot {
+  height: 120px;
+}
+
+.rc-small .rc-plot {
+  height: 64px;
+}
+
+.rc-plot svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+
+.rc-cursor {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 1px;
+  background: rgba(255, 255, 255, 0.72);
+  transform: translateX(-0.5px);
+  pointer-events: none;
+  display: none;
+}
+
+.rc-cursor.on {
+  display: block;
+}
+
+.rc-dot {
+  position: absolute;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  border: 2px solid #fff;
+  box-shadow: 0 1px 5px rgba(0, 0, 0, 0.65);
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+  display: none;
+}
+
+.rc-dot.on {
+  display: block;
+}
+
+.rc-axis {
+  display: flex;
+  justify-content: space-between;
+  padding: 0 2px;
+  font-size: 10px;
+  color: var(--dim);
+  font-variant-numeric: tabular-nums;
+}
+
+.rc-zones {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(250px, 1fr));
+  gap: 10px;
+}
+
+.rc-zone-group {
+  padding: 9px 10px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.035);
+  border: 1px solid var(--panel-b);
+}
+
+.rc-zone-group h4 {
+  margin: 0 0 6px;
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+
+.rc-zone-group h4 small {
+  color: var(--dim);
+  font-size: 10px;
+  font-weight: 600;
+  text-transform: none;
+  letter-spacing: 0;
+}
+
+.rc-zone-bar {
+  display: flex;
+  height: 10px;
+  margin-bottom: 7px;
+  border-radius: 99px;
+  overflow: hidden;
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.rc-zone-bar span {
+  display: block;
+  height: 100%;
+  min-width: 1px;
+}
+
+.rc-zone-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 2px;
+}
+
+.rc-zone-list li {
+  display: grid;
+  grid-template-columns: 9px 42px 1fr auto 34px;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  color: var(--dim);
+  font-variant-numeric: tabular-nums;
+}
+
+.rc-zone-list i {
+  width: 8px;
+  height: 8px;
+  border-radius: 2px;
+}
+
+.rc-zone-list b {
+  color: var(--fg);
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.rc-zone-list em {
+  font-style: normal;
+  color: var(--fg);
+}
+
+.rc-zone-list small {
+  text-align: right;
+  font-size: 10px;
+}
+
+.summary-intervals {
+  display: flex;
+  flex-direction: column;
+  flex: 0 0 auto;
+  gap: 4px;
+}
+
+.summary-intervals h3 {
+  margin: 4px 0 0;
+  font-size: 13px;
+}
+
+.summary-interval {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 2px 10px;
+  padding: 6px 0;
+  border-top: 1px solid var(--panel-b);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.summary-interval b {
+  color: var(--accent);
+}
+
+.summary-interval i {
+  grid-column: 1 / -1;
+  font-style: normal;
+  color: var(--dim);
+}
+
 button.icon.stop {
   color: #ffd0c8;
 }
@@ -933,6 +1175,73 @@ button.cl-btn {
   width: 20px;
   height: 20px;
   accent-color: #9ee83f;
+}
+
+/* ------------------------ bouton d'intervalle ------------------------ */
+
+/* En vue poursuite, le bouton se pose sous les boutons du haut, à droite.
+   En vue guidon, il descend en bas à gauche, à la place de la touche LAP
+   d'un compteur Garmin : le braquet et la barre de simulation glissent à sa
+   droite pour lui laisser la place. */
+.lap-btn {
+  position: absolute;
+  top: calc(62px + var(--safe-t));
+  right: calc(10px + var(--safe-r));
+  z-index: 27;
+  width: 104px;
+  min-height: 62px;
+  padding: 6px 8px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1px;
+  line-height: 1.05;
+  border-radius: 16px;
+  background: var(--panel);
+  backdrop-filter: blur(14px);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+}
+
+.lap-btn .lap-icon {
+  font-size: 14px;
+  line-height: 1;
+}
+
+.lap-btn .lap-main {
+  font-size: 12px;
+  font-weight: 800;
+  letter-spacing: 0.02em;
+}
+
+.lap-btn .lap-sub {
+  font-size: 11px;
+  color: var(--dim);
+  font-variant-numeric: tabular-nums;
+}
+
+.lap-btn.active {
+  background: rgba(255, 107, 107, 0.22);
+  border-color: rgba(255, 107, 107, 0.7);
+  color: #ffe3de;
+}
+
+.lap-btn.active .lap-sub {
+  color: #fff;
+  font-size: 14px;
+  font-weight: 800;
+}
+
+body.bar-view .lap-btn {
+  top: auto;
+  right: auto;
+  left: calc(10px + var(--safe-l));
+  bottom: calc(10px + var(--safe-b));
+}
+
+body.bar-view #gear,
+body.bar-view #sim {
+  left: calc(122px + var(--safe-l));
 }
 
 /* ------------------------ flèches de direction ------------------------ */
@@ -2690,6 +2999,16 @@ code {
 
   #climb {
     bottom: calc(84px + var(--safe-b) + min(210px, 40vh));
+  }
+
+  /* Le bouton d'intervalle reste au-dessus de la barre des flèches. */
+  body.bar-view .lap-btn {
+    bottom: calc(84px + var(--safe-b));
+  }
+
+  /* Le nom de la rue ne passe pas sous le bouton d'intervalle. */
+  body:not(.bar-view) #road-badge {
+    max-width: calc(100vw - 270px);
   }
 }
 

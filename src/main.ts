@@ -117,6 +117,15 @@ import {
   RideHistoryEntry,
   RideHistoryMetrics,
 } from './history';
+import {
+  buildRideLaps,
+  hasTrainingLaps,
+  intervalSummaries,
+  measureLaps,
+  type RideBlockSpan,
+  type RideInterval,
+  type RideLap,
+} from './laps';
 import { BUILTIN_COL_TRACKS, isBuiltinTrack } from './coltracks';
 import { COL_ROUTES } from './colroutes';
 import { AutoQuality, reducedQuality } from './perf';
@@ -493,6 +502,9 @@ interface BlockLog {
   done: number;
   /** Watt-seconds inside the block, for its average. */
   watts: number;
+  /** Wall-clock start and end of the block, for its lap on Garmin. */
+  start?: number;
+  end?: number;
 }
 
 /** The session of this ride, block by block (empty when there was none). */
@@ -501,6 +513,11 @@ let workoutLogName: string | null = null;
 let workoutLogDuration = 0;
 /** Blocks the session planned, even those never reached. */
 let workoutLogBlocks = 0;
+/** Manual intervals of the ride: the completed ones, and the open one's start. */
+let rideIntervals: RideInterval[] = [];
+let intervalStart: number | null = null;
+/** Laps of the ride open in the summary (also kept in its history entry). */
+let summaryLaps: RideLap[] = [];
 /** The map drawn on the summary of the last ride. */
 let summaryMap: MapView | null = null;
 /** The ride left aside, kept on the phone so the home screen can resume it. */
@@ -790,6 +807,7 @@ async function boot(): Promise<void> {
     onRideStop: () => pauseRide(),
     onRideResume: () => resumeRide(),
     onRideQuit: () => quitToSummary(),
+    onLapToggle: () => toggleInterval(),
     onSummaryClose: () => {
       ui.showSummary(null);
       if (started) quitRide();
@@ -1516,12 +1534,30 @@ async function startRide(
     tilePrefetchAnchor = null;
     lastTilePrefetch = 0;
     rideTrack.clear();
+    summaryLaps = [];
     if (restore) {
       // Resume the saved ride: its counters, its trace and its position.
       physics.restore(restore.physics);
       for (const point of restore.track) rideTrack.points.push({ ...point });
+      rideIntervals = (restore.laps?.intervals ?? [])
+        .filter(
+          (interval) =>
+            Number.isFinite(interval.start) &&
+            Number.isFinite(interval.end) &&
+            interval.end > interval.start,
+        )
+        .map((interval) => ({ ...interval }));
+      intervalStart = null;
+      // An interval still open when the ride was left is closed at the last save.
+      const open = restore.laps?.openStart;
+      if (typeof open === 'number' && restore.savedAt > open) {
+        rideIntervals.push({ start: open, end: restore.savedAt });
+      }
     } else {
       physics.reset();
+      rideIntervals = [];
+      intervalStart = null;
+      ui.setLap(false, 1, 0);
     }
     physics.running = true;
     ui.setPower(physics.power);
@@ -2068,6 +2104,11 @@ function loop(): void {
     if (ride.awaitingChoice) ui.updateCountdown(ride.countdownRemaining);
     if (ride.awaitingChoice) ui.setRoadName(ride.roadLabel);
     paintWorkout();
+    ui.setLap(
+      intervalStart !== null,
+      rideIntervals.length + 1,
+      intervalStart !== null ? (Date.now() - intervalStart) / 1000 : 0,
+    );
   }
 
   // The structured session drives the resistance and the voice, block by block.
@@ -2078,6 +2119,7 @@ function loop(): void {
   if (workoutRunner?.finished) {
     // The session is over; the ride goes on freely. The summary, with the map
     // of the route, opens when the rider leaves the ride.
+    closeWorkoutBlocks();
     workoutRunner = null;
     lastWorkoutPower = -1;
     ui.showWorkout(false);
@@ -3089,6 +3131,7 @@ function startWorkout(workout: Workout): void {
 
 function stopWorkout(): void {
   workoutRunner?.stop();
+  closeWorkoutBlocks();
   workoutRunner = null;
   pendingWorkout = null;
   ui.setPendingWorkout(null);
@@ -3103,6 +3146,7 @@ function skipWorkoutBlock(): void {
   if (!runner || runner.finished) return;
   runner.skip();
   if (runner.finished) {
+    closeWorkoutBlocks();
     workoutRunner = null;
     lastWorkoutPower = -1;
     ui.showWorkout(false);
@@ -4029,6 +4073,16 @@ function clock(seconds: number): string {
     : `${minutes}:${String(rest).padStart(2, '0')}`;
 }
 
+/** Close the workout blocks still open at the given time (summary, stop). */
+function closeWorkoutBlocks(now = Date.now()): void {
+  for (const entry of workoutLog) {
+    if (!entry) continue;
+    if (typeof entry.start === 'number' && entry.end === undefined && now > entry.start) {
+      entry.end = now;
+    }
+  }
+}
+
 /** Follow the block of the session being ridden, for the summary. */
 function logWorkout(dt: number): void {
   const runner = workoutRunner;
@@ -4037,12 +4091,18 @@ function logWorkout(dt: number): void {
   if (!step) return;
   let entry = workoutLog[runner.index];
   if (!entry) {
+    const now = Date.now();
+    const previous = workoutLog[runner.index - 1];
+    if (previous && previous.end === undefined && typeof previous.start === 'number') {
+      previous.end = Math.max(previous.start, now);
+    }
     entry = {
       duration: step.duration,
       power: step.power,
       powerEnd: step.powerEnd,
       done: 0,
       watts: 0,
+      start: now,
     };
     workoutLog[runner.index] = entry;
   }
@@ -4115,6 +4175,7 @@ function captureRide(): SavedRide | null {
     destination: destination ? { ...destination } : null,
     route: route ? { name: route.name, points: route.points.map((point) => ({ ...point })) } : null,
     place: ridePlace,
+    laps: { intervals: rideIntervals.map((interval) => ({ ...interval })), openStart: intervalStart },
   };
 }
 
@@ -4350,6 +4411,10 @@ async function resumeSavedRide(): Promise<void> {
 /** Put the session of a resumed ride back where it stopped, without a new toast. */
 function restoreWorkout(saved: SavedRideWorkout): void {
   workoutLog = saved.log.map((entry) => ({ ...entry }));
+  // The block that was in progress starts again now: the interruption is not
+  // part of its lap on Garmin.
+  const openBlock = workoutLog[workoutLog.length - 1];
+  if (openBlock && openBlock.end === undefined) openBlock.start = Date.now();
   workoutLogName = saved.name;
   workoutLogDuration = saved.duration;
   workoutLogBlocks = saved.blocks;
@@ -4467,7 +4532,12 @@ function openHistoryEntry(id: string): void {
     return;
   }
   viewedHistory = entry;
-  ui.showSummary({ stats: entry.stats, workout: entry.workout });
+  ui.showSummary({
+    stats: entry.stats,
+    workout: entry.workout,
+    charts: { points: entry.track, profile: riderProfile },
+    intervals: intervalSummaries(entry.track, entry.laps ?? []),
+  });
   // The start-screen map hides behind the summary: close it before the
   // summary map takes a graphics context of its own.
   closePickerMap();
@@ -4482,17 +4552,72 @@ function closeHistorySummary(): void {
   openPickerMap();
 }
 
+/** Bouton d'intervalle : un appui l'ouvre, l'appui suivant le ferme. */
+function toggleInterval(): void {
+  if (!started) return;
+  const now = Date.now();
+  if (intervalStart === null) {
+    intervalStart = now;
+    const number = rideIntervals.length + 1;
+    ui.setLap(true, number, 0);
+    ui.toast(`Intervalle ${number} démarré.`, 1600);
+    return;
+  }
+  if (now - intervalStart < 1000) {
+    ui.toast('Intervalle trop court : appuie de nouveau pour le terminer.', 2200);
+    return;
+  }
+  const number = rideIntervals.length + 1;
+  const interval: RideInterval = { start: intervalStart, end: now };
+  rideIntervals.push(interval);
+  intervalStart = null;
+  ui.setLap(false, rideIntervals.length + 1, 0);
+  const figures = measureLaps(rideTrack.points, [
+    { ...interval, kind: 'interval', number },
+  ])[0];
+  const parts = [`Intervalle ${number} terminé`, clock((interval.end - interval.start) / 1000)];
+  if (figures && figures.avgPower !== null) parts.push(`${Math.round(figures.avgPower)} W`);
+  if (figures && figures.distance > 0) parts.push(`${formatKm(figures.distance)} km`);
+  ui.toast(parts.join(' · '), 3200);
+}
+
 /** Leaving the ride: the summary of what was done, then the home screen. */
 function quitToSummary(): void {
   if (!started) return;
+  const now = Date.now();
   ui.showPause(false);
   freewheel.silence();
   physics.running = false;
   ui.setRunning(false);
+  // The workout blocks and an interval still open end with the ride.
+  closeWorkoutBlocks(now);
+  const intervals = rideIntervals.map((interval) => ({ ...interval }));
+  if (intervalStart !== null && now > intervalStart) {
+    // The open interval ends with the ride: keep it with the others so a
+    // resumed ride and the history find the same intervals.
+    const closed: RideInterval = { start: intervalStart, end: now };
+    intervals.push(closed);
+    rideIntervals.push({ ...closed });
+  }
+  intervalStart = null;
   const t = physics.telemetry();
   const kmh = (mps: number) => `${(mps * 3.6).toFixed(1).replace('.', ',')} km/h`;
   const track = rideTrack.points.map((point) => ({ ...point }));
   const heart = heartRateStats(track);
+  const blocks: RideBlockSpan[] = [];
+  for (const entry of workoutLog) {
+    if (
+      entry &&
+      typeof entry.start === 'number' &&
+      typeof entry.end === 'number' &&
+      entry.end > entry.start
+    ) {
+      blocks.push({ start: entry.start, end: entry.end });
+    }
+  }
+  const rideStartMs = track[0]?.time ?? now;
+  const rideEndMs = track[track.length - 1]?.time ?? now;
+  summaryLaps = track.length > 1 ? buildRideLaps(rideStartMs, rideEndMs, intervals, blocks) : [];
   const stats: SummaryStat[] = [
     { label: 'Durée', value: clock(t.time) },
     { label: 'Distance', value: `${(t.distance / 1000).toFixed(2).replace('.', ',')} km` },
@@ -4512,7 +4637,12 @@ function quitToSummary(): void {
     { label: 'Pente moy.', value: `${t.avgGrade.toFixed(1).replace('.', ',')} %` },
     { label: 'Altitude moy.', value: `${Math.round(t.avgAltitude)} m` },
   ];
-  const data: SummaryData = { stats, workout: workoutSummary() };
+  const data: SummaryData = {
+    stats,
+    workout: workoutSummary(),
+    charts: { points: track, profile: riderProfile },
+    intervals: intervalSummaries(track, summaryLaps),
+  };
   viewedHistory = null;
   // The finished ride joins the history of the phone: its summary, its track
   // and the raw figures the GPX, TCX and FIT downloads need later.
@@ -4535,6 +4665,7 @@ function quitToSummary(): void {
       },
       track,
       place: ridePlace,
+      ...(hasTrainingLaps(summaryLaps) ? { laps: summaryLaps.map((lap) => ({ ...lap })) } : {}),
     };
     void addRideHistory(entry).then(() => refreshRideHistory());
   }
@@ -4549,9 +4680,18 @@ function quitToSummary(): void {
 }
 
 /** The figures and trace of the ride open in the summary: the live ride, or one of the history. */
-function summaryRide(): (RideHistoryMetrics & { points: readonly TrackPoint[]; place: string }) | null {
+function summaryRide(): (RideHistoryMetrics & {
+  points: readonly TrackPoint[];
+  place: string;
+  laps?: readonly RideLap[];
+}) | null {
   if (viewedHistory) {
-    return { points: viewedHistory.track, ...viewedHistory.metrics, place: viewedHistory.place ?? '' };
+    return {
+      points: viewedHistory.track,
+      ...viewedHistory.metrics,
+      place: viewedHistory.place ?? '',
+      laps: viewedHistory.laps,
+    };
   }
   if (!started || rideTrack.points.length === 0) return null;
   const t = physics.telemetry();
@@ -4567,6 +4707,7 @@ function summaryRide(): (RideHistoryMetrics & { points: readonly TrackPoint[]; p
     maxCadence: physics.maxCadence,
     maxSpeed: physics.maxSpeed,
     place: ridePlace,
+    laps: summaryLaps,
   };
 }
 
@@ -4600,6 +4741,7 @@ function downloadTcx(): void {
     avgPower: ride.avgPower,
     avgCadence: ride.avgCadence,
     maxSpeed: ride.maxSpeed,
+    laps: ride.laps,
   });
   saveBlob(
     new Blob([tcx], { type: 'application/vnd.garmin.tcx+xml' }),
@@ -4628,6 +4770,7 @@ function downloadFit(): void {
     maxCadence: ride.maxCadence,
     maxSpeed: ride.maxSpeed,
     place: ride.place,
+    laps: ride.laps,
   });
   saveBlob(
     new Blob([bytes.buffer as ArrayBuffer], { type: 'application/vnd.garmin.fit' }),
@@ -4677,6 +4820,10 @@ function quitRide(): void {
   workoutLogName = null;
   workoutLogDuration = 0;
   workoutLogBlocks = 0;
+  rideIntervals = [];
+  intervalStart = null;
+  summaryLaps = [];
+  ui.setLap(false, 1, 0);
   started = false;
   summaryOpen = false;
   // Free the streamed world and what the ride was built from: on the home

@@ -5,6 +5,7 @@
 
 import type { GpxRoute, TrackPoint } from './gpx';
 import { openModelDb } from './helmet';
+import type { RideInterval } from './laps';
 import type { RidePhysicsSnapshot } from './physics';
 import type { Workout } from './workout';
 
@@ -15,6 +16,9 @@ export interface SavedBlockLog {
   powerEnd: number | null;
   done: number;
   watts: number;
+  /** Wall-clock start and end of the block, for its lap on Garmin. */
+  start?: number;
+  end?: number;
 }
 
 /** State of the intervals.icu session of the ride. */
@@ -48,6 +52,8 @@ export interface SavedRide {
   route: GpxRoute | null;
   /** Place of the ride (start), for the Garmin title; absent in older records. */
   place?: string;
+  /** Manual intervals triggered with the lap button, kept to resume the ride. */
+  laps?: { intervals: RideInterval[]; openStart: number | null };
 }
 
 /** Object store of the ride in the shared database (see helmet.ts). */
@@ -70,6 +76,20 @@ export function readStoredRide(value: unknown): SavedRide | null {
   if (!ride.physics || typeof ride.physics !== 'object') return null;
   if (!Array.isArray(ride.track)) return null;
   if (!ride.workout || typeof ride.workout !== 'object') return null;
+  if (ride.laps !== undefined) {
+    const laps = ride.laps as Partial<SavedRide['laps']> | null;
+    if (!laps || typeof laps !== 'object' || !Array.isArray(laps.intervals)) return null;
+    if (laps.openStart !== null && !finite(laps.openStart)) return null;
+    const valid = laps.intervals.every(
+      (item) =>
+        !!item &&
+        typeof item === 'object' &&
+        finite(item.start) &&
+        finite(item.end) &&
+        item.end > item.start,
+    );
+    if (!valid) return null;
+  }
   return ride as SavedRide;
 }
 

@@ -4,6 +4,7 @@
 
 import { fitFileName, GARMIN_TITLE, garminTitle, toFit } from '../src/fit';
 import { heartRateStats, RideTrack, TrackPoint } from '../src/gpx';
+import { buildRideLaps } from '../src/laps';
 import { shortPlaceName } from '../src/osm';
 import { tcxFileName, toTcx } from '../src/tcx';
 
@@ -152,7 +153,7 @@ export function runExportChecks(): void {
   check(bareSession?.values.get(110) === GARMIN_TITLE, 'titre FIT sans lieu faux');
 
   // --- TCX: heart rate and cadence tags, schema order, title in Notes ---------
-  const tcx = toTcx({
+  const tcxRideBase = {
     name: title,
     points,
     start: t0,
@@ -162,7 +163,8 @@ export function runExportChecks(): void {
     avgPower: 190,
     avgCadence: 85,
     maxSpeed: 6,
-  });
+  };
+  const tcx = toTcx(tcxRideBase);
   check(tcx.includes(`<Notes>${title}</Notes>`), 'titre TCX absent des notes');
   check((tcx.match(/<HeartRateBpm>/g) ?? []).length === 3, 'fréquence cardiaque TCX absente');
   check(tcx.includes('<Value>132</Value>') && tcx.includes('<Value>148</Value>'), 'valeur cardiaque TCX fausse');
@@ -198,7 +200,50 @@ export function runExportChecks(): void {
   });
   check(!plain.includes('HeartRateBpm'), 'cœur inventé sans capteur dans le TCX');
 
+  // --- training laps: an interval becomes its own lap in FIT and TCX -------
+  const laps = buildRideLaps(t0, t0 + 10000, [{ start: t0 + 2500, end: t0 + 7500 }]);
+  check(laps.length === 3, 'intervalle non découpé en trois tours');
+  const lapFit = readFit(toFit({ ...ride, laps }));
+  const fitLaps = lapFit.filter((m) => m.num === 19);
+  check(fitLaps.length === 3, `${fitLaps.length} tours FIT au lieu de 3`);
+  check(fitLaps[1].values.get(23) === 5, 'intervalle FIT non marqué comme intervalle');
+  check(
+    fitLaps[0].values.get(23) === 1 && fitLaps[2].values.get(23) === 1,
+    'tours de repos FIT mal marqués',
+  );
+  const lapSession = lapFit.find((m) => m.num === 18);
+  check(lapSession?.values.get(26) === 3, 'nombre de tours de session FIT faux');
+  check(lapSession?.values.get(25) === 0, 'premier tour de session FIT faux');
+  check(lapFit.filter((m) => m.num === 20).length === 3, 'points FIT perdus avec les tours');
+
+  const lapTcx = toTcx({ ...tcxRideBase, laps });
+  check((lapTcx.match(/<Lap StartTime=/g) ?? []).length === 3, 'tours TCX absents');
+  check(
+    (lapTcx.match(/<Intensity>Active<\/Intensity>/g) ?? []).length === 1,
+    'intensité TCX de l’intervalle fausse',
+  );
+  check(
+    (lapTcx.match(/<Intensity>Resting<\/Intensity>/g) ?? []).length === 2,
+    'intensité TCX des tours de repos fausse',
+  );
+  check((lapTcx.match(/<Track>/g) ?? []).length === 3, 'pistes TCX des tours absentes');
+  check(lapTcx.includes(`<Notes>${title}</Notes>`), 'notes TCX perdues avec les tours');
+
+  // Workout blocks also become their own laps.
+  const blockLaps = buildRideLaps(
+    t0,
+    t0 + 10000,
+    [],
+    [{ start: t0, end: t0 + 5000 }, { start: t0 + 5000, end: t0 + 10000 }],
+  );
+  const blockFit = readFit(toFit({ ...ride, laps: blockLaps }));
+  check(blockFit.filter((m) => m.num === 19).length === 2, 'tours FIT des blocs de séance absents');
+  check(
+    blockFit.filter((m) => m.num === 19).every((m) => m.values.get(23) === 0),
+    'blocs FIT non marqués actifs',
+  );
+
   console.log(
-    'export Garmin : OK (cœur et cadence dans FIT et TCX, titres avec lieu, champ « aucune valeur » sans capteur)',
+    'export Garmin : OK (cœur et cadence dans FIT et TCX, titres avec lieu, tours d’intervalle et de séance, champ « aucune valeur » sans capteur)',
   );
 }

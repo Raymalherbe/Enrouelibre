@@ -4,6 +4,7 @@
 
 import type { TrackPoint } from './gpx';
 import { openModelDb } from './helmet';
+import { readRideLaps, type RideLap } from './laps';
 import type { SummaryStat, SummaryWorkout } from './ui';
 
 /** Raw figures of the ride, needed again to write its GPX, TCX and FIT files. */
@@ -31,6 +32,8 @@ export interface RideHistoryEntry {
   track: TrackPoint[];
   /** Place of the ride (start), for the Garmin title; absent in older entries. */
   place?: string;
+  /** Laps of the ride (intervals, workout blocks); absent in older entries. */
+  laps?: RideLap[];
 }
 
 /** Object store of finished rides, in the shared database (see helmet.ts). */
@@ -62,6 +65,11 @@ export function readHistoryEntry(value: unknown): RideHistoryEntry | null {
   if (METRIC_KEYS.some((key) => !finite(entry.metrics?.[key]))) return null;
   if (!Array.isArray(entry.stats) || !Array.isArray(entry.track)) return null;
   if (entry.place !== undefined && typeof entry.place !== 'string') return null;
+  if (entry.laps !== undefined) {
+    const laps = readRideLaps(entry.laps);
+    if (laps === null) return null;
+    entry.laps = laps;
+  }
   return entry as RideHistoryEntry;
 }
 

@@ -320,6 +320,27 @@ moyennes et maximales, fréquence cardiaque moyenne et maximale quand un
 capteur cardio a mesuré la sortie, pente et altitude moyennes) et, si une séance était
 chargée, le **détail bloc par bloc** : ce qui était demandé, le temps réellement
 roulé et la puissance moyenne de chaque bloc, coché quand il est allé au bout.
+
+Le résumé et l'historique dessinent aussi les **graphiques de la sortie** :
+profil d'altitude coloré par la pente (vert dans le doux, jaune, orange, rouge
+dans le raide), courbes de vitesse, de puissance, de cadence et de fréquence
+cardiaque quand un capteur les a mesurées, et **temps passé par zones** de
+puissance (d'après le FTP du profil) et de fréquence cardiaque (d'après la
+FC max). Un doigt (ou la souris) promène un **curseur** commun sur les
+graphiques : kilomètres, altitude, pente, heure, vitesse, watts, cadence et
+bpm du point touché. Une sortie sans ceinture cardio n'affiche simplement pas
+de courbe ni de zone de cœur.
+
+Pendant un entraînement ou une balade, le bouton **⏱ Intervalle** déclenche un
+intervalle : un appui l'ouvre, l'appui suivant le ferme et affiche sa durée, sa
+puissance et sa distance. En **vue guidon**, il se trouve en bas à gauche, comme
+la touche LAP d'un compteur Garmin ; en vue poursuite, il est sous les boutons
+du haut. Les intervalles terminés sont listés dans le résumé (durée, distance,
+puissance, cadence et fréquence cardiaque moyennes) et gardés avec la sortie
+dans l'historique. Ils sont écrits comme **tours** dans les fichiers FIT et
+TCX, avec les blocs de la séance : Garmin les affiche comme des laps, les
+intervalles manuels marqués « intervalle ».
+
 Fermer ce résumé quitte la balade, mais **elle n'est pas perdue** : l'écran
 d'accueil affiche un bouton **« Reprendre la balade »** (distance et durée
 restantes au compteur). Un toucher ouvre la fenêtre **« Reprendre la balade »** :
@@ -346,14 +367,19 @@ village est lu autour du point par Nominatim, et à défaut le titre reste
   fichier (`EnRoueLibre sortie virtuelle — Lieu AAAA-MM-JJ HHMM.fit`). Chaque
   point porte la cadence (champ 4) et la fréquence cardiaque (champ 3) ; le tour
   et la session ont leurs moyennes et maxima (cadence 17/18 et 18/19, cœur 15/16
-  et 16/17).
+  et 16/17). Les intervalles manuels et les blocs de séance deviennent plusieurs
+  messages `lap` consécutifs (intensité « intervalle » pour les intervalles
+  manuels, « repos » pour les tours qui les entourent), et la session annonce
+  leur nombre.
 - **« Télécharger pour Garmin (.tcx) »** : un fichier **TCX** (Training Center
   Database v2). Le TCX ne sait pas décrire un type : `Sport` n'accepte que
   `Running`, `Biking` ou `Other`. Garmin Connect crée donc une activité
   **Vélo**, et le titre complet reste dans les **notes** et dans le nom du
   fichier ; le type se change à la main (⚙ → Modifier → Type d'activité). Chaque
   point porte `<HeartRateBpm>` et `<Cadence>`, et le tour porte
-  `<AverageHeartRateBpm>`, `<MaximumHeartRateBpm>` et sa cadence moyenne.
+  `<AverageHeartRateBpm>`, `<MaximumHeartRateBpm>` et sa cadence moyenne. Un
+  intervalle manuel ou un bloc de séance écrit un `<Lap>` par étape, avec sa
+  piste, son intensité (`Active` ou `Resting`) et ses moyennes.
 
 Les deux s'importent dans Garmin Connect par *Activités → Importer une
 activité*.

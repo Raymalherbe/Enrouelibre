@@ -89,8 +89,20 @@ export function runResumeChecks(): void {
     },
     destination: null,
     route: null,
+    laps: {
+      intervals: [{ start: Date.now() - 60_000, end: Date.now() - 30_000 }],
+      openStart: null,
+    },
   };
   check(readStoredRide(JSON.parse(JSON.stringify(good))) !== null, 'balade valide refusée');
+  check(
+    readStoredRide({ ...good, laps: { intervals: 'x', openStart: null } }) === null,
+    'intervalles abîmés acceptés',
+  );
+  check(
+    readStoredRide({ ...good, laps: { intervals: [{ start: 2, end: 1 }], openStart: null } }) === null,
+    'intervalle à l’envers accepté',
+  );
   check(readStoredRide({ ...good, version: 2 }) === null, 'version inconnue acceptée');
   check(readStoredRide({ ...good, lat: Number.NaN }) === null, 'latitude abîmée acceptée');
   check(readStoredRide({ ...good, track: 'x' }) === null, 'trace abîmée acceptée');

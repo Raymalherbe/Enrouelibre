@@ -13,6 +13,7 @@
 
 import { heartRateStats, TrackPoint } from './gpx';
 import { haversine } from './geo';
+import { hasTrainingLaps, measureLaps, type RideLap } from './laps';
 
 export interface FitRide {
   points: readonly TrackPoint[];
@@ -30,6 +31,8 @@ export interface FitRide {
   maxSpeed: number;
   /** Place of the ride (start), added to the title Garmin shows. */
   place?: string;
+  /** Training laps of the ride: written as several laps when present. */
+  laps?: readonly RideLap[];
 }
 
 /** Title Garmin shows for the ride: the sport profile name and the file name. */
@@ -211,7 +214,7 @@ const RECORD: Layout = [
   { num: 7, type: BASE_UINT16 }, // power, watts
 ];
 
-/** `lap`: the whole ride as one closed lap. */
+/** `lap`: one closed lap of the ride (the whole ride, or a training lap). */
 const LAP: Layout = [
   { num: 253, type: BASE_UINT32 }, // timestamp
   { num: 0, type: BASE_ENUM }, // event
@@ -235,6 +238,7 @@ const LAP: Layout = [
   { num: 19, type: BASE_UINT16 }, // average power
   { num: 20, type: BASE_UINT16 }, // maximum power
   { num: 21, type: BASE_UINT16 }, // total ascent, metres
+  { num: 23, type: BASE_ENUM }, // intensity: active, resting, interval…
   { num: 24, type: BASE_ENUM }, // lap trigger
   { num: 25, type: BASE_ENUM }, // sport
 ];
@@ -287,7 +291,8 @@ const ACTIVITY: Layout = [
 ];
 
 /**
- * The whole ride as a FIT activity: one lap, one session, the sub-sport
+ * The ride as a FIT activity: one lap per training interval or workout block
+ * (or one lap for the whole ride), one session, the sub-sport
  * `virtual_activity`, and a record every few metres with its watts and cadence.
  */
 export function toFit(ride: FitRide): Uint8Array {
@@ -350,35 +355,91 @@ export function toFit(ride: FitRide): Uint8Array {
   const title = garminTitle(ride.place);
 
   const distance = clampUint(totalMetres * 100, 0xfffffffe);
+  const trainingLaps = hasTrainingLaps(ride.laps) && ride.laps && ride.laps.length > 0 ? ride.laps : null;
+  const lapCount = trainingLaps ? trainingLaps.length : 1;
 
-  // --- lap ---------------------------------------------------------------
+  // --- laps --------------------------------------------------------------
   data.define(2, 19, LAP);
-  data.write(2, [
-    setTimestamp(endMs),
-    9, // event: lap
-    1, // event type: stop, the lap is closed
-    setTimestamp(startMs),
-    startLat,
-    startLon,
-    endLat,
-    endLon,
-    durationMs,
-    durationMs,
-    distance,
-    cycles,
-    kcal,
-    clampUint(avgSpeed, 0xffff),
-    clampUint(maxSpeed, 0xffff),
-    avgHr,
-    maxHr,
-    clampUint(ride.avgCadence, 0xfe),
-    clampUint(ride.maxCadence, 0xfe),
-    clampUint(ride.avgPower, 0xffff),
-    clampUint(ride.maxPower, 0xffff),
-    ascent,
-    0, // lap trigger: manual
-    RECORD_SPORT_CYCLING,
-  ]);
+  if (trainingLaps) {
+    // Manual intervals and workout blocks split the ride into consecutive
+    // laps, each with its own time, distance, power, cadence and heart rate.
+    const measured = measureLaps(points, trainingLaps);
+    for (let i = 0; i < trainingLaps.length; i++) {
+      const lap = trainingLaps[i];
+      const figures = measured[i];
+      const inside = points.filter(
+        (point) => point.time >= figures.start && point.time <= figures.end,
+      );
+      const lapFirst = inside[0] ?? last ?? first;
+      const lapLast = inside[inside.length - 1] ?? lapFirst;
+      const lapMs = Math.max(1, Math.round(figures.end - figures.start));
+      const lapSeconds = lapMs / 1000;
+      const lapCycles = clampUint(((figures.avgCadence ?? 0) * lapSeconds) / 60, 0xfffffffe);
+      const lapKcal = clampUint(calories(figures.avgPower ?? 0, lapSeconds), 0xffff);
+      const lapAvgHr = figures.avgHeartRate === null ? 0xff : clampUint(figures.avgHeartRate, 0xfe);
+      const lapMaxHr = figures.maxHeartRate === null ? 0xff : clampUint(figures.maxHeartRate, 0xfe);
+      const lapAvgCadence = figures.avgCadence === null ? 0xff : clampUint(figures.avgCadence, 0xfe);
+      const lapMaxCadence = figures.maxCadence === null ? 0xff : clampUint(figures.maxCadence, 0xfe);
+      const lapAvgPower = figures.avgPower === null ? 0xffff : clampUint(figures.avgPower, 0xffff);
+      const lapMaxPower = figures.maxPower === null ? 0xffff : clampUint(figures.maxPower, 0xffff);
+      const intensity = lap.kind === 'interval' ? 5 : lap.kind === 'block' ? 0 : 1;
+      data.write(2, [
+        setTimestamp(figures.end),
+        9, // event: lap
+        1, // event type: stop, the lap is closed
+        setTimestamp(figures.start),
+        lapFirst ? semicircles(lapFirst.lat) : 0,
+        lapFirst ? semicircles(lapFirst.lon) : 0,
+        lapLast ? semicircles(lapLast.lat) : 0,
+        lapLast ? semicircles(lapLast.lon) : 0,
+        lapMs,
+        lapMs,
+        clampUint(figures.distance * 100, 0xfffffffe),
+        lapCycles,
+        lapKcal,
+        clampUint(millimetresPerSecond(figures.avgSpeed), 0xffff),
+        clampUint(millimetresPerSecond(figures.maxSpeed), 0xffff),
+        lapAvgHr,
+        lapMaxHr,
+        lapAvgCadence,
+        lapMaxCadence,
+        lapAvgPower,
+        lapMaxPower,
+        clampUint(figures.elevationGain, 0xffff),
+        intensity,
+        0, // lap trigger: manual
+        RECORD_SPORT_CYCLING,
+      ]);
+    }
+  } else {
+    data.write(2, [
+      setTimestamp(endMs),
+      9, // event: lap
+      1, // event type: stop, the lap is closed
+      setTimestamp(startMs),
+      startLat,
+      startLon,
+      endLat,
+      endLon,
+      durationMs,
+      durationMs,
+      distance,
+      cycles,
+      kcal,
+      clampUint(avgSpeed, 0xffff),
+      clampUint(maxSpeed, 0xffff),
+      avgHr,
+      maxHr,
+      clampUint(ride.avgCadence, 0xfe),
+      clampUint(ride.maxCadence, 0xfe),
+      clampUint(ride.avgPower, 0xffff),
+      clampUint(ride.maxPower, 0xffff),
+      ascent,
+      0, // intensity: active
+      0, // lap trigger: manual
+      RECORD_SPORT_CYCLING,
+    ]);
+  }
 
   // --- session -----------------------------------------------------------
   data.define(3, 18, SESSION);
@@ -406,7 +467,7 @@ export function toFit(ride: FitRide): Uint8Array {
     clampUint(ride.maxPower, 0xffff),
     ascent,
     0, // first lap index
-    1, // one lap
+    lapCount, // number of laps
     title,
   ]);
 

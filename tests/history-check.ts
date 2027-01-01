@@ -30,6 +30,10 @@ export function runHistoryChecks(): void {
     },
     track: [{ lon: 6.03, lat: 45.05, ele: 720, time: now - 600_000, heartRate: 138 }],
     place: 'Bourg-d’Oisans',
+    laps: [
+      { start: now - 300_000, end: now - 200_000, kind: 'interval', number: 1 },
+      { start: now - 200_000, end: now - 100_000, kind: 'lap' },
+    ],
   };
   check(readHistoryEntry(JSON.parse(JSON.stringify(good)) as unknown) !== null, 'sortie valide refusée');
   check(readHistoryEntry({ ...good, version: 2 }) === null, 'version inconnue acceptée');
@@ -42,7 +46,14 @@ export function runHistoryChecks(): void {
   check(readHistoryEntry({ ...good, track: 'x' }) === null, 'trace abîmée acceptée');
   check(readHistoryEntry({ ...good, stats: null }) === null, 'statistiques abîmées acceptées');
   check(readHistoryEntry({ ...good, place: 42 }) === null, 'lieu abîmé accepté');
+  check(readHistoryEntry({ ...good, laps: 'x' }) === null, 'tours abîmés acceptés');
+  check(
+    readHistoryEntry({ ...good, laps: [{ start: 10, end: 5, kind: 'interval' }] }) === null,
+    'tour à l’envers accepté',
+  );
+  const relu = readHistoryEntry(JSON.parse(JSON.stringify(good)) as unknown);
+  check(relu?.laps?.length === 2 && relu.laps[0].number === 1, 'tours relus faux');
   check(readHistoryEntry(null) === null, 'enregistrement vide accepté');
 
-  console.log('historique : OK (sortie valide relue, enregistrements abîmés refusés)');
+  console.log('historique : OK (sortie valide relue, tours relus, enregistrements abîmés refusés)');
 }
