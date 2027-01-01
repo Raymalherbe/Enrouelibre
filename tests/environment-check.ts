@@ -97,6 +97,9 @@ export function runEnvironmentChecks(): void {
   const overcast = look('overcast', 'summer', 12, june);
   expect(overcast.sunIntensity < day.sunIntensity * 0.5, 'couvert aussi lumineux que clair');
   expect(overcast.fogDensity > day.fogDensity, 'couvert sans brume');
+  expect(day.cloudCover < 0.3, `ciel clair trop nuageux (${day.cloudCover})`);
+  expect(overcast.cloudCover > 0.8, `ciel couvert sans nuages (${overcast.cloudCover})`);
+  expect(look('cloudy', 'summer', 12, june).cloudCover > day.cloudCover, 'nuageux comme clair');
 
   // Open-Meteo's WMO codes land on the right sky.
   expect(weatherFromCode(0) === 'clear', 'code 0');

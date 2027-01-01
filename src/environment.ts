@@ -77,6 +77,8 @@ export interface EnvLook {
   groundTint: [number, number, number];
   /** 0 broad daylight, 1 night. */
   night: number;
+  /** Cloud layer of the sky: 0 blue sky, 1 fully covered. */
+  cloudCover: number;
 }
 
 const clamp01 = (v: number): number => Math.min(1, Math.max(0, v));
@@ -109,15 +111,20 @@ interface WeatherLook {
   grey: number;
   greyMix: number;
   exposure: number;
+  /** Cloud layer drawn by the sky shader: 0 blue, 1 fully covered. */
+  cloud: number;
 }
 
 const WEATHER: Record<WeatherKind, WeatherLook> = {
-  clear: { sun: 1, hemi: 1, fog: 0.0001, grey: 0x000000, greyMix: 0, exposure: 1 },
-  cloudy: { sun: 0.62, hemi: 1.12, fog: 0.0007, grey: 0x93a3b0, greyMix: 0.35, exposure: 1 },
-  overcast: { sun: 0.45, hemi: 1.3, fog: 0.00095, grey: 0x7d8a95, greyMix: 0.5, exposure: 0.98 },
-  rain: { sun: 0.38, hemi: 1.2, fog: 0.0015, grey: 0x6a7681, greyMix: 0.6, exposure: 0.98 },
-  snow: { sun: 0.45, hemi: 1.3, fog: 0.0013, grey: 0xaebac4, greyMix: 0.5, exposure: 1.02 },
-  fog: { sun: 0.4, hemi: 1.2, fog: 0.0055, grey: 0xa9b3ba, greyMix: 0.45, exposure: 1 },
+  // Fog densities are light enough to keep the real mountains readable: a
+  // clear day barely hazes the far ridge, cloudy and overcast soften it, and
+  // only real fog hides the valley (heavy at 500 m).
+  clear: { sun: 1, hemi: 1, fog: 0.00006, grey: 0x000000, greyMix: 0, exposure: 1, cloud: 0.14 },
+  cloudy: { sun: 0.62, hemi: 1.12, fog: 0.0002, grey: 0x93a3b0, greyMix: 0.35, exposure: 1, cloud: 0.55 },
+  overcast: { sun: 0.45, hemi: 1.3, fog: 0.0003, grey: 0x7d8a95, greyMix: 0.5, exposure: 0.98, cloud: 0.92 },
+  rain: { sun: 0.38, hemi: 1.2, fog: 0.0005, grey: 0x6a7681, greyMix: 0.6, exposure: 0.98, cloud: 0.95 },
+  snow: { sun: 0.45, hemi: 1.3, fog: 0.00045, grey: 0xaebac4, greyMix: 0.5, exposure: 1.02, cloud: 0.9 },
+  fog: { sun: 0.4, hemi: 1.2, fog: 0.0032, grey: 0xa9b3ba, greyMix: 0.45, exposure: 1, cloud: 0.45 },
 };
 
 const GROUND_TINT: Record<SeasonKind, [number, number, number]> = {
@@ -249,6 +256,7 @@ export function resolveLook(
     leafTint,
     groundTint: GROUND_TINT[choice.season],
     night: 1 - daylight,
+    cloudCover: weather.cloud,
   };
 }
 

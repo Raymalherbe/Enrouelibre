@@ -267,6 +267,24 @@ export interface WorkoutView {
   progress: number;
 }
 
+/** État affiché du panneau d'intervalle : en cours, ou terminé jusqu'à sa fermeture. */
+export interface IntervalView {
+  number: number;
+  active: boolean;
+  /** Secondes écoulées depuis le début de l'intervalle. */
+  elapsed: number;
+  avgPower: number | null;
+}
+
+interface IntervalEls {
+  card: HTMLElement;
+  number: HTMLElement;
+  state: HTMLElement;
+  time: HTMLElement;
+  power: HTMLElement;
+  close: HTMLButtonElement;
+}
+
 export interface UiHandlers {
   onStart(center: { lon: number; lat: number }, radius: number, inverted: boolean): void;
   /** « Inverser le sens de départ » : l'écran de départ adapte le parcours chargé. */
@@ -291,6 +309,8 @@ export interface UiHandlers {
   onRideQuit(): void;
   /** Bouton d'intervalle : démarre un intervalle, ou termine celui en cours. */
   onLapToggle(): void;
+  /** Fermer le cadre d'un intervalle terminé. */
+  onIntervalClose(): void;
   /** Fermer le résumé de la sortie (la balade est alors quittée). */
   onSummaryClose(): void;
   /** Télécharger la sortie en fichier Garmin (.tcx). */
@@ -573,6 +593,10 @@ export class Ui {
   private wkFill = must('wk-fill');
   private wkTime = must('wk-time');
   private wkNext = must('wk-next');
+  private wkInterval = must('wk-interval');
+  private intervalPanel = must('interval-panel');
+  private intervalView: IntervalView | null = null;
+  private intervalEls: IntervalEls | null = null;
   private turnCountdown = must('turn-countdown');
   private choiceDefault = 'tout droit';
   private choiceSeconds = 0;
@@ -1465,6 +1489,8 @@ export class Ui {
    */
   showWorkout(visible: boolean): void {
     this.workoutPanel.classList.toggle('hidden', !visible);
+    // Le cadre d'intervalle suit la séance : dedans quand elle est là, sinon seul.
+    this.renderInterval();
   }
 
   /**
@@ -1505,6 +1531,72 @@ export class Ui {
     this.wkSkip.setAttribute('aria-label', skipLabel);
     const progress = Math.max(0, Math.min(1, view.progress));
     this.wkFill.style.width = `${Math.round(progress * 100)}%`;
+  }
+
+  /** Intervalle en cours ou terminé : dans la séance chargée, sinon dans son propre cadre. */
+  paintInterval(view: IntervalView | null): void {
+    this.intervalView = view;
+    this.renderInterval();
+  }
+
+  private renderInterval(): void {
+    const view = this.intervalView;
+    if (!view) {
+      this.wkInterval.classList.add('hidden');
+      this.intervalPanel.classList.add('hidden');
+      return;
+    }
+    if (!this.intervalEls) this.intervalEls = this.buildIntervalCard();
+    const els = this.intervalEls;
+    const inWorkout = !this.workoutPanel.classList.contains('hidden');
+    const target = inWorkout ? this.wkInterval : this.intervalPanel;
+    if (els.card.parentElement !== target) target.append(els.card);
+    this.wkInterval.classList.toggle('hidden', !inWorkout);
+    this.intervalPanel.classList.toggle('hidden', inWorkout);
+    els.card.classList.toggle('active', view.active);
+    els.number.textContent = `Intervalle ${Math.max(1, Math.round(view.number))}`;
+    els.state.textContent = view.active ? 'en cours' : 'terminé';
+    els.time.textContent = formatDuration(view.elapsed);
+    els.power.textContent = view.avgPower !== null ? `${Math.round(view.avgPower)} W` : '— W';
+    // Le cadre ne se ferme qu'une fois l'intervalle terminé.
+    els.close.classList.toggle('hidden', view.active);
+  }
+
+  private buildIntervalCard(): IntervalEls {
+    const card = document.createElement('div');
+    card.className = 'iv-card';
+    const head = document.createElement('div');
+    head.className = 'iv-head';
+    const dot = document.createElement('i');
+    dot.className = 'iv-dot';
+    dot.setAttribute('aria-hidden', 'true');
+    const number = document.createElement('b');
+    const state = document.createElement('span');
+    state.className = 'iv-state';
+    const close = document.createElement('button');
+    close.type = 'button';
+    close.className = 'iv-close icon hidden';
+    close.title = 'Fermer l’intervalle';
+    close.setAttribute('aria-label', 'Fermer l’intervalle');
+    close.textContent = '✕';
+    close.addEventListener('click', () => this.handlers.onIntervalClose());
+    head.append(dot, number, state, close);
+    const figures = document.createElement('div');
+    figures.className = 'iv-figures';
+    const cell = (label: string, cls: string): { box: HTMLElement; value: HTMLElement } => {
+      const box = document.createElement('div');
+      box.className = cls;
+      const caption = document.createElement('span');
+      caption.textContent = label;
+      const value = document.createElement('b');
+      box.append(caption, value);
+      return { box, value };
+    };
+    const time = cell('Temps', 'iv-time');
+    const power = cell('Puiss. moy.', 'iv-power');
+    figures.append(time.box, power.box);
+    card.append(head, figures);
+    return { card, number, state, time: time.value, power: power.value, close };
   }
 
   /**

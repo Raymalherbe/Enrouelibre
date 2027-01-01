@@ -2,6 +2,7 @@
 // ride into consecutive laps, measured on the track and kept for the history.
 
 import {
+  averagePowerInSpan,
   buildRideLaps,
   hasTrainingLaps,
   intervalSummaries,
@@ -100,6 +101,22 @@ export function runLapChecks(): void {
     'puissance de l’intervalle dans le résumé fausse',
   );
   check(intervalSummaries(points, []).length === 0, 'intervalle inventé sans tour');
+
+  // Live average of an interval: same time weighting as the summary, and
+  // the last known value holds after the last tracked point.
+  const live = averagePowerInSpan(points, t0 + 5000, t0 + 15000);
+  check(live !== null && Math.abs(live - 300) < 1e-6, 'puissance moyenne en direct fausse');
+  const partial = averagePowerInSpan(points, t0 + 5000, t0 + 10000);
+  check(partial !== null && Math.abs(partial - 300) < 1e-6, 'puissance moyenne à mi-intervalle fausse');
+  const tail = averagePowerInSpan(points, t0 + 20000, t0 + 30000);
+  check(tail !== null && Math.abs(tail - 150) < 1e-6, 'puissance moyenne après le dernier point fausse');
+  const spanAvg = averagePowerInSpan(points, t0 + 5000, t0 + 20000);
+  check(
+    spanAvg !== null && Math.abs(spanAvg - (300 * 5 + 300 * 5 + 200 * 5) / 15) < 1e-6,
+    'puissance moyenne sur plusieurs points fausse',
+  );
+  check(averagePowerInSpan([], t0, t0 + 1000) === null, 'puissance inventée sans point');
+  check(averagePowerInSpan(points, t0 + 10000, t0 + 5000) === null, 'intervalle à l’envers accepté');
 
   // Stored laps: a good list is read back, damaged ones are refused.
   check(readRideLaps(JSON.parse(JSON.stringify(laps)) as unknown) !== null, 'tours valides refusés');

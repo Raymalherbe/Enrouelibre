@@ -10,6 +10,7 @@ import { DEM_ZOOM } from './config';
 import { ElevationService } from './elevation';
 import { GeoPoint, LocalProjection } from './geo';
 import { HeightField } from './height';
+import { GroundPhotoLoader, WIDE_PHOTO, type GroundPhotoView } from './groundphoto';
 import { LandCover, SURFACE } from './landcover';
 import { SeaMask } from './seamask';
 
@@ -72,6 +73,33 @@ export class DistantRelief {
   private targetZ = 0;
   private seaCoast = false;
   private elev = new ElevationService(FAR_ZOOM);
+  /** Wide aerial photo of the whole massif on the skyline. */
+  private farPhoto = new GroundPhotoLoader(WIDE_PHOTO);
+  /** Placeholder bound while no photo is loaded. */
+  private photoDummy = (() => {
+    const texture = new THREE.DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1);
+    texture.needsUpdate = true;
+    return texture;
+  })();
+  private shot = {
+    map: { value: this.photoDummy as THREE.Texture },
+    on: { value: 0 },
+    min: { value: new THREE.Vector2(0, 0) },
+    span: { value: 1 },
+    lat0: { value: 0 },
+    ln: { value: new THREE.Vector2(0, 1) },
+    gain: { value: 0.97 },
+  };
+  /** Mid photo of the valley and inner slopes, shared with the near terrain. */
+  private midShot = {
+    map: { value: this.photoDummy as THREE.Texture },
+    on: { value: 0 },
+    min: { value: new THREE.Vector2(0, 0) },
+    span: { value: 1 },
+    lat0: { value: 0 },
+    ln: { value: new THREE.Vector2(0, 1) },
+    gain: { value: 0.97 },
+  };
   private uniforms = {
     hole: { value: new THREE.Vector2(0, 0) },
     /** Replaced every frame by `update` from the near ground reach. */
@@ -94,6 +122,20 @@ export class DistantRelief {
       shader.uniforms.uHoleRadius = this.uniforms.holeRadius;
       shader.uniforms.uSnow = this.uniforms.snow;
       shader.uniforms.uTint = this.uniforms.tint;
+      shader.uniforms.uFarMap = this.shot.map;
+      shader.uniforms.uFarOn = this.shot.on;
+      shader.uniforms.uFarMin = this.shot.min;
+      shader.uniforms.uFarSpan = this.shot.span;
+      shader.uniforms.uFarLat0 = this.shot.lat0;
+      shader.uniforms.uFarLn = this.shot.ln;
+      shader.uniforms.uFarGain = this.shot.gain;
+      shader.uniforms.uMidMap = this.midShot.map;
+      shader.uniforms.uMidOn = this.midShot.on;
+      shader.uniforms.uMidMin = this.midShot.min;
+      shader.uniforms.uMidSpan = this.midShot.span;
+      shader.uniforms.uMidLat0 = this.midShot.lat0;
+      shader.uniforms.uMidLn = this.midShot.ln;
+      shader.uniforms.uMidGain = this.midShot.gain;
       shader.vertexShader = shader.vertexShader
         .replace('#include <common>', '#include <common>\nvarying vec3 vFarWorld;')
         .replace(
@@ -108,17 +150,69 @@ export class DistantRelief {
             'uniform vec2 uHole;\n' +
             'uniform float uHoleRadius;\n' +
             'uniform float uSnow;\n' +
-            'uniform vec3 uTint;',
+            'uniform vec3 uTint;\n' +
+            'uniform sampler2D uFarMap;\n' +
+            'uniform float uFarOn;\n' +
+            'uniform vec2 uFarMin;\n' +
+            'uniform float uFarSpan;\n' +
+            'uniform float uFarLat0;\n' +
+            'uniform vec2 uFarLn;\n' +
+            'uniform float uFarGain;\n' +
+            'uniform sampler2D uMidMap;\n' +
+            'uniform float uMidOn;\n' +
+            'uniform vec2 uMidMin;\n' +
+            'uniform float uMidSpan;\n' +
+            'uniform float uMidLat0;\n' +
+            'uniform vec2 uMidLn;\n' +
+            'uniform float uMidGain;\n' +
+            'float farHash(vec2 p) {\n' +
+            '  p = fract(p * vec2(123.34, 456.21));\n' +
+            '  p += dot(p, p + 45.32);\n' +
+            '  return fract(p.x * p.y);\n' +
+            '}\n' +
+            'float farNoise(vec2 p) {\n' +
+            '  vec2 i = floor(p);\n' +
+            '  vec2 f = fract(p);\n' +
+            '  vec2 u = f * f * (3.0 - 2.0 * f);\n' +
+            '  return mix(mix(farHash(i), farHash(i + vec2(1.0, 0.0)), u.x),\n' +
+            '    mix(farHash(i + vec2(0.0, 1.0)), farHash(i + vec2(1.0, 1.0)), u.x), u.y);\n' +
+            '}',
         )
         .replace(
           '#include <color_fragment>',
           '#include <color_fragment>\n' +
             '  if (distance(vFarWorld.xz, uHole) < uHoleRadius) discard;\n' +
-            '  diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.93, 0.95, 0.99), uSnow);\n' +
-            '  diffuseColor.rgb *= uTint;',
+            '  diffuseColor.rgb *= uTint;\n' +
+            '  float farCover = 0.0;\n' +
+            '  if (uFarOn > 0.001) {\n' +
+            '    float farLat = uFarLat0 - vFarWorld.z / 6371008.8;\n' +
+            '    float farLn = log(tan(0.7853981633974483 + farLat * 0.5));\n' +
+            '    float farU = (vFarWorld.x - uFarMin.x) / uFarSpan;\n' +
+            '    float farV = (farLn - uFarLn.x) / max(1e-6, uFarLn.y);\n' +
+            '    if (farU >= 0.0 && farU <= 1.0 && farV >= 0.0 && farV <= 1.0) {\n' +
+            '      vec4 shot = texture2D(uFarMap, vec2(farU, farV));\n' +
+            '      farCover = smoothstep(0.08, 0.55, shot.a) * uFarOn;\n' +
+            '      diffuseColor.rgb = mix(diffuseColor.rgb, shot.rgb * uFarGain, farCover);\n' +
+            '    }\n' +
+            '  }\n' +
+            '  if (uMidOn > 0.001) {\n' +
+            '    float midLat = uMidLat0 - vFarWorld.z / 6371008.8;\n' +
+            '    float midLn = log(tan(0.7853981633974483 + midLat * 0.5));\n' +
+            '    float midU = (vFarWorld.x - uMidMin.x) / uMidSpan;\n' +
+            '    float midV = (midLn - uMidLn.x) / max(1e-6, uMidLn.y);\n' +
+            '    if (midU >= 0.0 && midU <= 1.0 && midV >= 0.0 && midV <= 1.0) {\n' +
+            '      vec4 shot = texture2D(uMidMap, vec2(midU, midV));\n' +
+            '      float midCover = smoothstep(0.08, 0.55, shot.a) * uMidOn;\n' +
+            '      diffuseColor.rgb = mix(diffuseColor.rgb, shot.rgb * uMidGain, midCover);\n' +
+            '      farCover = max(farCover, midCover);\n' +
+            '    }\n' +
+            '  }\n' +
+            '  float farGrain = farNoise(vFarWorld.xz * 0.004) * 0.55 + farNoise(vFarWorld.xz * 0.013) * 0.45;\n' +
+            '  diffuseColor.rgb *= mix(0.84 + 0.32 * farGrain, 1.0, farCover);\n' +
+            '  diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.93, 0.95, 0.99), uSnow);',
         );
     };
-    this.material.customProgramCacheKey = () => 'distant-relief-v1';
+    this.material.customProgramCacheKey = () => 'distant-relief-v3';
   }
 
   /** Snow cover and the season's tint, the same as the near terrain. */
@@ -174,6 +268,7 @@ export class DistantRelief {
     this.seaCoast = !!(sea && sea.coastlines.length > 0);
     if (this.seaCoast) return;
     const geo = proj.toGeo(centerX, centerZ);
+    this.loadFarPhoto(proj, centerX, centerZ, id);
     void this.buildMesh(id, hf, proj, land, geo, centerX, centerZ);
   }
 
@@ -202,7 +297,43 @@ export class DistantRelief {
     const id = this.buildId;
     const geo = proj.toGeo(x, z);
     this.preload(geo.lon, geo.lat);
+    this.loadFarPhoto(proj, x, z, id);
     void this.buildMesh(id, hf, proj, land, geo, x, z);
+  }
+
+  /**
+   * Fetch the wide photo around a mesh centre. Photo coordinates are absolute
+   * world coordinates, so a photo is always aligned with the ground whatever
+   * mesh is on screen: it is kept until the new one is ready.
+   */
+  private loadFarPhoto(proj: LocalProjection, x: number, z: number, id: number): void {
+    this.farPhoto.update(proj, x, z, true, (view) => {
+      if (id === this.buildId) this.setFarPhoto(view);
+    });
+  }
+
+  private setFarPhoto(view: GroundPhotoView): void {
+    this.shot.map.value = view.texture;
+    this.shot.on.value = 1;
+    this.shot.min.value.set(view.x0, view.z0);
+    this.shot.span.value = view.span;
+    this.shot.lat0.value = view.lat0;
+    this.shot.ln.value.set(view.lnSouth, view.lnRange);
+  }
+
+  /** Mid photo of the valley and inner slopes, from the depth scene owns. */
+  setMidPhoto(view: GroundPhotoView | null): void {
+    if (!view) {
+      this.midShot.on.value = 0;
+      this.midShot.map.value = this.photoDummy;
+      return;
+    }
+    this.midShot.map.value = view.texture;
+    this.midShot.on.value = 1;
+    this.midShot.min.value.set(view.x0, view.z0);
+    this.midShot.span.value = view.span;
+    this.midShot.lat0.value = view.lat0;
+    this.midShot.ln.value.set(view.lnSouth, view.lnRange);
   }
 
   private async buildMesh(
@@ -393,6 +524,9 @@ export class DistantRelief {
 
   clear(): void {
     this.buildId++;
+    this.farPhoto.reset();
+    this.shot.on.value = 0;
+    this.shot.map.value = this.photoDummy;
     if (this.mesh) {
       this.group.remove(this.mesh);
       this.mesh.geometry.dispose();

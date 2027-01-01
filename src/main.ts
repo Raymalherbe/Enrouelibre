@@ -118,6 +118,7 @@ import {
   RideHistoryMetrics,
 } from './history';
 import {
+  averagePowerInSpan,
   buildRideLaps,
   hasTrainingLaps,
   intervalSummaries,
@@ -153,6 +154,7 @@ import {
 } from './environment';
 import {
   HistoryItemView,
+  IntervalView,
   SensorKind,
   SummaryData,
   SummaryStat,
@@ -516,6 +518,8 @@ let workoutLogBlocks = 0;
 /** Manual intervals of the ride: the completed ones, and the open one's start. */
 let rideIntervals: RideInterval[] = [];
 let intervalStart: number | null = null;
+/** Dernier intervalle terminé, gardé à l'écran jusqu'à sa fermeture. */
+let finishedInterval: IntervalView | null = null;
 /** Laps of the ride open in the summary (also kept in its history entry). */
 let summaryLaps: RideLap[] = [];
 /** The map drawn on the summary of the last ride. */
@@ -808,6 +812,7 @@ async function boot(): Promise<void> {
     onRideResume: () => resumeRide(),
     onRideQuit: () => quitToSummary(),
     onLapToggle: () => toggleInterval(),
+    onIntervalClose: () => closeIntervalResult(),
     onSummaryClose: () => {
       ui.showSummary(null);
       if (started) quitRide();
@@ -1535,6 +1540,8 @@ async function startRide(
     lastTilePrefetch = 0;
     rideTrack.clear();
     summaryLaps = [];
+    finishedInterval = null;
+    ui.paintInterval(null);
     if (restore) {
       // Resume the saved ride: its counters, its trace and its position.
       physics.restore(restore.physics);
@@ -2109,6 +2116,7 @@ function loop(): void {
       rideIntervals.length + 1,
       intervalStart !== null ? (Date.now() - intervalStart) / 1000 : 0,
     );
+    paintIntervalCard();
   }
 
   // The structured session drives the resistance and the voice, block by block.
@@ -4558,8 +4566,10 @@ function toggleInterval(): void {
   const now = Date.now();
   if (intervalStart === null) {
     intervalStart = now;
+    finishedInterval = null;
     const number = rideIntervals.length + 1;
     ui.setLap(true, number, 0);
+    paintIntervalCard();
     ui.toast(`Intervalle ${number} démarré.`, 1600);
     return;
   }
@@ -4571,14 +4581,51 @@ function toggleInterval(): void {
   const interval: RideInterval = { start: intervalStart, end: now };
   rideIntervals.push(interval);
   intervalStart = null;
-  ui.setLap(false, rideIntervals.length + 1, 0);
   const figures = measureLaps(rideTrack.points, [
     { ...interval, kind: 'interval', number },
   ])[0];
+  // Le cadre reste ouvert sur le résultat jusqu'à ce que le cycliste le ferme.
+  // La puissance vient de la même règle que le chrono en direct : la dernière
+  // valeur lue tient jusqu'à la fin, même si le vélo n'a pas encore avancé de 5 m.
+  const livePower = averagePowerInSpan(rideTrack.points, interval.start, interval.end);
+  finishedInterval = {
+    number,
+    active: false,
+    elapsed: (interval.end - interval.start) / 1000,
+    avgPower: livePower ?? figures?.avgPower ?? null,
+  };
+  ui.setLap(false, rideIntervals.length + 1, 0);
+  paintIntervalCard();
   const parts = [`Intervalle ${number} terminé`, clock((interval.end - interval.start) / 1000)];
-  if (figures && figures.avgPower !== null) parts.push(`${Math.round(figures.avgPower)} W`);
+  if (finishedInterval.avgPower !== null) parts.push(`${Math.round(finishedInterval.avgPower)} W`);
   if (figures && figures.distance > 0) parts.push(`${formatKm(figures.distance)} km`);
   ui.toast(parts.join(' · '), 3200);
+}
+
+/** Peint le cadre d'intervalle : chrono et puissance moyenne en direct, ou résultat gardé. */
+function paintIntervalCard(): void {
+  if (!started) {
+    ui.paintInterval(null);
+    return;
+  }
+  if (intervalStart !== null) {
+    const now = Date.now();
+    ui.paintInterval({
+      number: rideIntervals.length + 1,
+      active: true,
+      elapsed: Math.max(0, (now - intervalStart) / 1000),
+      avgPower: averagePowerInSpan(rideTrack.points, intervalStart, now),
+    });
+    return;
+  }
+  ui.paintInterval(finishedInterval);
+}
+
+/** Ferme le cadre d'un intervalle terminé (l'intervalle reste dans le résumé). */
+function closeIntervalResult(): void {
+  if (intervalStart !== null) return;
+  finishedInterval = null;
+  ui.paintInterval(null);
 }
 
 /** Leaving the ride: the summary of what was done, then the home screen. */
@@ -4600,6 +4647,8 @@ function quitToSummary(): void {
     rideIntervals.push({ ...closed });
   }
   intervalStart = null;
+  finishedInterval = null;
+  ui.paintInterval(null);
   const t = physics.telemetry();
   const kmh = (mps: number) => `${(mps * 3.6).toFixed(1).replace('.', ',')} km/h`;
   const track = rideTrack.points.map((point) => ({ ...point }));
@@ -4823,6 +4872,8 @@ function quitRide(): void {
   rideIntervals = [];
   intervalStart = null;
   summaryLaps = [];
+  finishedInterval = null;
+  ui.paintInterval(null);
   ui.setLap(false, 1, 0);
   started = false;
   summaryOpen = false;

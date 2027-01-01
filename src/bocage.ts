@@ -189,6 +189,37 @@ export const HEDGE_SOURCES: readonly HedgeSource[] = [
   },
 ];
 
+/**
+ * Address of one tile of a source at any Web-Mercator zoom. The hedge scan
+ * reads the source's own zoom; the terrain photo drapes a wider square one zoom
+ * lower, so the same services serve both without a second list of URLs.
+ */
+export function hedgeSourceTileUrl(
+  source: HedgeSource,
+  tx: number,
+  ty: number,
+  zoom = source.zoom,
+): string {
+  switch (source.id) {
+    case 'ch':
+      return `https://wmts.geo.admin.ch/1.0.0/ch.swisstopo.swissimage-product/default/current/3857/${zoom}/${tx}/${ty}.jpeg`;
+    case 'nl':
+      return pdokTileUrl('Actueel_ortho25', zoom, tx, ty);
+    case 'es':
+      return (
+        'https://www.ign.es/wmts/pnoa-ma?SERVICE=WMTS&REQUEST=GetTile&VERSION=1.0.0' +
+        '&LAYER=OI.OrthoimageCoverage&STYLE=default&TILEMATRIXSET=GoogleMapsCompatible' +
+        `&TILEMATRIX=${zoom}&TILEROW=${ty}&TILECOL=${tx}&FORMAT=image/jpeg`
+      );
+    case 'at':
+      return `https://mapsneu.wien.gv.at/basemap/bmaporthofoto30cm/normal/google3857/${zoom}/${ty}/${tx}.jpeg`;
+    case 'fr':
+      return bocageTileUrl(tx, ty, zoom);
+    default:
+      return source.tileUrl(tx, ty);
+  }
+}
+
 /** The imagery service that covers a geographic point, or null outside all of them. */
 export function hedgeSourceAt(lat: number, lon: number): HedgeSource | null {
   for (const source of HEDGE_SOURCES) {

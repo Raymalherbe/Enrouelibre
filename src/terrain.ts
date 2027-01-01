@@ -4,6 +4,7 @@
 import * as THREE from 'three';
 import { alpineGround } from './alpine';
 import { CHUNK_SIZE, QualityPreset } from './config';
+import type { GroundPhotoView } from './groundphoto';
 import { HeightField } from './height';
 import { LandCover, SURFACE } from './landcover';
 import { SeaMask } from './seamask';
@@ -56,6 +57,32 @@ export class TerrainLayer {
     snow: { value: 0 },
     tint: { value: new THREE.Vector3(1, 1, 1) },
   };
+  /** Placeholder bound while no ground photo is loaded. */
+  private photoDummy = (() => {
+    const texture = new THREE.DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1);
+    texture.needsUpdate = true;
+    return texture;
+  })();
+  /** Aerial ground photo draped on the ground, in world coordinates. */
+  private photo = {
+    map: { value: this.photoDummy as THREE.Texture },
+    on: { value: 0 },
+    min: { value: new THREE.Vector2(0, 0) },
+    span: { value: 1 },
+    lat0: { value: 0 },
+    ln: { value: new THREE.Vector2(0, 1) },
+    gain: { value: 0.95 },
+  };
+  /** Wide photo under the sharp one, for the ground outside its square. */
+  private wide = {
+    map: { value: this.photoDummy as THREE.Texture },
+    on: { value: 0 },
+    min: { value: new THREE.Vector2(0, 0) },
+    span: { value: 1 },
+    lat0: { value: 0 },
+    ln: { value: new THREE.Vector2(0, 1) },
+    gain: { value: 0.96 },
+  };
 
   constructor(
     private hf: HeightField,
@@ -70,24 +97,127 @@ export class TerrainLayer {
       roughness: 0.97,
       metalness: 0,
     });
-    // Season and snow are uniforms rather than new vertex colours: switching
-    // from summer to winter then costs nothing, and no chunk is rebuilt.
+    // Season, snow and the aerial photo are uniforms rather than new vertex
+    // colours: switching one costs nothing, and no chunk is rebuilt.
     this.material.onBeforeCompile = (shader) => {
       shader.uniforms.uSnow = this.seasonUniforms.snow;
       shader.uniforms.uTint = this.seasonUniforms.tint;
+      shader.uniforms.uPhotoMap = this.photo.map;
+      shader.uniforms.uPhotoOn = this.photo.on;
+      shader.uniforms.uPhotoMin = this.photo.min;
+      shader.uniforms.uPhotoSpan = this.photo.span;
+      shader.uniforms.uPhotoLat0 = this.photo.lat0;
+      shader.uniforms.uPhotoLn = this.photo.ln;
+      shader.uniforms.uPhotoGain = this.photo.gain;
+      shader.uniforms.uWideMap = this.wide.map;
+      shader.uniforms.uWideOn = this.wide.on;
+      shader.uniforms.uWideMin = this.wide.min;
+      shader.uniforms.uWideSpan = this.wide.span;
+      shader.uniforms.uWideLat0 = this.wide.lat0;
+      shader.uniforms.uWideLn = this.wide.ln;
+      shader.uniforms.uWideGain = this.wide.gain;
+      shader.vertexShader = shader.vertexShader
+        .replace('#include <common>', '#include <common>\nvarying vec3 vTerrainWorld;')
+        .replace(
+          '#include <begin_vertex>',
+          '#include <begin_vertex>\n  vTerrainWorld = (modelMatrix * vec4(position, 1.0)).xyz;',
+        );
       shader.fragmentShader = shader.fragmentShader
         .replace(
           '#include <common>',
-          '#include <common>\nuniform float uSnow;\nuniform vec3 uTint;',
+          '#include <common>\n' +
+            'uniform float uSnow;\n' +
+            'uniform vec3 uTint;\n' +
+            'uniform sampler2D uPhotoMap;\n' +
+            'uniform float uPhotoOn;\n' +
+            'uniform vec2 uPhotoMin;\n' +
+            'uniform float uPhotoSpan;\n' +
+            'uniform float uPhotoLat0;\n' +
+            'uniform vec2 uPhotoLn;\n' +
+            'uniform float uPhotoGain;\n' +
+            'uniform sampler2D uWideMap;\n' +
+            'uniform float uWideOn;\n' +
+            'uniform vec2 uWideMin;\n' +
+            'uniform float uWideSpan;\n' +
+            'uniform float uWideLat0;\n' +
+            'uniform vec2 uWideLn;\n' +
+            'uniform float uWideGain;\n' +
+            'varying vec3 vTerrainWorld;\n' +
+            'float terrainHash(vec2 p) {\n' +
+            '  p = fract(p * vec2(123.34, 456.21));\n' +
+            '  p += dot(p, p + 45.32);\n' +
+            '  return fract(p.x * p.y);\n' +
+            '}\n' +
+            'float terrainNoise(vec2 p) {\n' +
+            '  vec2 i = floor(p);\n' +
+            '  vec2 f = fract(p);\n' +
+            '  vec2 u = f * f * (3.0 - 2.0 * f);\n' +
+            '  return mix(mix(terrainHash(i), terrainHash(i + vec2(1.0, 0.0)), u.x),\n' +
+            '    mix(terrainHash(i + vec2(0.0, 1.0)), terrainHash(i + vec2(1.0, 1.0)), u.x), u.y);\n' +
+            '}',
         )
         .replace(
           '#include <color_fragment>',
           '#include <color_fragment>\n' +
-            '  diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.93, 0.95, 0.99), uSnow);\n' +
-            '  diffuseColor.rgb *= uTint;',
+            '  diffuseColor.rgb *= uTint;\n' +
+            '  float terrainLat = uPhotoLat0 - vTerrainWorld.z / 6371008.8;\n' +
+            '  float terrainLn = log(tan(0.7853981633974483 + terrainLat * 0.5));\n' +
+            '  float terrainCover = 0.0;\n' +
+            '  if (uWideOn > 0.001) {\n' +
+            '    float wideU = (vTerrainWorld.x - uWideMin.x) / uWideSpan;\n' +
+            '    float wideV = (terrainLn - uWideLn.x) / max(1e-6, uWideLn.y);\n' +
+            '    if (wideU >= 0.0 && wideU <= 1.0 && wideV >= 0.0 && wideV <= 1.0) {\n' +
+            '      vec4 shot = texture2D(uWideMap, vec2(wideU, wideV));\n' +
+            '      terrainCover = smoothstep(0.08, 0.55, shot.a) * uWideOn;\n' +
+            '      diffuseColor.rgb = mix(diffuseColor.rgb, shot.rgb * uWideGain, terrainCover);\n' +
+            '    }\n' +
+            '  }\n' +
+            '  if (uPhotoOn > 0.001) {\n' +
+            '    float terrainU = (vTerrainWorld.x - uPhotoMin.x) / uPhotoSpan;\n' +
+            '    float terrainV = (terrainLn - uPhotoLn.x) / max(1e-6, uPhotoLn.y);\n' +
+            '    if (terrainU >= 0.0 && terrainU <= 1.0 && terrainV >= 0.0 && terrainV <= 1.0) {\n' +
+            '      vec4 shot = texture2D(uPhotoMap, vec2(terrainU, terrainV));\n' +
+            '      float nearCover = smoothstep(0.08, 0.55, shot.a) * uPhotoOn;\n' +
+            '      diffuseColor.rgb = mix(diffuseColor.rgb, shot.rgb * uPhotoGain, nearCover);\n' +
+            '      terrainCover = max(terrainCover, nearCover);\n' +
+            '    }\n' +
+            '  }\n' +
+            '  float terrainGrain = terrainNoise(vTerrainWorld.xz * 0.11) * 0.55 + terrainNoise(vTerrainWorld.xz * 0.43) * 0.45;\n' +
+            '  diffuseColor.rgb *= mix(0.88 + 0.24 * terrainGrain, 1.0, terrainCover);\n' +
+            '  diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.93, 0.95, 0.99), uSnow);',
         );
     };
-    this.material.customProgramCacheKey = () => 'terrain-season-v1';
+    this.material.customProgramCacheKey = () => 'terrain-season-v3';
+  }
+
+  /** Aerial photo draped on the ground, or null for the procedural colours alone. */
+  setGroundPhoto(view: GroundPhotoView | null): void {
+    if (!view) {
+      this.photo.on.value = 0;
+      this.photo.map.value = this.photoDummy;
+      return;
+    }
+    this.photo.map.value = view.texture;
+    this.photo.on.value = 1;
+    this.photo.min.value.set(view.x0, view.z0);
+    this.photo.span.value = view.span;
+    this.photo.lat0.value = view.lat0;
+    this.photo.ln.value.set(view.lnSouth, view.lnRange);
+  }
+
+  /** Wide photo of the country around, under the sharp one, or null. */
+  setWidePhoto(view: GroundPhotoView | null): void {
+    if (!view) {
+      this.wide.on.value = 0;
+      this.wide.map.value = this.photoDummy;
+      return;
+    }
+    this.wide.map.value = view.texture;
+    this.wide.on.value = 1;
+    this.wide.min.value.set(view.x0, view.z0);
+    this.wide.span.value = view.span;
+    this.wide.lat0.value = view.lat0;
+    this.wide.ln.value.set(view.lnSouth, view.lnRange);
   }
 
   /** Follow the rider's sea mask: chunks are rebuilt with the new shore. */
@@ -179,7 +309,10 @@ export class TerrainLayer {
 
     for (let dz = -ring; dz <= ring; dz++) {
       for (let dx = -ring; dx <= ring; dx++) {
-        const d = Math.hypot(dx, dz) * CHUNK_SIZE;
+        // The full square, like `update`: its corners fill the far relief's
+        // hole whatever the rider's place inside his chunk, so no sky shows
+        // between the two meshes while the outer chunks stream in.
+        const d = Math.max(Math.abs(dx), Math.abs(dz)) * CHUNK_SIZE;
         if (d > reach) continue;
         const cx = cx0 + dx;
         const cz = cz0 + dz;

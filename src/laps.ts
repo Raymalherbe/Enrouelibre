@@ -283,6 +283,46 @@ export function measureLaps(
   });
 }
 
+/**
+ * Time-weighted average power between two times (ms since the epoch), with the
+ * same rule as `measureLaps`: a value read at one point holds until the next
+ * one. The segment still running after the last tracked point counts up to
+ * `end`, so the live figure of an interval is ready before its end. Returns
+ * null when no power was read in the span.
+ */
+export function averagePowerInSpan(
+  points: readonly TrackPoint[],
+  start: number,
+  end: number,
+): number | null {
+  if (points.length === 0 || !(end > start)) return null;
+  // First point after the span start; the one before holds its value into it.
+  let a = 0;
+  let b = points.length;
+  while (a < b) {
+    const mid = (a + b) >> 1;
+    if (points[mid].time <= start) a = mid + 1;
+    else b = mid;
+  }
+  let sum = 0;
+  let weight = 0;
+  const add = (value: number | undefined, seconds: number): void => {
+    if (seconds <= 0 || !finite(value)) return;
+    sum += value * seconds;
+    weight += seconds;
+  };
+  for (let i = Math.max(0, a - 1); i + 1 < points.length; i++) {
+    const from = Math.max(start, points[i].time);
+    const to = Math.min(end, points[i + 1].time);
+    if (to > from) add(points[i].power, (to - from) / 1000);
+    if (points[i + 1].time >= end) break;
+  }
+  // The last value read holds until the end of the span.
+  const last = points[points.length - 1];
+  if (last.time < end) add(last.power, (end - Math.max(start, last.time)) / 1000);
+  return weight > 0 ? sum / weight : null;
+}
+
 /** The manually triggered intervals of the ride, with their figures for the summary. */
 export function intervalSummaries(
   points: readonly TrackPoint[],

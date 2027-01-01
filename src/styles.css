@@ -877,6 +877,110 @@ button.cl-btn {
   white-space: nowrap;
 }
 
+/* ------------------------- panneau d'intervalle ------------------------- */
+/* Hors séance, il occupe la place du panneau d'entraînement, sous les stats. */
+#interval-panel {
+  position: absolute;
+  top: calc(80px + var(--safe-t));
+  left: calc(10px + var(--safe-l));
+  width: min(300px, 46vw);
+  padding: 8px 10px 9px;
+  z-index: 24;
+}
+
+/* Dans une séance chargée, il s'ajoute sous le bloc en cours. */
+.wk-interval {
+  margin-top: 7px;
+  padding-top: 7px;
+  border-top: 1px solid rgba(255, 255, 255, 0.12);
+}
+
+.iv-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.iv-dot {
+  flex: 0 0 auto;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--dim);
+}
+
+.iv-card.active .iv-dot {
+  background: var(--accent);
+  animation: iv-pulse 1.2s ease-in-out infinite;
+}
+
+@keyframes iv-pulse {
+  50% {
+    opacity: 0.35;
+    transform: scale(0.8);
+  }
+}
+
+.iv-head b {
+  flex: 1;
+  min-width: 0;
+  font-size: 12px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.iv-state {
+  font-size: 9px;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--dim);
+}
+
+.iv-card.active .iv-state {
+  color: var(--accent);
+}
+
+.iv-head .iv-close {
+  width: 28px;
+  height: 28px;
+  min-width: 28px;
+  min-height: 28px;
+  font-size: 13px;
+  border-radius: 9px;
+}
+
+.iv-figures {
+  display: flex;
+  gap: 10px;
+  margin-top: 4px;
+}
+
+.iv-figures div {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.iv-figures span {
+  font-size: 9px;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--dim);
+}
+
+.iv-figures b {
+  font-size: 21px;
+  line-height: 1.15;
+  color: var(--accent);
+  font-variant-numeric: tabular-nums;
+}
+
+.iv-figures .iv-power {
+  text-align: right;
+}
+
 /* ---------------------- panneaux bas d'écran ---------------------- */
 
 .panel {

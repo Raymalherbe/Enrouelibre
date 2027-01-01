@@ -16,6 +16,7 @@ import {
   SignSpot,
 } from './graph';
 import { GpxElevation } from './gpxelev';
+import { GroundPhotoLoader, MID_PHOTO } from './groundphoto';
 import { HeightField } from './height';
 import { LandCover } from './landcover';
 import { LandmarkLayer } from './landmarks';
@@ -105,6 +106,9 @@ export class Scene3D {
   readonly scene = new THREE.Scene();
   readonly camera: THREE.PerspectiveCamera;
   private terrain: TerrainLayer;
+  private groundPhoto = new GroundPhotoLoader();
+  /** Mid-distance photo: near ground outside the sharp square and inner slopes. */
+  private midPhoto = new GroundPhotoLoader(MID_PHOTO);
   private roads = new RoadLayer();
   private bridges = new BridgeLayer();
   private tunnels = new TunnelLayer();
@@ -179,6 +183,7 @@ export class Scene3D {
 
   constructor(canvas: HTMLCanvasElement, quality: QualityPreset) {
     this.quality = quality;
+
     this.renderer = new THREE.WebGLRenderer({
       canvas,
       // Multisampling a dense screen (DPR ≥ 1.5) costs GPU memory and bandwidth
@@ -210,7 +215,7 @@ export class Scene3D {
 
     this.scene.fog = new THREE.FogExp2(0xc4d9ea, 0.00016);
 
-    // Sky dome
+    // Sky dome: gradient, sun glow and disc, and a drifting cloud layer.
     const skyMaterial = new THREE.ShaderMaterial({
       side: THREE.BackSide,
       depthWrite: false,
@@ -218,7 +223,11 @@ export class Scene3D {
       uniforms: {
         topColor: { value: new THREE.Color(0x2f6ea8) },
         bottomColor: { value: new THREE.Color(0xd6e7f3) },
-        offset: { value: 0.05 },
+        sunDir: { value: new THREE.Vector3(0, 1, 0) },
+        sunColor: { value: new THREE.Color(0xfff4e0) },
+        cloudCover: { value: 0.2 },
+        cloudTime: { value: 0 },
+        night: { value: 0 },
       },
       vertexShader: `
         varying vec3 vWorld;
@@ -230,10 +239,57 @@ export class Scene3D {
         varying vec3 vWorld;
         uniform vec3 topColor;
         uniform vec3 bottomColor;
-        uniform float offset;
+        uniform vec3 sunDir;
+        uniform vec3 sunColor;
+        uniform float cloudCover;
+        uniform float cloudTime;
+        uniform float night;
+        float skyHash(vec2 p) {
+          p = fract(p * vec2(127.1, 311.7));
+          p += dot(p, p + 34.45);
+          return fract(p.x * p.y);
+        }
+        float skyNoise(vec2 p) {
+          vec2 i = floor(p);
+          vec2 f = fract(p);
+          vec2 u = f * f * (3.0 - 2.0 * f);
+          return mix(mix(skyHash(i), skyHash(i + vec2(1.0, 0.0)), u.x),
+            mix(skyHash(i + vec2(0.0, 1.0)), skyHash(i + vec2(1.0, 1.0)), u.x), u.y);
+        }
+        float skyFbm(vec2 p) {
+          float sum = 0.0;
+          float amp = 0.5;
+          for (int i = 0; i < 5; i++) {
+            sum += amp * skyNoise(p);
+            p = p * 2.03 + vec2(17.0, 9.0);
+            amp *= 0.5;
+          }
+          return sum;
+        }
         void main() {
-          float h = clamp(normalize(vWorld).y * 0.5 + 0.5, 0.0, 1.0);
-          gl_FragColor = vec4(mix(bottomColor, topColor, pow(h, 1.5)), 1.0);
+          vec3 d = normalize(vWorld);
+          float h = clamp(d.y * 0.5 + 0.5, 0.0, 1.0);
+          vec3 col = mix(bottomColor, topColor, pow(h, 1.5));
+          col = mix(col, bottomColor * 1.04, smoothstep(0.14, 0.0, d.y) * 0.35);
+          vec3 sd = normalize(sunDir);
+          float toward = max(dot(d, sd), 0.0);
+          float glow = pow(toward, 8.0) * 0.16 + pow(toward, 80.0) * 0.32;
+          float disc = smoothstep(0.99955, 0.99982, toward);
+          float sunUp = smoothstep(-0.07, 0.04, sd.y) * (1.0 - night * 0.85);
+          col += sunColor * (glow + disc * 1.5) * sunUp;
+          float cov = clamp(cloudCover, 0.0, 1.0);
+          if (d.y > 0.004 && cov > 0.01) {
+            vec2 p = d.xz / (d.y + 0.14) * 1.25 + vec2(cloudTime * 0.011, cloudTime * 0.004);
+            float f = skyFbm(p * 1.55) * 0.72 + skyFbm(p * 3.3 + 5.0) * 0.28;
+            float thresh = 1.0 - cov * 0.86;
+            float alpha = smoothstep(thresh, thresh + 0.24, f) * smoothstep(0.004, 0.08, d.y);
+            float lit = clamp(0.5 + 0.55 * f + 0.22 * pow(toward, 3.0), 0.0, 1.15);
+            vec3 cloud = mix(vec3(0.58, 0.63, 0.70), vec3(1.0, 0.99, 0.96),
+              clamp(lit * mix(0.62, 1.0, 1.0 - cov * 0.55), 0.0, 1.0));
+            cloud *= mix(vec3(1.0), sunColor, 0.22) * mix(1.0, 0.2, night);
+            col = mix(col, cloud, alpha * mix(0.7, 0.96, cov));
+          }
+          gl_FragColor = vec4(col, 1.0);
         }`,
     });
     this.sky = new THREE.Mesh(new THREE.SphereGeometry(6000, 24, 16), skyMaterial);
@@ -373,10 +429,11 @@ export class Scene3D {
     rails.build(world.railways ?? [], proj, hf, under);
     await this.breathe();
 
-    // The new projection is centred on the rider: build the ground and the
-    // buildings around him before the swap. The layers stream the rest over
-    // the next frames, but no hole may open where he stands.
-    await terrain.warmup(0, 0, 640, () => this.breathe());
+    // The new projection is centred on the rider: build the whole near square
+    // (the reach the far relief is cut around) and the buildings around him
+    // before the swap. The layers stream the rest over the next frames, but
+    // no hole or floating house may show where he stands.
+    await terrain.warmup(0, 0, terrain.coverageRadius, () => this.breathe());
     await details.warmup(0, 0, 480, () => this.breathe());
 
     // Swap once everything is ready: the old world is disposed here, not
@@ -389,6 +446,9 @@ export class Scene3D {
       this.tunnels.group,
       this.rails.group,
     );
+    this.groundPhoto.reset();
+    this.midPhoto.reset();
+    this.distant.setMidPhoto(null);
     this.terrain.dispose();
     this.roads.destroy();
     this.bridges.dispose();
@@ -458,6 +518,10 @@ export class Scene3D {
     this.applyEnvironment(this.look);
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, quality.maxPixelRatio));
     this.camInitialised = false;
+    // The aerial photos of the ground load in the background: sharp near the
+    // rider, then the mid-distance one shared with the inner massifs.
+    this.refreshGroundPhoto(0, 0, true);
+    this.refreshMidPhoto(0, 0, true);
   }
 
   /**
@@ -745,6 +809,14 @@ export class Scene3D {
     const sky = this.sky.material as THREE.ShaderMaterial;
     (sky.uniforms.topColor.value as THREE.Color).setHex(look.skyTop);
     (sky.uniforms.bottomColor.value as THREE.Color).setHex(look.skyBottom);
+    (sky.uniforms.sunColor.value as THREE.Color).setHex(look.sunColor);
+    const el = ((look.sunElevation * Math.PI) / 180);
+    const az = ((look.sunAzimuth * Math.PI) / 180);
+    (sky.uniforms.sunDir.value as THREE.Vector3)
+      .set(Math.sin(az) * Math.cos(el), Math.sin(el), -Math.cos(az) * Math.cos(el))
+      .normalize();
+    sky.uniforms.cloudCover.value = look.cloudCover;
+    sky.uniforms.night.value = look.night;
 
     this.hemi.color.setHex(look.hemiSky);
     this.hemi.groundColor.setHex(look.hemiGround);
@@ -951,6 +1023,8 @@ export class Scene3D {
 
     this.updateCamera(dt, pose);
     this.sky.position.copy(this.camera.position);
+    const skyMat = this.sky.material as THREE.ShaderMaterial;
+    skyMat.uniforms.cloudTime.value += dt * 1.3;
 
     // The sun follows its real bearing and height, and the shadow frustum stays
     // around the rider.
@@ -969,6 +1043,8 @@ export class Scene3D {
       // The far relief starts where the near ground really stops: reduced
       // quality shrinks the terrain reach, and the fixed hole let the sky show.
       this.distant.update(pose.x, pose.z, this.terrain.coverageRadius);
+      this.refreshGroundPhoto(pose.x, pose.z, false);
+      this.refreshMidPhoto(pose.x, pose.z, false);
     }
     this.cols.update(pose.x, pose.z, dt);
 
@@ -1351,7 +1427,29 @@ export class Scene3D {
     this.applyTunnelLight();
   }
 
+  /** Follow the rider with the aerial photo draped on the near ground. */
+  private refreshGroundPhoto(x: number, z: number, force: boolean): void {
+    const world = this.world;
+    if (!world) return;
+    this.groundPhoto.update(world.proj, x, z, force, (view) => {
+      this.terrain.setGroundPhoto(view);
+    });
+  }
+
+  /** Follow the rider with the mid photo shared by the ground and the massifs. */
+  private refreshMidPhoto(x: number, z: number, force: boolean): void {
+    const world = this.world;
+    if (!world) return;
+    this.midPhoto.update(world.proj, x, z, force, (view) => {
+      this.terrain.setWidePhoto(view);
+      this.distant.setMidPhoto(view);
+    });
+  }
+
   private clearWorld(): void {
+    this.groundPhoto.reset();
+    this.midPhoto.reset();
+    this.distant.setMidPhoto(null);
     this.scene.remove(
       this.terrain.group,
       this.roads.group,
