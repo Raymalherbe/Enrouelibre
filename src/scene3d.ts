@@ -16,7 +16,7 @@ import {
   SignSpot,
 } from './graph';
 import { GpxElevation } from './gpxelev';
-import { GroundPhotoLoader, MID_PHOTO } from './groundphoto';
+import { CLOSE_PHOTO, GroundPhotoLoader, MID_PHOTO } from './groundphoto';
 import { HeightField } from './height';
 import { LandCover } from './landcover';
 import { LandmarkLayer } from './landmarks';
@@ -107,6 +107,8 @@ export class Scene3D {
   readonly camera: THREE.PerspectiveCamera;
   private terrain: TerrainLayer;
   private groundPhoto = new GroundPhotoLoader();
+  /** Close photo at the rider's feet: the ground he looks at stays sharp. */
+  private closePhoto = new GroundPhotoLoader(CLOSE_PHOTO);
   /** Mid-distance photo: near ground outside the sharp square and inner slopes. */
   private midPhoto = new GroundPhotoLoader(MID_PHOTO);
   private roads = new RoadLayer();
@@ -447,6 +449,7 @@ export class Scene3D {
       this.rails.group,
     );
     this.groundPhoto.reset();
+    this.closePhoto.reset();
     this.midPhoto.reset();
     this.distant.setMidPhoto(null);
     this.terrain.dispose();
@@ -518,8 +521,10 @@ export class Scene3D {
     this.applyEnvironment(this.look);
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, quality.maxPixelRatio));
     this.camInitialised = false;
-    // The aerial photos of the ground load in the background: sharp near the
-    // rider, then the mid-distance one shared with the inner massifs.
+    // The aerial photos of the ground load in the background: the close-up at
+    // the rider's feet, the sharp one around, then the mid-distance one shared
+    // with the inner massifs.
+    this.refreshClosePhoto(0, 0, true);
     this.refreshGroundPhoto(0, 0, true);
     this.refreshMidPhoto(0, 0, true);
   }
@@ -1043,6 +1048,7 @@ export class Scene3D {
       // The far relief starts where the near ground really stops: reduced
       // quality shrinks the terrain reach, and the fixed hole let the sky show.
       this.distant.update(pose.x, pose.z, this.terrain.coverageRadius);
+      this.refreshClosePhoto(pose.x, pose.z, false);
       this.refreshGroundPhoto(pose.x, pose.z, false);
       this.refreshMidPhoto(pose.x, pose.z, false);
     }
@@ -1427,6 +1433,15 @@ export class Scene3D {
     this.applyTunnelLight();
   }
 
+  /** Follow the rider with the close photo draped on the ground at his feet. */
+  private refreshClosePhoto(x: number, z: number, force: boolean): void {
+    const world = this.world;
+    if (!world) return;
+    this.closePhoto.update(world.proj, x, z, force, (view) => {
+      this.terrain.setClosePhoto(view);
+    });
+  }
+
   /** Follow the rider with the aerial photo draped on the near ground. */
   private refreshGroundPhoto(x: number, z: number, force: boolean): void {
     const world = this.world;
@@ -1441,13 +1456,14 @@ export class Scene3D {
     const world = this.world;
     if (!world) return;
     this.midPhoto.update(world.proj, x, z, force, (view) => {
-      this.terrain.setWidePhoto(view);
+      this.terrain.setMidPhoto(view);
       this.distant.setMidPhoto(view);
     });
   }
 
   private clearWorld(): void {
     this.groundPhoto.reset();
+    this.closePhoto.reset();
     this.midPhoto.reset();
     this.distant.setMidPhoto(null);
     this.scene.remove(

@@ -86,8 +86,6 @@ export class DistantRelief {
     on: { value: 0 },
     min: { value: new THREE.Vector2(0, 0) },
     span: { value: 1 },
-    lat0: { value: 0 },
-    ln: { value: new THREE.Vector2(0, 1) },
     gain: { value: 0.97 },
   };
   /** Mid photo of the valley and inner slopes, shared with the near terrain. */
@@ -96,8 +94,6 @@ export class DistantRelief {
     on: { value: 0 },
     min: { value: new THREE.Vector2(0, 0) },
     span: { value: 1 },
-    lat0: { value: 0 },
-    ln: { value: new THREE.Vector2(0, 1) },
     gain: { value: 0.97 },
   };
   private uniforms = {
@@ -126,15 +122,11 @@ export class DistantRelief {
       shader.uniforms.uFarOn = this.shot.on;
       shader.uniforms.uFarMin = this.shot.min;
       shader.uniforms.uFarSpan = this.shot.span;
-      shader.uniforms.uFarLat0 = this.shot.lat0;
-      shader.uniforms.uFarLn = this.shot.ln;
       shader.uniforms.uFarGain = this.shot.gain;
       shader.uniforms.uMidMap = this.midShot.map;
       shader.uniforms.uMidOn = this.midShot.on;
       shader.uniforms.uMidMin = this.midShot.min;
       shader.uniforms.uMidSpan = this.midShot.span;
-      shader.uniforms.uMidLat0 = this.midShot.lat0;
-      shader.uniforms.uMidLn = this.midShot.ln;
       shader.uniforms.uMidGain = this.midShot.gain;
       shader.vertexShader = shader.vertexShader
         .replace('#include <common>', '#include <common>\nvarying vec3 vFarWorld;')
@@ -155,15 +147,11 @@ export class DistantRelief {
             'uniform float uFarOn;\n' +
             'uniform vec2 uFarMin;\n' +
             'uniform float uFarSpan;\n' +
-            'uniform float uFarLat0;\n' +
-            'uniform vec2 uFarLn;\n' +
             'uniform float uFarGain;\n' +
             'uniform sampler2D uMidMap;\n' +
             'uniform float uMidOn;\n' +
             'uniform vec2 uMidMin;\n' +
             'uniform float uMidSpan;\n' +
-            'uniform float uMidLat0;\n' +
-            'uniform vec2 uMidLn;\n' +
             'uniform float uMidGain;\n' +
             'float farHash(vec2 p) {\n' +
             '  p = fract(p * vec2(123.34, 456.21));\n' +
@@ -185,10 +173,8 @@ export class DistantRelief {
             '  diffuseColor.rgb *= uTint;\n' +
             '  float farCover = 0.0;\n' +
             '  if (uFarOn > 0.001) {\n' +
-            '    float farLat = uFarLat0 - vFarWorld.z / 6371008.8;\n' +
-            '    float farLn = log(tan(0.7853981633974483 + farLat * 0.5));\n' +
             '    float farU = (vFarWorld.x - uFarMin.x) / uFarSpan;\n' +
-            '    float farV = (farLn - uFarLn.x) / max(1e-6, uFarLn.y);\n' +
+            '    float farV = (uFarMin.y + uFarSpan - vFarWorld.z) / uFarSpan;\n' +
             '    if (farU >= 0.0 && farU <= 1.0 && farV >= 0.0 && farV <= 1.0) {\n' +
             '      vec4 shot = texture2D(uFarMap, vec2(farU, farV));\n' +
             '      farCover = smoothstep(0.08, 0.55, shot.a) * uFarOn;\n' +
@@ -196,10 +182,8 @@ export class DistantRelief {
             '    }\n' +
             '  }\n' +
             '  if (uMidOn > 0.001) {\n' +
-            '    float midLat = uMidLat0 - vFarWorld.z / 6371008.8;\n' +
-            '    float midLn = log(tan(0.7853981633974483 + midLat * 0.5));\n' +
             '    float midU = (vFarWorld.x - uMidMin.x) / uMidSpan;\n' +
-            '    float midV = (midLn - uMidLn.x) / max(1e-6, uMidLn.y);\n' +
+            '    float midV = (uMidMin.y + uMidSpan - vFarWorld.z) / uMidSpan;\n' +
             '    if (midU >= 0.0 && midU <= 1.0 && midV >= 0.0 && midV <= 1.0) {\n' +
             '      vec4 shot = texture2D(uMidMap, vec2(midU, midV));\n' +
             '      float midCover = smoothstep(0.08, 0.55, shot.a) * uMidOn;\n' +
@@ -212,7 +196,7 @@ export class DistantRelief {
             '  diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.93, 0.95, 0.99), uSnow);',
         );
     };
-    this.material.customProgramCacheKey = () => 'distant-relief-v3';
+    this.material.customProgramCacheKey = () => 'distant-relief-v4';
   }
 
   /** Snow cover and the season's tint, the same as the near terrain. */
@@ -317,8 +301,6 @@ export class DistantRelief {
     this.shot.on.value = 1;
     this.shot.min.value.set(view.x0, view.z0);
     this.shot.span.value = view.span;
-    this.shot.lat0.value = view.lat0;
-    this.shot.ln.value.set(view.lnSouth, view.lnRange);
   }
 
   /** Mid photo of the valley and inner slopes, from the depth scene owns. */
@@ -332,8 +314,6 @@ export class DistantRelief {
     this.midShot.on.value = 1;
     this.midShot.min.value.set(view.x0, view.z0);
     this.midShot.span.value = view.span;
-    this.midShot.lat0.value = view.lat0;
-    this.midShot.ln.value.set(view.lnSouth, view.lnRange);
   }
 
   private async buildMesh(

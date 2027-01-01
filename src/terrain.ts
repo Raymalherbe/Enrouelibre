@@ -69,19 +69,23 @@ export class TerrainLayer {
     on: { value: 0 },
     min: { value: new THREE.Vector2(0, 0) },
     span: { value: 1 },
-    lat0: { value: 0 },
-    ln: { value: new THREE.Vector2(0, 1) },
     gain: { value: 0.95 },
   };
-  /** Wide photo under the sharp one, for the ground outside its square. */
-  private wide = {
+  /** Mid photo under the sharp one, for the ground outside its square. */
+  private mid = {
     map: { value: this.photoDummy as THREE.Texture },
     on: { value: 0 },
     min: { value: new THREE.Vector2(0, 0) },
     span: { value: 1 },
-    lat0: { value: 0 },
-    ln: { value: new THREE.Vector2(0, 1) },
     gain: { value: 0.96 },
+  };
+  /** Close photo on top of the near one, around the rider's feet. */
+  private close = {
+    map: { value: this.photoDummy as THREE.Texture },
+    on: { value: 0 },
+    min: { value: new THREE.Vector2(0, 0) },
+    span: { value: 1 },
+    gain: { value: 0.97 },
   };
 
   constructor(
@@ -106,16 +110,17 @@ export class TerrainLayer {
       shader.uniforms.uPhotoOn = this.photo.on;
       shader.uniforms.uPhotoMin = this.photo.min;
       shader.uniforms.uPhotoSpan = this.photo.span;
-      shader.uniforms.uPhotoLat0 = this.photo.lat0;
-      shader.uniforms.uPhotoLn = this.photo.ln;
       shader.uniforms.uPhotoGain = this.photo.gain;
-      shader.uniforms.uWideMap = this.wide.map;
-      shader.uniforms.uWideOn = this.wide.on;
-      shader.uniforms.uWideMin = this.wide.min;
-      shader.uniforms.uWideSpan = this.wide.span;
-      shader.uniforms.uWideLat0 = this.wide.lat0;
-      shader.uniforms.uWideLn = this.wide.ln;
-      shader.uniforms.uWideGain = this.wide.gain;
+      shader.uniforms.uMidMap = this.mid.map;
+      shader.uniforms.uMidOn = this.mid.on;
+      shader.uniforms.uMidMin = this.mid.min;
+      shader.uniforms.uMidSpan = this.mid.span;
+      shader.uniforms.uMidGain = this.mid.gain;
+      shader.uniforms.uCloseMap = this.close.map;
+      shader.uniforms.uCloseOn = this.close.on;
+      shader.uniforms.uCloseMin = this.close.min;
+      shader.uniforms.uCloseSpan = this.close.span;
+      shader.uniforms.uCloseGain = this.close.gain;
       shader.vertexShader = shader.vertexShader
         .replace('#include <common>', '#include <common>\nvarying vec3 vTerrainWorld;')
         .replace(
@@ -132,16 +137,17 @@ export class TerrainLayer {
             'uniform float uPhotoOn;\n' +
             'uniform vec2 uPhotoMin;\n' +
             'uniform float uPhotoSpan;\n' +
-            'uniform float uPhotoLat0;\n' +
-            'uniform vec2 uPhotoLn;\n' +
             'uniform float uPhotoGain;\n' +
-            'uniform sampler2D uWideMap;\n' +
-            'uniform float uWideOn;\n' +
-            'uniform vec2 uWideMin;\n' +
-            'uniform float uWideSpan;\n' +
-            'uniform float uWideLat0;\n' +
-            'uniform vec2 uWideLn;\n' +
-            'uniform float uWideGain;\n' +
+            'uniform sampler2D uMidMap;\n' +
+            'uniform float uMidOn;\n' +
+            'uniform vec2 uMidMin;\n' +
+            'uniform float uMidSpan;\n' +
+            'uniform float uMidGain;\n' +
+            'uniform sampler2D uCloseMap;\n' +
+            'uniform float uCloseOn;\n' +
+            'uniform vec2 uCloseMin;\n' +
+            'uniform float uCloseSpan;\n' +
+            'uniform float uCloseGain;\n' +
             'varying vec3 vTerrainWorld;\n' +
             'float terrainHash(vec2 p) {\n' +
             '  p = fract(p * vec2(123.34, 456.21));\n' +
@@ -160,26 +166,38 @@ export class TerrainLayer {
           '#include <color_fragment>',
           '#include <color_fragment>\n' +
             '  diffuseColor.rgb *= uTint;\n' +
-            '  float terrainLat = uPhotoLat0 - vTerrainWorld.z / 6371008.8;\n' +
-            '  float terrainLn = log(tan(0.7853981633974483 + terrainLat * 0.5));\n' +
             '  float terrainCover = 0.0;\n' +
-            '  if (uWideOn > 0.001) {\n' +
-            '    float wideU = (vTerrainWorld.x - uWideMin.x) / uWideSpan;\n' +
-            '    float wideV = (terrainLn - uWideLn.x) / max(1e-6, uWideLn.y);\n' +
-            '    if (wideU >= 0.0 && wideU <= 1.0 && wideV >= 0.0 && wideV <= 1.0) {\n' +
-            '      vec4 shot = texture2D(uWideMap, vec2(wideU, wideV));\n' +
-            '      terrainCover = smoothstep(0.08, 0.55, shot.a) * uWideOn;\n' +
-            '      diffuseColor.rgb = mix(diffuseColor.rgb, shot.rgb * uWideGain, terrainCover);\n' +
+            '  if (uMidOn > 0.001) {\n' +
+            '    float midU = (vTerrainWorld.x - uMidMin.x) / uMidSpan;\n' +
+            '    float midV = (uMidMin.y + uMidSpan - vTerrainWorld.z) / uMidSpan;\n' +
+            '    if (midU >= 0.0 && midU <= 1.0 && midV >= 0.0 && midV <= 1.0) {\n' +
+            '      vec4 shot = texture2D(uMidMap, vec2(midU, midV));\n' +
+            '      terrainCover = smoothstep(0.08, 0.55, shot.a) * uMidOn;\n' +
+            '      diffuseColor.rgb = mix(diffuseColor.rgb, shot.rgb * uMidGain, terrainCover);\n' +
             '    }\n' +
             '  }\n' +
             '  if (uPhotoOn > 0.001) {\n' +
             '    float terrainU = (vTerrainWorld.x - uPhotoMin.x) / uPhotoSpan;\n' +
-            '    float terrainV = (terrainLn - uPhotoLn.x) / max(1e-6, uPhotoLn.y);\n' +
+            '    float terrainV = (uPhotoMin.y + uPhotoSpan - vTerrainWorld.z) / uPhotoSpan;\n' +
             '    if (terrainU >= 0.0 && terrainU <= 1.0 && terrainV >= 0.0 && terrainV <= 1.0) {\n' +
             '      vec4 shot = texture2D(uPhotoMap, vec2(terrainU, terrainV));\n' +
-            '      float nearCover = smoothstep(0.08, 0.55, shot.a) * uPhotoOn;\n' +
+            '      float nearEdge = max(abs(terrainU - 0.5), abs(terrainV - 0.5)) * 2.0;\n' +
+            '      float nearFade = 1.0 - smoothstep(0.82, 0.99, nearEdge);\n' +
+            '      float nearCover = smoothstep(0.08, 0.55, shot.a) * uPhotoOn * nearFade;\n' +
             '      diffuseColor.rgb = mix(diffuseColor.rgb, shot.rgb * uPhotoGain, nearCover);\n' +
             '      terrainCover = max(terrainCover, nearCover);\n' +
+            '    }\n' +
+            '  }\n' +
+            '  if (uCloseOn > 0.001) {\n' +
+            '    float closeU = (vTerrainWorld.x - uCloseMin.x) / uCloseSpan;\n' +
+            '    float closeV = (uCloseMin.y + uCloseSpan - vTerrainWorld.z) / uCloseSpan;\n' +
+            '    if (closeU >= 0.0 && closeU <= 1.0 && closeV >= 0.0 && closeV <= 1.0) {\n' +
+            '      vec4 shot = texture2D(uCloseMap, vec2(closeU, closeV));\n' +
+            '      float closeEdge = max(abs(closeU - 0.5), abs(closeV - 0.5)) * 2.0;\n' +
+            '      float closeFade = 1.0 - smoothstep(0.62, 0.96, closeEdge);\n' +
+            '      float closeCover = smoothstep(0.08, 0.55, shot.a) * uCloseOn * closeFade;\n' +
+            '      diffuseColor.rgb = mix(diffuseColor.rgb, shot.rgb * uCloseGain, closeCover);\n' +
+            '      terrainCover = max(terrainCover, closeCover);\n' +
             '    }\n' +
             '  }\n' +
             '  float terrainGrain = terrainNoise(vTerrainWorld.xz * 0.11) * 0.55 + terrainNoise(vTerrainWorld.xz * 0.43) * 0.45;\n' +
@@ -187,7 +205,7 @@ export class TerrainLayer {
             '  diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.93, 0.95, 0.99), uSnow);',
         );
     };
-    this.material.customProgramCacheKey = () => 'terrain-season-v3';
+    this.material.customProgramCacheKey = () => 'terrain-season-v5';
   }
 
   /** Aerial photo draped on the ground, or null for the procedural colours alone. */
@@ -201,23 +219,32 @@ export class TerrainLayer {
     this.photo.on.value = 1;
     this.photo.min.value.set(view.x0, view.z0);
     this.photo.span.value = view.span;
-    this.photo.lat0.value = view.lat0;
-    this.photo.ln.value.set(view.lnSouth, view.lnRange);
   }
 
-  /** Wide photo of the country around, under the sharp one, or null. */
-  setWidePhoto(view: GroundPhotoView | null): void {
+  /** Mid photo of the valley around, under the sharp one, or null. */
+  setMidPhoto(view: GroundPhotoView | null): void {
     if (!view) {
-      this.wide.on.value = 0;
-      this.wide.map.value = this.photoDummy;
+      this.mid.on.value = 0;
+      this.mid.map.value = this.photoDummy;
       return;
     }
-    this.wide.map.value = view.texture;
-    this.wide.on.value = 1;
-    this.wide.min.value.set(view.x0, view.z0);
-    this.wide.span.value = view.span;
-    this.wide.lat0.value = view.lat0;
-    this.wide.ln.value.set(view.lnSouth, view.lnRange);
+    this.mid.map.value = view.texture;
+    this.mid.on.value = 1;
+    this.mid.min.value.set(view.x0, view.z0);
+    this.mid.span.value = view.span;
+  }
+
+  /** Close photo at the rider's feet, over the near one, or null. */
+  setClosePhoto(view: GroundPhotoView | null): void {
+    if (!view) {
+      this.close.on.value = 0;
+      this.close.map.value = this.photoDummy;
+      return;
+    }
+    this.close.map.value = view.texture;
+    this.close.on.value = 1;
+    this.close.min.value.set(view.x0, view.z0);
+    this.close.span.value = view.span;
   }
 
   /** Follow the rider's sea mask: chunks are rebuilt with the new shore. */

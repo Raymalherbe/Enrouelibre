@@ -411,14 +411,23 @@ la balade ou quand la page passe en arrière-plan.
 - **Relief réel** : tuiles DEM Terrarium (AWS Open Data), zoom 15 (~3–5 m/pixel),
   interpolation bilinéaire. Pente calculée en temps réel le long du cap.
 - **Photo aérienne sur le décor, façon Panoroad** (activée d'office, sans réglage) :
-  la photo aérienne ouverte du pays est drapée sur le relief en trois couches
-  alignées sur les coordonnées réelles — **z17** autour du cycliste (carré de 1 km,
-  ~0,8 m/pixel, texture 1280 px, rechargé tous les 330 m), **z15** pour la vallée et
-  les premières pentes (4 km, ~4 m/pixel, rechargé tous les 520 m) et **z13** pour
-  les massifs du fond (11,2 km, ~11 m/pixel, autour du relief lointain). Ce sont les
-  mêmes services que le bocage photo : IGN BD ORTHO en France, swisstopo en Suisse,
-  PDOK aux Pays-Bas, PNOA en Espagne, basemap.at en Autriche, sans clé et avec CORS
-  ouvert. Les tuiles manquantes restent transparentes et laissent voir les couleurs
+  la photo aérienne ouverte du pays est drapée sur le relief en quatre couches
+  alignées sur les coordonnées réelles — **z19** juste devant le cycliste (carré de
+  256 m, ~0,25 m/pixel, texture 1024 px, rechargé tous les 110 m), **z17** autour de
+  lui (1 km, ~0,8 m/pixel, texture 1280 px, rechargé tous les 330 m), **z16** pour la
+  vallée et les premières pentes (3,2 km, ~2 m/pixel, texture 1536 px, rechargé tous
+  les 520 m) et **z13** pour les massifs du fond (11,2 km, ~11 m/pixel, autour du
+  relief lointain). Chaque carré s'estompe sur son bord dans la couche suivante : le
+  sol reste net au premier plan et la finesse baisse par anneaux doux, sans bord de
+  carré visible. Le shader lit la photo en repère direct (x, z), sans logarithme
+  Mercator par pixel : ce calcul perdait ses décimales sur les GPU de téléphone (et
+  en rendu logiciel) et faisait disparaître la photo rapprochée ou glisser les
+  couches de dizaines de mètres ; l'écart avec la pose Mercator des tuiles reste
+  sous le demi-pixel. Le filtrage anisotrope (16× au plus près, 8× autour, 4×
+  ailleurs) garde le sol lisible vu de biais. Ce sont les mêmes services que le bocage photo :
+  IGN BD ORTHO en France, swisstopo en Suisse, PDOK aux Pays-Bas, PNOA en Espagne,
+  basemap.at en Autriche, sans clé et avec CORS ouvert ; tous servent z16, z17 et z19.
+  Les tuiles manquantes restent transparentes et laissent voir les couleurs
   procédurales ; une photo chargée reste affichée jusqu'à ce que la suivante soit prête.
   Crédits obligatoires : © IGN BD ORTHO®, © swisstopo, © Beeldmateriaal Nederland /
   PDOK, © IGN España PNOA, © basemap.at.
@@ -506,9 +515,11 @@ la balade ou quand la page passe en arrière-plan.
   repris au départ et à chaque retour dans l'application, avec ou sans parcours GPX,
   pour que le téléphone ne se mette pas en veille en roulant.
 - **Mémoire du téléphone** : une seule grande vue 3D pendant la balade. La carte de
-  l'écran de départ et l'aperçu du cycliste sont **fermés au départ** (contexte
-  WebGL, worker et modèle libérés) puis reconstruits au retour à l'accueil. Le
-  monde 3D est **libéré** sur le résumé et à la sortie de la balade, avant qu'une
+  l'écran de départ **reste affichée pendant le chargement** de la balade, puis elle
+  est **fermée juste avant** que le décor 3D arrive (contexte WebGL, worker et tuiles
+  libérés avant que la carte de la balade prenne le sien) ; elle est reconstruite au
+  retour à l'accueil. L'aperçu du cycliste est **fermé au départ** puis reconstruit au
+  retour. Le monde 3D est **libéré** sur le résumé et à la sortie de la balade, avant qu'une
   autre balade en construise un nouveau. Sur un écran dense, le lissage (MSAA) et
   la grande carte d'ombres sont coupés ; la carte de la balade garde 32 tuiles en
   cache et son rendu est plafonné à 2 pixels par point ; le relief garde 180
@@ -611,19 +622,22 @@ bretelle qui rejoint l'approche à un carrefour ne coupe pas cette rampe
   reste nue, sauf si le calque « Bocage photo » est activé, qui ajoute aussi les haies de
   clôture des champs et des jardins visibles sur la photo.
 - **Photo aérienne du décor : approximative et plate sur les pentes raides** : c'est
-  une orthophoto prise de haut, posée sur le relief. Au premier plan elle est floue
-  (0,8 m/pixel au mieux, moins avec la compression des tuiles), sur les pentes
-  raides elle s'étire vue de biais, et à mi-distance comme au fond elle reste douce
-  (4 puis 11 m/pixel). L'alignement avec les routes et les bâtiments 3D dépend de la
+  une orthophoto prise de haut, posée sur le relief. Elle reste floue au-delà de
+  quelques dizaines de mètres : ~0,25 m/pixel au plus près (photo aérienne z19,
+  dégradée par la compression des tuiles), puis ~0,8 m/pixel autour, 2 m/pixel à
+  mi-distance et 11 m/pixel au fond ; sur les pentes raides elle s'étire vue de
+  biais. L'alignement avec les routes et les bâtiments 3D dépend de la
   géolocalisation des données (quelques mètres d'écart possibles) : une route ou un
   toit photographié peut apparaître à côté de son équivalent 3D. La photo date de 2
   à 5 ans et ne montre ni la neige du jour ni la nuit (la neige et la teinte de
   saison s'appliquent par-dessus). Les pays hors des cinq services gardent le décor
-  procédural. Coût réseau et mémoire : environ 75 tuiles au départ (~1,5–2 Mo),
-  quelques dizaines à chaque rechargement (330 m pour le proche, 520 m pour
-  l'intermédiaire, ~1,9 km pour le fond), et environ 20 Mo de textures GPU (1280² +
-  1024² + 1024² avec mipmaps). Ce n'est pas la photogrammétrie LiDAR de Panoroad
-  (maillages et textures relevés au laser) : le relief reste le MNT public.
+  procédural. Coût réseau et mémoire : environ 130 à 150 tuiles au départ
+  (~2,5–3 Mo), puis surtout les quelques tuiles nouvelles en bord de carré à chaque
+  rechargement (110 m pour le proche, 330 m pour le suivant, 520 m pour
+  l'intermédiaire, ~1,9 km pour le fond ; le cache HTTP du navigateur garde 21 jours
+  les tuiles déjà lues), et environ 33 Mo de textures GPU (1024² + 1280² + 1536² +
+  1024² avec mipmaps). Ce n'est pas la photogrammétrie LiDAR de Panoroad (maillages
+  et textures relevés au laser) : le relief reste le MNT public.
 - **Bocage photo : approximatif et à valider sur le terrain** : la détection lit une
   seule prise de vue (renouvelée tous les 2 à 5 ans), pose des haies de 1,8 m
   sans distinguer un roncier d'une haie taillée, peut manquer une haie basse et
@@ -741,7 +755,7 @@ recadrer à la main. Les images ne quittent pas l'appareil.
 | --- | --- | --- |
 | Routes, bâtiments, occupation du sol | **API OSM `/api/0.6/map`** en primaire (rayon ≤ 1,5 km), **miroirs Overpass** en repli (`kumi.systems`, `overpass-api.de`, `private.coffee`, `openstreetmap.fr`) | pas de clé ; usage raisonnable |
 | Relief | AWS Terrain Tiles (`elevation-tiles-prod`, Terrarium, SRTM) | Open Data, CORS ouvert |
-| Photo aérienne du décor (terrain proche, vallée, montagnes) | mêmes services que le bocage : IGN BD ORTHO (France), swisstopo swissimage (Suisse), PDOK Actueel_ortho25 (Pays-Bas), PNOA (Espagne), basemap.at (Autriche) ; zoom 17 au plus près, 15 à mi-distance, 13 pour les massifs du fond | sans clé, CORS ouvert ; attributions « © IGN BD ORTHO® », « © swisstopo », « © Beeldmateriaal Nederland / PDOK », « © IGN España PNOA », « © basemap.at » ; France, Suisse, Pays-Bas, Espagne, Autriche seulement |
+| Photo aérienne du décor (terrain proche, vallée, montagnes) | mêmes services que le bocage : IGN BD ORTHO (France), swisstopo swissimage (Suisse), PDOK Actueel_ortho25 (Pays-Bas), PNOA (Espagne), basemap.at (Autriche) ; zoom 19 au plus près, 17 autour, 16 à mi-distance, 13 pour les massifs du fond | sans clé, CORS ouvert ; attributions « © IGN BD ORTHO® », « © swisstopo », « © Beeldmateriaal Nederland / PDOK », « © IGN España PNOA », « © basemap.at » ; France, Suisse, Pays-Bas, Espagne, Autriche seulement |
 | Haies vues du ciel (calque optionnel) | IGN BD ORTHO (`data.geopf.fr`, France) ; swisstopo swissimage (Suisse) ; PDOK Actueel_ortho25 (Pays-Bas) ; PNOA (Espagne) ; basemap.at (Autriche), z18 | services ouverts sans clé, CORS ouvert ; attributions « © IGN BD ORTHO® », « © swisstopo », « © Beeldmateriaal Nederland / PDOK », « © IGN España PNOA », « © basemap.at » ; France, Suisse, Pays-Bas, Espagne, Autriche seulement |
 | Fond de carte 2D | tuiles raster OpenStreetMap par défaut ; option **Photo aérienne** : IGN BD ORTHO (`data.geopf.fr`, couche `ORTHOIMAGERY.ORTHOPHOTOS`, zoom 19 max) | sans clé, attribution obligatoire ; politique d'usage OSM = trafic léger, prévoir ses propres tuiles pour un usage intensif (les fonds CARTO exigent désormais une clé) ; photo IGN sous licence ouverte Etalab 2.0, mention « © IGN BD ORTHO® », France seulement |
 | Recherche de lieux | Nominatim | 1 requête/s max, User-Agent identifiable |
@@ -766,7 +780,7 @@ index.html            écran de départ + HUD (markup statique, cible tactile �
 src/main.ts           orchestration : chargement, boucle de jeu, reload de zone
 src/config.ts         presets de qualité, constantes, sources de tuiles
 src/bocage.ts         haies et limites de parcelles lues sur les photos aériennes par pays (calque optionnel, OSM prioritaire)
-src/groundphoto.ts    photo aérienne drapée sur le terrain proche, la vallée et le relief lointain (tuiles z17, z15, z13)
+src/groundphoto.ts    photo aérienne drapée sur le terrain proche, la vallée et le relief lointain (tuiles z19, z17, z16, z13)
 src/geo.ts            projection locale (x=est, z=sud), caps, lissages
 src/gpx.ts            trace de la sortie : échantillonnage par distance, export GPX (pur)
 src/guide.ts          suivi d'un parcours GPX importé : choix de branche, sortie/retour (pur)

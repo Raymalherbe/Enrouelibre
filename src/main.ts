@@ -1456,10 +1456,10 @@ async function startRide(
     scheduleSceneRetry();
     return;
   }
-  // Build the ride with only what it needs: the start-screen map and the rider
-  // preview are hidden from here on, and their WebGL contexts, workers and
-  // models are freed before the new world takes memory (the phone's peak).
-  closePickerMap();
+  // The rider preview goes now: hidden behind the start screen, its WebGL
+  // context and model would only take memory while the world loads. The
+  // start-screen map stays on screen during the load and is closed just before
+  // the ride appears, so the rider keeps his bearings instead of a blank page.
   releaseRiderPreview();
   summaryOpen = false;
   loading = true;
@@ -1648,6 +1648,9 @@ async function startRide(
       scene.setRiderProfile(riderProfile);
       riderGeometryStale = false;
     }
+    // The ride is ready: the start-screen map hands its WebGL context to the
+    // ride's own map, and the start screen goes away just below.
+    closePickerMap();
     setupHudMap(center);
     // The sky, the sun and the season chosen before leaving.
     if (envChoice.mode === 'live') void applyLiveEnvironment();

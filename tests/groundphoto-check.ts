@@ -5,11 +5,15 @@
 import { HEDGE_SOURCES, hedgeSourceAt, hedgeSourceTileUrl } from '../src/bocage';
 import { LocalProjection } from '../src/geo';
 import {
+  CLOSE_PIXELS,
+  CLOSE_SPAN,
+  CLOSE_ZOOM,
   MID_PIXELS,
   MID_SPAN,
   MID_ZOOM,
   PHOTO_PIXELS,
   PHOTO_SPAN,
+  PHOTO_ZOOM,
   WIDE_PIXELS,
   WIDE_SPAN,
   WIDE_ZOOM,
@@ -78,12 +82,28 @@ export function runGroundPhotoChecks(): void {
   // The scan keeps its own zoom when none is given.
   check(hedgeSourceTileUrl(byId('fr'), 1, 2).includes('TILEMATRIX=18'), 'zoom du bocage changé');
 
-  // The mid photo covers the valley and inner slopes: 4 km, about 4 m per pixel.
+  // The close photo at the rider's feet: 256 m, a quarter metre per pixel.
+  const close = photoRegion(proj, 0, 0, CLOSE_SPAN, CLOSE_ZOOM, CLOSE_PIXELS);
+  check(close !== null, 'aucune photo proche pour Bourg-d’Oisans');
+  if (close) {
+    check(close.span === 256 && close.pixels === 1024, 'taille de la photo proche fausse');
+    check(close.tiles.length >= 16 && close.tiles.length <= 36, `${close.tiles.length} tuiles proches`);
+    const cMinDx = Math.min(...close.tiles.map((tile) => tile.dx));
+    const cMinDy = Math.min(...close.tiles.map((tile) => tile.dy));
+    const cMaxDx = Math.max(...close.tiles.map((tile) => tile.dx + tile.dw));
+    const cMaxDy = Math.max(...close.tiles.map((tile) => tile.dy + tile.dh));
+    check(cMinDx <= 0.01 && cMinDy <= 0.01, 'photo proche : coin haut-gauche vide');
+    check(cMaxDx >= CLOSE_PIXELS - 0.01 && cMaxDy >= CLOSE_PIXELS - 0.01, 'photo proche : coin bas-droite vide');
+    const frClose = hedgeSourceTileUrl(close.source, close.tiles[0].tx, close.tiles[0].ty, CLOSE_ZOOM);
+    check(frClose.includes('TILEMATRIX=19'), 'URL IGN z19 fausse');
+  }
+
+  // The mid photo covers the valley and inner slopes: 3.2 km, about 2 m per pixel.
   const mid = photoRegion(proj, 0, 0, MID_SPAN, MID_ZOOM, MID_PIXELS);
   check(mid !== null, 'aucune photo intermédiaire pour Bourg-d’Oisans');
   if (mid) {
-    check(mid.span === 4096 && mid.pixels === 1024, 'taille de la photo intermédiaire fausse');
-    check(mid.tiles.length >= 16 && mid.tiles.length <= 49, `${mid.tiles.length} tuiles intermédiaires`);
+    check(mid.span === 3200 && mid.pixels === 1536, 'taille de la photo intermédiaire fausse');
+    check(mid.tiles.length >= 36 && mid.tiles.length <= 100, `${mid.tiles.length} tuiles intermédiaires`);
     const mMinDx = Math.min(...mid.tiles.map((tile) => tile.dx));
     const mMinDy = Math.min(...mid.tiles.map((tile) => tile.dy));
     const mMaxDx = Math.max(...mid.tiles.map((tile) => tile.dx + tile.dw));
@@ -91,7 +111,7 @@ export function runGroundPhotoChecks(): void {
     check(mMinDx <= 0.01 && mMinDy <= 0.01, 'photo intermédiaire : coin haut-gauche vide');
     check(mMaxDx >= MID_PIXELS - 0.01 && mMaxDy >= MID_PIXELS - 0.01, 'photo intermédiaire : coin bas-droite vide');
     const frMid = hedgeSourceTileUrl(mid.source, mid.tiles[0].tx, mid.tiles[0].ty, MID_ZOOM);
-    check(frMid.includes('TILEMATRIX=15'), 'URL IGN z15 fausse');
+    check(frMid.includes('TILEMATRIX=16'), 'URL IGN z16 fausse');
   }
 
   // The wide photo covers the whole far relief (11.2 km) with few z13 tiles.
@@ -111,7 +131,35 @@ export function runGroundPhotoChecks(): void {
     check(frWide.includes('TILEMATRIX=13'), 'URL IGN z13 fausse');
   }
 
+  // The shaders map world z straight to the texture: no log(tan(...)) per
+  // pixel, which loses its digits on phone GPUs and even in software
+  // renderers (the close photo vanished). The straight mapping must stay
+  // within half a pixel of the Mercator tile placement on every layer.
+  const layers: Array<[string, number, number, number]> = [
+    ['rapprochée', CLOSE_SPAN, CLOSE_ZOOM, CLOSE_PIXELS],
+    ['proche', PHOTO_SPAN, PHOTO_ZOOM, PHOTO_PIXELS],
+    ['intermédiaire', MID_SPAN, MID_ZOOM, MID_PIXELS],
+    ['large', WIDE_SPAN, WIDE_ZOOM, WIDE_PIXELS],
+  ];
+  for (const [name, span, zoom, pixels] of layers) {
+    const layer = photoRegion(proj, 0, 0, span, zoom, pixels);
+    check(layer !== null, `photo ${name} absente`);
+    if (!layer) continue;
+    let worst = 0;
+    for (const t of [0.25, 0.5, 0.75]) {
+      const south = proj.toGeo(0, layer.z0 + t * span);
+      const ln = Math.log(Math.tan(Math.PI / 4 + (south.lat * Math.PI) / 360));
+      const mercatorV = (ln - layer.lnSouth) / layer.lnRange;
+      const straightV = 1 - t;
+      worst = Math.max(worst, Math.abs(mercatorV - straightV) * pixels);
+    }
+    check(
+      worst < 0.5,
+      `photo ${name} : écart de ${worst.toFixed(2)} px entre Mercator et le repère direct`,
+    );
+  }
+
   console.log(
-    'photo du terrain : OK (carré proche z17, photo intermédiaire z15, photo large z13, tuiles et coordonnées, adresses des cinq services)',
+    'photo du terrain : OK (photo rapprochée z19, carré proche z17, photo intermédiaire z16, photo large z13, tuiles et coordonnées, repère direct au demi-pixel près, adresses des cinq services)',
   );
 }

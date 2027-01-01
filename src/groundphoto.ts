@@ -1,10 +1,13 @@
 // Aerial photo draped on the near terrain and on the far relief: the closest
 // thing to the real scenery that a phone can draw, and the same idea as
-// Panoroad — national orthophotos laid over the real relief. Two photos are
-// loaded: a sharp one around the rider (about 1 km, close to one pixel per
-// metre) and a wide one over the whole panorama, used on the far massifs and on
-// the near ground outside the sharp square. Each falls back to the procedural
-// colours where no service covers the country or a tile is missing.
+// Panoroad — national orthophotos laid over the real relief. Four squares are
+// loaded around the rider: a very sharp close-up (0.25 m per pixel, for the
+// ground at his feet), a sharp near photo (1 km, 0.8 m per pixel), a mid photo
+// of the valley (3.2 km, 2 m per pixel) and a wide one for the far massifs
+// (11.2 km). The shader fades each square into the next, so the change of
+// resolution is a soft ring instead of a visible square edge. Each falls back
+// to the procedural colours where no service covers the country or a tile is
+// missing.
 //
 // The region and the tile positions are pure functions: the headless tests
 // check them without a browser. Only `GroundPhotoLoader` needs the DOM.
@@ -18,18 +21,26 @@ import {
 } from './bocage';
 import type { LocalProjection } from './geo';
 
+/** Web-Mercator zoom of the close photo: about 0.2 m per pixel at 45°. */
+export const CLOSE_ZOOM = 19;
+/** Side of the close square at the rider's feet, in metres. */
+export const CLOSE_SPAN = 256;
+/** Close texture resolution: 1024² keeps the z19 detail (0.25 m per pixel). */
+export const CLOSE_PIXELS = 1024;
+/** Travel before the close square is rebuilt around the rider, in metres. */
+export const CLOSE_RELOAD = 110;
 /** Web-Mercator zoom of the near photo: about 0.8 m per pixel at 45°. */
 export const PHOTO_ZOOM = 17;
 /** Side of the sharp square covered around the rider, in metres. */
 export const PHOTO_SPAN = 1024;
-/** Near texture resolution: 1280² keeps the z17 detail (~7 MB with mipmaps). */
+/** Near texture resolution: 1280² keeps the z17 detail (~9 MB with mipmaps). */
 export const PHOTO_PIXELS = 1280;
 /** Travel before the sharp square is rebuilt around the rider, in metres. */
 export const PHOTO_RELOAD = 330;
-/** Mid photo: the hillside and the valley around, a few z15 tiles each side. */
-export const MID_ZOOM = 15;
-export const MID_SPAN = 4096;
-export const MID_PIXELS = 1024;
+/** Mid photo: the hillside and the valley around, z16 at two metres per pixel. */
+export const MID_ZOOM = 16;
+export const MID_SPAN = 3200;
+export const MID_PIXELS = 1536;
 /** Wide photo: one z13 tile covers 3.4 km, so the whole massif fits in a few. */
 export const WIDE_ZOOM = 13;
 /** Side of the wide square: it holds the far relief (11.2 km across) and more. */
@@ -38,7 +49,15 @@ export const WIDE_SPAN = 11264;
 export const WIDE_PIXELS = 1024;
 const TILE_SIZE = 256;
 
-/** Everything a terrain or relief shader needs to sample a draped photo. */
+/**
+ * Everything a terrain or relief shader needs to sample a draped photo. The
+ * shader maps world coordinates straight to texels: x across, z from north
+ * to south. Mercator latitude would need `log(tan(...))` per pixel, and that
+ * subtraction of two nearly equal logarithms loses all its digits on phone
+ * GPUs (and in software renderers): the close photo vanished or the layers
+ * slid by tens of metres. Over 11 km the straight mapping is within a quarter
+ * of a pixel of the Mercator tile placement.
+ */
 export interface GroundPhotoView {
   texture: THREE.Texture;
   /** World x of the west edge. */
@@ -46,11 +65,6 @@ export interface GroundPhotoView {
   /** World z of the north edge (z grows southwards). */
   z0: number;
   span: number;
-  /** Latitude of the projection origin, radians. */
-  lat0: number;
-  /** log(tan(π/4 + lat/2)) at the south edge, and its span to the north edge. */
-  lnSouth: number;
-  lnRange: number;
 }
 
 /** What a loader fetches: zoom, square size, texture size and refresh range. */
@@ -63,6 +77,16 @@ export interface GroundPhotoOptions {
   anisotropy: number;
 }
 
+/** The close photo at the rider's feet: a quarter metre per pixel. */
+export const CLOSE_PHOTO: GroundPhotoOptions = {
+  zoom: CLOSE_ZOOM,
+  span: CLOSE_SPAN,
+  pixels: CLOSE_PIXELS,
+  reload: CLOSE_RELOAD,
+  concurrency: 6,
+  anisotropy: 16,
+};
+
 /** The sharp photo around the rider. */
 export const NEAR_PHOTO: GroundPhotoOptions = {
   zoom: PHOTO_ZOOM,
@@ -70,10 +94,10 @@ export const NEAR_PHOTO: GroundPhotoOptions = {
   pixels: PHOTO_PIXELS,
   reload: PHOTO_RELOAD,
   concurrency: 6,
-  anisotropy: 4,
+  anisotropy: 8,
 };
 
-/** The mid photo: four metres per pixel, shared by the near ground and the inner massifs. */
+/** The mid photo: two metres per pixel, shared by the near ground and the inner massifs. */
 export const MID_PHOTO: GroundPhotoOptions = {
   zoom: MID_ZOOM,
   span: MID_SPAN,
@@ -90,7 +114,7 @@ export const WIDE_PHOTO: GroundPhotoOptions = {
   pixels: WIDE_PIXELS,
   reload: 1500,
   concurrency: 6,
-  anisotropy: 2,
+  anisotropy: 4,
 };
 
 /** One source tile drawn into the square, with its place in the canvas. */
@@ -339,9 +363,6 @@ export class GroundPhotoLoader {
       x0: region.x0,
       z0: region.z0,
       span: region.span,
-      lat0: region.lat0,
-      lnSouth: region.lnSouth,
-      lnRange: region.lnRange,
     });
   }
 }
