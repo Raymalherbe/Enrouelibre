@@ -41,6 +41,8 @@ interface RoadPhotoSlot {
   min: { value: THREE.Vector2 };
   span: { value: number };
   gain: { value: number };
+  /** Width of one texel in texture units (1 / texture side). */
+  texel: { value: number };
 }
 
 export class RoadLayer {
@@ -69,6 +71,7 @@ export class RoadLayer {
       min: { value: new THREE.Vector2(0, 0) },
       span: { value: 1 },
       gain: { value: gain },
+      texel: { value: 1 / 1024 },
     };
   }
 
@@ -100,6 +103,7 @@ export class RoadLayer {
         shader.uniforms[`uRoad${name}Span`] = slot.span;
         shader.uniforms[`uRoad${name}Gain`] = slot.gain;
       }
+      shader.uniforms.uRoadCloseTexel = this.photo.close.texel;
       shader.vertexShader = shader.vertexShader
         .replace('#include <common>', '#include <common>\nvarying vec3 vRoadWorld;')
         .replace(
@@ -115,6 +119,7 @@ export class RoadLayer {
             'uniform vec2 uRoadCloseMin;\n' +
             'uniform float uRoadCloseSpan;\n' +
             'uniform float uRoadCloseGain;\n' +
+            'uniform float uRoadCloseTexel;\n' +
             'uniform sampler2D uRoadSharpMap;\n' +
             'uniform float uRoadSharpOn;\n' +
             'uniform vec2 uRoadSharpMin;\n' +
@@ -168,7 +173,19 @@ export class RoadLayer {
             '    float roadU = (vRoadWorld.x - uRoadCloseMin.x) / uRoadCloseSpan;\n' +
             '    float roadV = (uRoadCloseMin.y + uRoadCloseSpan - vRoadWorld.z) / uRoadCloseSpan;\n' +
             '    if (roadU >= 0.0 && roadU <= 1.0 && roadV >= 0.0 && roadV <= 1.0) {\n' +
-            '      vec4 shot = texture2D(uRoadCloseMap, vec2(roadU, roadV));\n' +
+            '      vec2 roadUv = vec2(roadU, roadV);\n' +
+            '      vec4 shot = texture2D(uRoadCloseMap, roadUv);\n' +
+            '      if (shot.a > 0.08) {\n' +
+            '        vec2 px = vec2(uRoadCloseTexel, 0.0);\n' +
+            '        vec2 py = vec2(0.0, uRoadCloseTexel);\n' +
+            '        vec3 blur = (texture2D(uRoadCloseMap, roadUv + px).rgb +\n' +
+            '          texture2D(uRoadCloseMap, roadUv - px).rgb +\n' +
+            '          texture2D(uRoadCloseMap, roadUv + py).rgb +\n' +
+            '          texture2D(uRoadCloseMap, roadUv - py).rgb) * 0.25;\n' +
+            // A light unsharp mask on the close photo: the white lines of the
+            // carriageway read crisp instead of blurring into the asphalt.
+            '        shot.rgb = clamp(shot.rgb + (shot.rgb - blur) * 0.6, 0.0, 1.0);\n' +
+            '      }\n' +
             '      float edge = max(abs(roadU - 0.5), abs(roadV - 0.5)) * 2.0;\n' +
             '      float cover = smoothstep(0.08, 0.55, shot.a) * uRoadCloseOn * (1.0 - smoothstep(0.62, 0.96, edge));\n' +
             '      diffuseColor.rgb = mix(diffuseColor.rgb, shot.rgb * uRoadCloseGain, cover);\n' +
@@ -176,7 +193,7 @@ export class RoadLayer {
             '  }',
         );
     };
-    this.material.customProgramCacheKey = () => 'road-photo-v1';
+    this.material.customProgramCacheKey = () => 'road-photo-v2';
   }
 
   /** Aerial photo of the ground at the rider's feet, shown on the blacktop. */
@@ -209,6 +226,8 @@ export class RoadLayer {
     slot.on.value = 1;
     slot.min.value.set(view.x0, view.z0);
     slot.span.value = view.span;
+    const image = view.texture.image as { width?: number } | null;
+    slot.texel.value = 1 / Math.max(1, image?.width ?? 1024);
   }
 
   /**

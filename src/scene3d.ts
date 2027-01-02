@@ -18,6 +18,7 @@ import {
 import { GpxElevation } from './gpxelev';
 import { CLOSE_PHOTO, GroundPhotoLoader, GroundPhotoView, MID_PHOTO, SHARP_PHOTO } from './groundphoto';
 import { detectPhotoTrees } from './treephoto';
+import { detectMarkingSigns } from './roadsigns';
 import { HeightField } from './height';
 import { LandCover } from './landcover';
 import { LandmarkLayer } from './landmarks';
@@ -1439,14 +1440,47 @@ export class Scene3D {
     this.applyTunnelLight();
   }
 
-  /** Follow the rider with the close photo draped on the ground at his feet. */
+  /**
+   * Follow the rider with the close photo draped on the ground at his feet.
+   * Each new canvas also feeds the road-marking scan: the priority signs of
+   * the junctions come from the STOP and give-way lines painted on the road.
+   */
   private refreshClosePhoto(x: number, z: number, force: boolean): void {
     const world = this.world;
     if (!world) return;
     this.closePhoto.update(world.proj, x, z, force, (view) => {
       this.terrain.setClosePhoto(view);
       this.roads.setClosePhoto(view);
+      this.markJunctionSigns(view);
     });
+  }
+
+  /** Read the painted road markings of the close photo and set the junction signs. */
+  private markJunctionSigns(view: GroundPhotoView): void {
+    const world = this.world;
+    const image = view.texture.image as HTMLCanvasElement | null;
+    if (!world || !image) return;
+    const ctx = image.getContext('2d');
+    if (!ctx) return;
+    let pixels: ImageData;
+    try {
+      pixels = ctx.getImageData(0, 0, image.width, image.height);
+    } catch {
+      return;
+    }
+    const cx = view.x0 + view.span / 2;
+    const cz = view.z0 + view.span / 2;
+    const signs = detectMarkingSigns(
+      pixels,
+      view.x0,
+      view.z0,
+      view.span,
+      world.graph,
+      cx,
+      cz,
+      view.span * 0.45,
+    );
+    this.details.setMarkingSigns(signs);
   }
 
   /**

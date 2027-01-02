@@ -85,12 +85,12 @@ export function runGroundPhotoChecks(): void {
   // The scan keeps its own zoom when none is given.
   check(hedgeSourceTileUrl(byId('fr'), 1, 2).includes('TILEMATRIX=18'), 'zoom du bocage changé');
 
-  // The close photo at the rider's feet: 256 m, a quarter metre per pixel.
+  // The close photo at the rider's feet: 192 m, the full z19 detail (0.19 m/px).
   const close = photoRegion(proj, 0, 0, CLOSE_SPAN, CLOSE_ZOOM, CLOSE_PIXELS);
   check(close !== null, 'aucune photo proche pour Bourg-d’Oisans');
   if (close) {
-    check(close.span === 256 && close.pixels === 1024, 'taille de la photo proche fausse');
-    check(close.tiles.length >= 16 && close.tiles.length <= 36, `${close.tiles.length} tuiles proches`);
+    check(close.span === 192 && close.pixels === 1024, 'taille de la photo proche fausse');
+    check(close.tiles.length >= 16 && close.tiles.length <= 25, `${close.tiles.length} tuiles proches`);
     const cMinDx = Math.min(...close.tiles.map((tile) => tile.dx));
     const cMinDy = Math.min(...close.tiles.map((tile) => tile.dy));
     const cMaxDx = Math.max(...close.tiles.map((tile) => tile.dx + tile.dw));
@@ -101,12 +101,13 @@ export function runGroundPhotoChecks(): void {
     check(frClose.includes('TILEMATRIX=19'), 'URL IGN z19 fausse');
   }
 
-  // The sharp photo between the close-up and the near one: 512 m, ~0.4 m per pixel.
+  // The sharp photo between the close-up and the near one: 384 m, 1024 px
+  // (~0.37 m per pixel) and at most 25 tiles: light on a phone.
   const sharp = photoRegion(proj, 0, 0, SHARP_SPAN, SHARP_ZOOM, SHARP_PIXELS);
   check(sharp !== null, 'aucune photo nette pour Bourg-d’Oisans');
   if (sharp) {
-    check(sharp.span === 512 && sharp.pixels === 1280, 'taille de la photo nette fausse');
-    check(sharp.tiles.length >= 16 && sharp.tiles.length <= 49, `${sharp.tiles.length} tuiles nettes`);
+    check(sharp.span === 384 && sharp.pixels === 1024, 'taille de la photo nette fausse');
+    check(sharp.tiles.length >= 12 && sharp.tiles.length <= 25, `${sharp.tiles.length} tuiles nettes`);
     const sMinDx = Math.min(...sharp.tiles.map((tile) => tile.dx));
     const sMinDy = Math.min(...sharp.tiles.map((tile) => tile.dy));
     const sMaxDx = Math.max(...sharp.tiles.map((tile) => tile.dx + tile.dw));
@@ -180,6 +181,6 @@ export function runGroundPhotoChecks(): void {
   }
 
   console.log(
-    'photo du terrain : OK (photo rapprochée z19, photo nette z18, carré proche z17, photo intermédiaire z16, photo large z13, tuiles et coordonnées, repère direct au demi-pixel près, adresses des cinq services)',
+    'photo du terrain : OK (photo rapprochée z19 192 m, photo nette z18 384 m allégée, carré proche z17, photo intermédiaire z16, photo large z13, tuiles et coordonnées, repère direct au demi-pixel près, adresses des cinq services)',
   );
 }

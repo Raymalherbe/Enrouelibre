@@ -254,9 +254,14 @@ export function findPhotoTrees(
   return trees;
 }
 
+/** Side of the canvas the scan reads: a smaller copy keeps the readback light on a phone. */
+const SCAN_PIXELS = 512;
+
 /**
- * Read the sharp photo canvas and find the tree crowns it shows. A canvas
- * tainted by a foreign image (or missing 2D context) simply yields no trees.
+ * Read the sharp photo canvas and find the tree crowns it shows. The canvas is
+ * first shrunk to SCAN_PIXELS: a 1024² readback copies 4 MB out of the GPU and
+ * a 512² copy is all the one-metre grid needs. A canvas tainted by a foreign
+ * image (or missing 2D context) simply yields no trees.
  */
 export function detectPhotoTrees(
   canvas: HTMLCanvasElement,
@@ -266,10 +271,28 @@ export function detectPhotoTrees(
 ): PhotoTree[] {
   if (typeof document === 'undefined') return [];
   if (!canvas || canvas.width < 2 || canvas.height < 2) return [];
-  const ctx = canvas.getContext('2d');
-  if (!ctx) return [];
   try {
-    const image = ctx.getImageData(0, 0, canvas.width, canvas.height);
+    let source: CanvasImageSource = canvas;
+    let width = canvas.width;
+    let height = canvas.height;
+    if (canvas.width > SCAN_PIXELS || canvas.height > SCAN_PIXELS) {
+      const small = document.createElement('canvas');
+      width = Math.min(SCAN_PIXELS, canvas.width);
+      height = Math.min(SCAN_PIXELS, canvas.height);
+      small.width = width;
+      small.height = height;
+      const sctx = small.getContext('2d');
+      if (!sctx) return [];
+      sctx.imageSmoothingEnabled = true;
+      sctx.drawImage(canvas, 0, 0, width, height);
+      source = small;
+    }
+    const ctx =
+      source === canvas
+        ? canvas.getContext('2d')
+        : (source as HTMLCanvasElement).getContext('2d');
+    if (!ctx) return [];
+    const image = ctx.getImageData(0, 0, width, height);
     return findPhotoTrees(image, x0, z0, span);
   } catch {
     return [];

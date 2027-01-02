@@ -1051,6 +1051,23 @@ export class Ui {
     this.paintBar(this.bootBar, this.bootFill, value);
     this.bootPercent.textContent =
       typeof value === 'number' ? `${Math.round(Math.max(0, Math.min(1, value)) * 100)} %` : '';
+    // The bar sits at the bottom of the start panel, often below the visible
+    // part on a phone: bring it into view as soon as a download starts.
+    if (value !== null) this.revealBootBar();
+  }
+
+  /** Scroll the start panel down to the load bar while a download runs. */
+  private revealBootBar(): void {
+    const box = this.picker;
+    const bar = this.bootBar;
+    if (!box || !bar) return;
+    const line = this.bootStatus.parentElement ?? bar;
+    // 48 px of margin keeps the status line clear of the map attribution and
+    // of the bottom of the screen.
+    const need = line.offsetTop + line.offsetHeight + bar.offsetHeight + 48 - box.clientHeight;
+    if (need > box.scrollTop) {
+      box.scrollTo({ top: need, behavior: 'smooth' });
+    }
   }
 
   setRegionProgress(value: number | 'unknown' | null): void {

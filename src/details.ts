@@ -34,6 +34,7 @@ import {
   streetNamePlateWidth,
   streetNameSpot,
 } from './streetfurniture';
+import type { MarkingSign } from './roadsigns';
 import { QualityPreset } from './config';
 import { ROAD_EDGE } from './graph';
 import { HeightField } from './height';
@@ -147,6 +148,8 @@ interface RealHouse {
   garages: number;
   /** Painted shutters: this house has none. */
   shutters: boolean;
+  /** Hipped roof (four pans) read on the photo, even on a four-corner footprint. */
+  hip?: boolean;
   /** The house site as measured on the IGN orthophoto and the owner's photos. */
   site?: RealSite;
 }
@@ -626,6 +629,7 @@ const REAL_HOUSES = new Map<number, RealHouse>([
       roof: [0.31, 0.34, 0.39],
       garages: 0,
       shutters: false,
+      hip: true,
     },
   ],
 ]);
@@ -1076,6 +1080,8 @@ export class DetailLayer {
   private photoCells = new Set<string>();
   /** Cells holding 3D trees read from the orthophoto (crown scan). */
   private crownCells = new Set<string>();
+  /** Cells holding signs read from the painted markings (marking scan). */
+  private markingCells = new Set<string>();
   /** Raised site of a house checked on the spot: its real footprint and lift. */
   private site: BuiltSite | null = null;
 
@@ -1157,15 +1163,32 @@ export class DetailLayer {
     opacity: 0.86,
   });
   private trunkGeometry = new THREE.CylinderGeometry(0.11, 0.19, 1.7, 5).translate(0, 0.85, 0);
-  private leafGeometry = new THREE.IcosahedronGeometry(1, 0);
+  /** Crown of a broadleaf tree: limbs and leaf tufts (see broadleafCrownGeometry). */
+  private leafGeometry = broadleafCrownGeometry(23);
   /** Three clusters of broad leaves, so a hedge does not repeat one shape. */
   private clumpGeometries = [1, 2, 3].map((seed) => hedgeLeafClusterGeometry(seed));
   /** Branches and leaf tufts for the hedgerow tree crowns. */
   private hedgeCrown = hedgeCrownGeometry(37);
-  private coniferGeometry = new THREE.ConeGeometry(1, 3, 6).translate(0, 1.5, 0);
+  /** Crown of a conifer: a dark core wrapped in needle skirts. */
+  private coniferGeometry = coniferCrownGeometry(51);
   private trunkMaterial = new THREE.MeshStandardMaterial({ color: 0x4a3628, roughness: 1 });
-  private leafMaterial = new THREE.MeshStandardMaterial({ color: 0x2f4a24, roughness: 0.95 });
-  private coniferMaterial = new THREE.MeshStandardMaterial({ color: 0x243c22, roughness: 0.95 });
+  /** Leaf and bark colours are baked into the crown; the instance only tints it. */
+  private leafMaterial = new THREE.MeshStandardMaterial({
+    color: 0xffffff,
+    roughness: 0.95,
+    vertexColors: true,
+    side: THREE.DoubleSide,
+    emissive: 0x0a1206,
+    emissiveIntensity: 0.55,
+  });
+  private coniferMaterial = new THREE.MeshStandardMaterial({
+    color: 0xffffff,
+    roughness: 0.95,
+    vertexColors: true,
+    side: THREE.DoubleSide,
+    emissive: 0x060a06,
+    emissiveIntensity: 0.45,
+  });
   /** Faceted boulders: no texture, one draw call per cell. */
   private rockGeometry = new THREE.DodecahedronGeometry(1, 0);
   private rockMaterial = new THREE.MeshStandardMaterial({
@@ -1344,6 +1367,7 @@ export class DetailLayer {
       this.clearHedgeDetail();
       this.photoCells.clear();
       this.crownCells.clear();
+      this.markingCells.clear();
       this.seenStreetWays.clear();
       this.streetNamePlaced.clear();
     }
@@ -2172,7 +2196,9 @@ export class DetailLayer {
       if (inWall) continue;
       if (nearStanding(x, z)) continue;
       const seed = hash(x, z, 43);
-      const scale = clamp(t.radius / 2.1 + 0.15, 0.7, 1.9);
+      // The tallest photo tree stays about 6 m: a crown read on the photo
+      // should never tower over the houses beside it.
+      const scale = clamp(t.radius / 2.6 + 0.12, 0.65, 1.55);
       this.cellData(cellOf(x, z)).trees.push({
         x,
         z,
@@ -2189,13 +2215,63 @@ export class DetailLayer {
     return planted;
   }
 
+  /**
+   * Put the priority signs read from the painted road markings at the
+   * junctions, replacing those of the previous scan. They sit in the detail
+   * cells like the mapped signs and leave with the next scan.
+   */
+  setMarkingSigns(signs: readonly MarkingSign[]): number {
+    const touched = new Set<string>();
+    const cellOf = (x: number, z: number): string => `${Math.floor(x / CELL)},${Math.floor(z / CELL)}`;
+    const queue = (key: string): void => {
+      if (!this.data.has(key)) return;
+      touched.add(key);
+      if ((this.cells.has(key) || this.building.has(key)) && !this.photoRefreshQueued.has(key)) {
+        this.photoRefreshQueued.add(key);
+        this.photoRefreshQueue.push(key);
+      }
+    };
+    for (const key of this.markingCells) {
+      const data = this.data.get(key);
+      if (!data) continue;
+      const before = data.furniture.length;
+      data.furniture = data.furniture.filter((item) => !item.marking);
+      if (data.furniture.length !== before) queue(key);
+    }
+    this.markingCells.clear();
+    let placed = 0;
+    for (const s of signs) {
+      const key = cellOf(s.x, s.z);
+      const data = this.cellData(key);
+      const size = furnitureSize(s.kind, {});
+      data.furniture.push({
+        kind: s.kind,
+        x: s.x,
+        z: s.z,
+        tx: -s.nz,
+        tz: s.nx,
+        nx: s.nx,
+        nz: s.nz,
+        width: size.width,
+        height: size.height,
+        marking: true,
+      });
+      this.markingCells.add(key);
+      queue(key);
+      placed++;
+    }
+    this.flushPhotoRefresh();
+    return placed;
+  }
+
   /** Rebuild cells touched by the photo scan, at most two per frame. */
   private flushPhotoRefresh(): void {
     let budget = 2;
     while (budget > 0 && this.photoRefreshQueue.length > 0) {
       const key = this.photoRefreshQueue.shift()!;
       this.photoRefreshQueued.delete(key);
-      const wanted = this.photoCells.has(key) || this.crownCells.has(key);
+      const wanted =
+        this.photoCells.has(key) || this.crownCells.has(key) || this.markingCells.has(key);
       if (!wanted || !this.cells.has(key) || !this.data.has(key)) continue;
       if (this.building.has(key)) {
         // A build is already running for this cell: try again next frame.
@@ -2207,7 +2283,7 @@ export class DetailLayer {
       void this.refreshCell(key).then((done) => {
         if (
           !done &&
-          (this.photoCells.has(key) || this.crownCells.has(key)) &&
+          (this.photoCells.has(key) || this.crownCells.has(key) || this.markingCells.has(key)) &&
           this.cells.has(key) &&
           !this.photoRefreshQueued.has(key)
         ) {
@@ -2232,9 +2308,9 @@ export class DetailLayer {
     this.photoCells.clear();
     this.photoRefreshQueue.length = 0;
     this.photoRefreshQueued.clear();
-    // The crowns read from the photo stay; queue their cells again so a
-    // refresh dropped with the hedge queue is not lost.
-    for (const key of this.crownCells) {
+    // The crowns and the marking signs read from the photo stay; queue their
+    // cells again so a refresh dropped with the hedge queue is not lost.
+    for (const key of [...this.crownCells, ...this.markingCells]) {
       if ((this.cells.has(key) || this.building.has(key)) && !this.photoRefreshQueued.has(key)) {
         this.photoRefreshQueued.add(key);
         this.photoRefreshQueue.push(key);
@@ -2691,11 +2767,11 @@ export class DetailLayer {
         }
 
         // Roof: a gable over a rectangular house, hipped pans over any other
-        // footprint (see roof.ts), flat cap for tall blocks and barns. The pitch
-        // follows the span, so a cottage gets a steep Alpine roof and a wide barn
-        // stays shallow.
+        // footprint (see roof.ts) or when the photo showed a hipped roof, flat
+        // cap for tall blocks and barns. The pitch follows the span, so a
+        // cottage gets a steep Alpine roof and a wide barn stays shallow.
         if (ring.length === 4 || b.height <= 10) {
-          const plan = ring.length === 4 ? gablePlan(ring) : hipPlan(ring);
+          const plan = ring.length === 4 && !b.real?.hip ? gablePlan(ring) : hipPlan(ring);
           this.addRoofFaces(builder, top, plan, b.roof, wall);
           this.addEaves(builder, ring, top, b.roof);
           this.addGutter(builder, ring, top);
@@ -3909,38 +3985,46 @@ export class DetailLayer {
           matrix.compose(
             new THREE.Vector3(t.x, y, t.z),
             quaternion,
-            new THREE.Vector3(thick, (2.4 * s) / 1.7, thick),
+            new THREE.Vector3(thick, (2.1 * s) / 1.7, thick),
           );
           trunk.setMatrixAt(i, matrix);
-          const crown = 1.15 * s;
+          const crown = 1.0 * s;
           matrix.compose(
-            new THREE.Vector3(t.x, y + 2.4 * s, t.z),
+            new THREE.Vector3(t.x, y + 2.1 * s, t.z),
             quaternion,
             new THREE.Vector3(crown, crown, crown),
           );
           canopy.setMatrixAt(i, matrix);
-        } else {
-          matrix.compose(
-            new THREE.Vector3(t.x, y, t.z),
-            quaternion,
-            new THREE.Vector3(s, s, s),
-          );
+        } else if (t.conifer) {
+          // A fir: a slender crown of needle skirts, a little taller than it
+          // is wide. The single cone it replaces scaled to nearly 9 s: 17 m
+          // for a big tree, twice the height of the houses beside it.
+          matrix.compose(new THREE.Vector3(t.x, y, t.z), quaternion, new THREE.Vector3(s, s, s));
           trunk.setMatrixAt(i, matrix);
-          const cScale = new THREE.Vector3(s * 2.1, s * (t.conifer ? 2.6 : 2.0), s * 2.1);
           matrix.compose(
-            new THREE.Vector3(t.x, y + (t.conifer ? 1.1 * s : 2.2 * s), t.z),
+            new THREE.Vector3(t.x, y + 0.5 * s, t.z),
             quaternion,
-            cScale,
+            new THREE.Vector3(s * 1.45, s * 1.25, s * 1.45),
+          );
+          canopy.setMatrixAt(i, matrix);
+        } else {
+          // A broadleaf tree: a short trunk under a dome of leaf tufts.
+          matrix.compose(new THREE.Vector3(t.x, y, t.z), quaternion, new THREE.Vector3(s, s, s));
+          trunk.setMatrixAt(i, matrix);
+          matrix.compose(
+            new THREE.Vector3(t.x, y + 1.9 * s, t.z),
+            quaternion,
+            new THREE.Vector3(s * 1.35, s * 1.45, s * 1.35),
           );
           canopy.setMatrixAt(i, matrix);
         }
-        // A hedgerow crown keeps its lighter material green instead of being
-        // multiplied down to near-black; the tint stays a subtle variation.
-        color.setHSL(
-          0.26 + hash(t.x, t.z, 31) * 0.08,
-          t.hedgerow ? 0.25 : 0.35,
-          t.hedgerow ? 0.86 + hash(t.x, t.z, 41) * 0.1 : 0.16 + hash(t.x, t.z, 41) * 0.1,
-        );
+        // The crown carries its leaf and bark colours: the instance tint only
+        // varies the hue and the shade from one tree to the next.
+        const hue = hash(t.x, t.z, 31) * 0.07;
+        const shade = hash(t.x, t.z, 41);
+        if (t.hedgerow) color.setHSL(0.26 + hue, 0.25, 0.86 + shade * 0.1);
+        else if (t.conifer) color.setHSL(0.29 + hue, 0.24, 0.56 + shade * 0.16);
+        else color.setHSL(0.25 + hue, 0.28, 0.6 + shade * 0.18);
         canopy.setColorAt(i, color);
       });
       trunk.instanceMatrix.needsUpdate = true;
@@ -4021,6 +4105,7 @@ export class DetailLayer {
     this.queued.clear();
     this.photoCells.clear();
     this.crownCells.clear();
+    this.markingCells.clear();
     this.boxesByCell.clear();
     this.boxCache = null;
   }
@@ -4046,6 +4131,7 @@ export class DetailLayer {
       this.photoCells.delete(key);
       this.photoRefreshQueued.delete(key);
       this.crownCells.delete(key);
+      this.markingCells.delete(key);
       dropped++;
     }
     if (dropped === 0) return 0;
@@ -4233,7 +4319,7 @@ function hedgeLeafClusterGeometry(seed: number): THREE.BufferGeometry {
  * roll, length and width. The tree crown uses this leaf. The core stops the
  * light showing through the middle of the tuft.
  */
-function leafClumpGeometry(seed: number, small = false): THREE.BufferGeometry {
+function leafClumpGeometry(seed: number, small = false, leafCount?: number): THREE.BufferGeometry {
   const positions: number[] = [];
   const colours: number[] = [];
 
@@ -4256,7 +4342,7 @@ function leafClumpGeometry(seed: number, small = false): THREE.BufferGeometry {
   const coreCount = coreAttr.count;
   core.dispose();
 
-  const leaves = small ? 48 : 20;
+  const leaves = leafCount ?? (small ? 48 : 20);
   for (let i = 0; i < leaves; i++) {
     // A point on the core, then an unrelated direction: blending the two makes
     // some blades stand out and others lie across the mass, instead of every
@@ -4454,12 +4540,157 @@ function hedgeCrownGeometry(seed: number): THREE.BufferGeometry {
     tuft.dispose();
   }
 
+  return mergedCrownGeometry(positions, colours);
+}
+
+/** One baked-colour crown geometry: positions, colours, normals and bounds. */
+function mergedCrownGeometry(positions: number[], colours: number[]): THREE.BufferGeometry {
   const geometry = new THREE.BufferGeometry();
   geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
   geometry.setAttribute('color', new THREE.Float32BufferAttribute(colours, 3));
   geometry.computeVertexNormals();
   geometry.computeBoundingSphere();
   return geometry;
+}
+
+/**
+ * Crown of a broadleaf tree: seven woody limbs fan out of the trunk top, each
+ * carrying a leaf tuft at its tip and a smaller one halfway out, with a few
+ * tufts closing the dome. The same tufts as the hedgerow crowns: the outline
+ * is broken and the branches show between the leaves instead of one faceted
+ * ball. Unit crown is about 3 m across and 2 m tall.
+ */
+function broadleafCrownGeometry(seed: number): THREE.BufferGeometry {
+  const positions: number[] = [];
+  const colours: number[] = [];
+  const bark: RGB = [0.3, 0.21, 0.13];
+  const leaves: RGB[] = [
+    [0.3, 0.48, 0.18],
+    [0.36, 0.55, 0.21],
+    [0.26, 0.44, 0.17],
+  ];
+  const tips: Array<{ x: number; y: number; z: number; scale: number; leaf: number }> = [];
+  const branches = 7;
+  for (let i = 0; i < branches; i++) {
+    const yaw = (i / branches) * Math.PI * 2 + hash(i * 4.7 + seed, i * 2.3, seed + 5) * 0.7;
+    // Lower limbs reach out, upper ones rise: the crown is a dome, not a star.
+    const lean = 0.5 + (i / branches) * 0.34 + hash(i * 3.1 - seed, i * 7.9, seed + 9) * 0.2;
+    const len = 0.78 + hash(i * 5.3 + seed, i * 6.1, seed + 13) * 0.4;
+    const base = new THREE.Vector3(0, -0.4, 0);
+    const tip = new THREE.Vector3(
+      Math.sin(lean) * Math.cos(yaw) * len,
+      base.y + Math.cos(lean) * len,
+      Math.sin(lean) * Math.sin(yaw) * len,
+    );
+    mergeBranch(positions, colours, base, tip, bark);
+    tips.push({
+      x: tip.x,
+      y: tip.y,
+      z: tip.z,
+      scale: 0.36 + hash(i * 8.3, i * 1.9 + seed, seed + 17) * 0.14,
+      leaf: i % 3,
+    });
+    tips.push({
+      x: base.x + (tip.x - base.x) * 0.58,
+      y: base.y + (tip.y - base.y) * 0.58,
+      z: base.z + (tip.z - base.z) * 0.58,
+      scale: 0.26 + hash(i * 2.9 + seed, i * 7.1 + seed, seed + 23) * 0.1,
+      leaf: (i + 1) % 3,
+    });
+  }
+  // The dome: tufts on the leader and around the middle fill the gaps.
+  const dome: Array<[number, number, number, number]> = [
+    [0, 0.72, 0, 0.48],
+    [0.36, 0.4, 0.2, 0.42],
+    [-0.38, 0.38, -0.16, 0.4],
+    [0.08, 0.34, -0.4, 0.4],
+    [-0.12, 0.3, 0.42, 0.38],
+    [0.1, 0, -0.1, 0.44],
+  ];
+  for (let i = 0; i < dome.length; i++) {
+    const [x, y, z, scale] = dome[i];
+    tips.push({ x, y, z, scale, leaf: i % 3 });
+  }
+  for (let i = 0; i < tips.length; i++) {
+    const t = tips[i];
+    const tuft = leafClumpGeometry(seed * 5 + i * 3, false, 14);
+    mergeLeafTuft(
+      positions,
+      colours,
+      tuft,
+      t.x,
+      t.y,
+      t.z,
+      t.scale,
+      hash(i * 6.7 + seed, i * 9.3, seed + 19) * Math.PI * 2,
+      leaves[t.leaf],
+    );
+    tuft.dispose();
+  }
+  return mergedCrownGeometry(positions, colours);
+}
+
+/**
+ * Crown of a conifer: a slender dark core cone wrapped in skirts of needle
+ * tufts, each tier narrower than the one below and hanging a little over it.
+ * The ragged skirts break the smooth outline the single cone used to give,
+ * and it stands 2.6 units tall on a base about one unit wide.
+ */
+function coniferCrownGeometry(seed: number): THREE.BufferGeometry {
+  const positions: number[] = [];
+  const colours: number[] = [];
+  const needle: RGB[] = [
+    [0.17, 0.31, 0.16],
+    [0.21, 0.37, 0.19],
+    [0.14, 0.27, 0.15],
+  ];
+  // Core: a slender cone from the skirt line to the leader.
+  const core = new THREE.ConeGeometry(0.55, 2.4, 7, 3).translate(0, 1.2, 0);
+  const coreAttr = core.getAttribute('position') as THREE.BufferAttribute;
+  for (let i = 0; i < coreAttr.count; i++) {
+    const x = coreAttr.getX(i);
+    const y = coreAttr.getY(i);
+    const z = coreAttr.getZ(i);
+    const k = 0.86 + hash(x * 5.1 + seed, z * 4.3 + y, seed + 3) * 0.28;
+    positions.push(x * k, y, z * k);
+    const shade = 0.6 + (y / 2.4) * 0.25;
+    colours.push(needle[0][0] * shade, needle[0][1] * shade, needle[0][2] * shade);
+  }
+  core.dispose();
+
+  const tiers = 4;
+  let n = 0;
+  for (let t = 0; t < tiers; t++) {
+    const f = t / (tiers - 1);
+    const y = 0.3 + f * 1.85;
+    const ring = 0.72 * (1 - f * 0.85);
+    const count = Math.round(8 - f * 4);
+    const scale = 0.3 * (1 - f * 0.35);
+    for (let i = 0; i < count; i++) {
+      const yaw =
+        (i / count) * Math.PI * 2 + t * 0.7 + hash(i * 3.3 + seed, t * 5.1, seed + 7) * 0.5;
+      const droop = 0.05 + hash(i * 2.1, t * 4.3 + seed, seed + 11) * 0.12;
+      const tuft = leafClumpGeometry(seed * 3 + n * 5, false, 12);
+      mergeLeafTuft(
+        positions,
+        colours,
+        tuft,
+        Math.cos(yaw) * ring,
+        y - droop,
+        Math.sin(yaw) * ring,
+        scale,
+        yaw + hash(n, seed, 13) * Math.PI * 2,
+        needle[n % 3],
+      );
+      tuft.dispose();
+      n++;
+    }
+  }
+  // Leader tuft at the tip.
+  const leader = leafClumpGeometry(seed * 11, false, 12);
+  mergeLeafTuft(positions, colours, leader, 0, 2.38, 0, 0.2, seed, needle[1]);
+  leader.dispose();
+  return mergedCrownGeometry(positions, colours);
 }
 
 /**

@@ -43,6 +43,8 @@ export interface FurnitureItem {
   height: number;
   /** Text of a street-name plate. */
   label?: string;
+  /** Sign read from the road markings of the photo, replaced on each scan. */
+  marking?: boolean;
 }
 
 export interface SignPanel {

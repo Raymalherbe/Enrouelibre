@@ -1,8 +1,9 @@
 // Aerial photo draped on the near terrain and on the far relief: the closest
 // thing to the real scenery that a phone can draw, and the same idea as
 // Panoroad — national orthophotos laid over the real relief. Five squares are
-// loaded around the rider: a very sharp close-up (0.25 m per pixel, for the
-// ground at his feet), a sharp photo (512 m, 0.4 m per pixel), a near photo
+// loaded around the rider: a very sharp close-up (0.19 m per pixel, the native
+// z19 detail, for the ground at his feet and the road markings), a sharp photo
+// (384 m, 0.37 m per pixel), a near photo
 // (1 km, 0.8 m per pixel), a mid photo of the valley (3.2 km, 2 m per pixel)
 // and a wide one for the far massifs (11.2 km). The shader fades each square into the next, so the change of
 // resolution is a soft ring instead of a visible square edge. Each falls back
@@ -23,20 +24,23 @@ import type { LocalProjection } from './geo';
 
 /** Web-Mercator zoom of the close photo: about 0.2 m per pixel at 45°. */
 export const CLOSE_ZOOM = 19;
-/** Side of the close square at the rider's feet, in metres. */
-export const CLOSE_SPAN = 256;
-/** Close texture resolution: 1024² keeps the z19 detail (0.25 m per pixel). */
+/**
+ * Side of the close square at the rider's feet, in metres. 192 m at 1024 px
+ * keeps the whole native z19 detail (0.19 m per pixel) and asks for a quarter
+ * fewer tiles than a 256 m square: sharper and lighter at once.
+ */
+export const CLOSE_SPAN = 192;
 export const CLOSE_PIXELS = 1024;
 /** Travel before the close square is rebuilt around the rider, in metres. */
 export const CLOSE_RELOAD = 110;
 /** Web-Mercator zoom of the sharp photo around the rider: about 0.4 m per pixel. */
 export const SHARP_ZOOM = 18;
 /** Side of the sharp square around the rider, in metres. */
-export const SHARP_SPAN = 512;
-/** Sharp texture resolution: 1280² keeps the z18 detail (~0.4 m per pixel). */
-export const SHARP_PIXELS = 1280;
+export const SHARP_SPAN = 384;
+/** Sharp texture resolution: 1024² keeps the z18 detail (~0.37 m per pixel). */
+export const SHARP_PIXELS = 1024;
 /** Travel before the sharp square is rebuilt around the rider, in metres. */
-export const SHARP_RELOAD = 180;
+export const SHARP_RELOAD = 200;
 /** Web-Mercator zoom of the near photo: about 0.8 m per pixel at 45°. */
 export const PHOTO_ZOOM = 17;
 /** Side of the sharp square covered around the rider, in metres. */
@@ -85,24 +89,28 @@ export interface GroundPhotoOptions {
   anisotropy: number;
 }
 
-/** The close photo at the rider's feet: a quarter metre per pixel. */
+/** The close photo at the rider's feet: native z19, 0.19 m per pixel. */
 export const CLOSE_PHOTO: GroundPhotoOptions = {
   zoom: CLOSE_ZOOM,
   span: CLOSE_SPAN,
   pixels: CLOSE_PIXELS,
   reload: CLOSE_RELOAD,
-  concurrency: 6,
+  concurrency: 4,
   anisotropy: 16,
 };
 
-/** The sharp photo around the rider, between the close-up and the near one. */
+/**
+ * The sharp photo around the rider, between the close-up and the near one.
+ * 384 m and 1024 px: at most 25 tiles and a 4 MB texture instead of 36 to 49
+ * tiles and a 1280² texture, so the layer stays light on a phone.
+ */
 export const SHARP_PHOTO: GroundPhotoOptions = {
   zoom: SHARP_ZOOM,
   span: SHARP_SPAN,
   pixels: SHARP_PIXELS,
   reload: SHARP_RELOAD,
-  concurrency: 6,
-  anisotropy: 16,
+  concurrency: 4,
+  anisotropy: 8,
 };
 
 /** The near photo around the rider. */

@@ -201,7 +201,9 @@ connexion proposée : les services qui exigent un échange de jeton OAuth (Garmi
 Connect, Strava) demandent un serveur qui garde le secret de l'application, ce
 qu'une page statique ne peut pas faire.
 
-Le chargement est annoncé étape par étape (Overpass → MNT → assemblage 3D).\
+Le chargement est annoncé étape par étape (Overpass → MNT → assemblage 3D). Sur
+un téléphone, le panneau de départ défile tout seul jusqu'à la barre de chargement
+dès que le téléchargement commence, pour voir la progression.\
 En arrivant à 60 % du rayon, la zone suivante est automatiquement rechargée
 (la distance et les statistiques sont conservées).
 
@@ -413,8 +415,9 @@ la balade ou quand la page passe en arrière-plan.
 - **Photo aérienne sur le décor, façon Panoroad** (activée d'office, sans réglage) :
   la photo aérienne ouverte du pays est drapée sur le relief en cinq couches
   alignées sur les coordonnées réelles — **z19** juste devant le cycliste (carré de
-  256 m, ~0,25 m/pixel, texture 1024 px, rechargé tous les 110 m), **z18** autour de
-  lui (512 m, ~0,4 m/pixel, texture 1280 px, rechargé tous les 180 m) pour un sol
+  192 m, ~0,19 m/pixel, toute la finesse native z19, texture 1024 px, rechargé tous
+  les 110 m), **z18** autour de lui (384 m, ~0,37 m/pixel, texture 1024 px, rechargé
+  tous les 200 m, au plus 25 tuiles : allégé pour le téléphone) pour un sol
   plus net entre le premier plan et la photo proche, **z17** autour de
   lui (1 km, ~0,8 m/pixel, texture 1280 px, rechargé tous les 330 m), **z16** pour la
   vallée et les premières pentes (3,2 km, ~2 m/pixel, texture 1536 px, rechargé tous
@@ -425,21 +428,35 @@ la balade ou quand la page passe en arrière-plan.
   Mercator par pixel : ce calcul perdait ses décimales sur les GPU de téléphone (et
   en rendu logiciel) et faisait disparaître la photo rapprochée ou glisser les
   couches de dizaines de mètres ; l'écart avec la pose Mercator des tuiles reste
-  sous le demi-pixel. Le filtrage anisotrope (16× au plus près et en z18, 8× en z17,
-  4× en z16) garde le sol lisible vu de biais. Ce sont les mêmes services que le bocage photo :
+  sous le demi-pixel. Le filtrage anisotrope (16× au plus près et en z17, 8× en z18
+  et en z16, 4× en z13) garde le sol lisible vu de biais. Ce sont les mêmes services que le bocage photo :
   IGN BD ORTHO en France, swisstopo en Suisse, PDOK aux Pays-Bas, PNOA en Espagne,
   basemap.at en Autriche, sans clé et avec CORS ouvert ; tous servent z16, z17, z18 et z19.
   Les tuiles manquantes restent transparentes et laissent voir les couleurs
   procédurales ; une photo chargée reste affichée jusqu'à ce que la suivante soit prête.
   **La chaussée porte la même photo** : les rubans de route échantillonnent les cinq
   couches aux mêmes coordonnées monde, avec les mêmes bords fondus et les mêmes gains
-  que le terrain ; sans photo, ils gardent leur couleur d'asphalte.
+  que le terrain. Au plus près, la chaussée lit la photo z19 à 0,19 m/pixel et un
+  léger renforcement de netteté (masque flou sur 1 texel) fait ressortir le marquage
+  au sol : lignes, passages piétons, flèches. Sans photo, ils gardent leur couleur
+  d'asphalte.
+  **Panneaux lus sur le marquage** : à chaque nouvelle photo proche, un détecteur lit
+  les lignes blanches devant chaque carrefour : une ligne continue en travers de la
+  voie donne un panneau STOP sur cette approche, une ligne en pointillés un
+  cédez-le-passage, et un losange de priorité est posé sur la route croisée non
+  marquée ; les passages piétons, les flèches et les lignes de bord sont écartés. Les
+  panneaux sont plantés au bord droit de la voie, avant la ligne, face au trafic.
   **Les arbres de la photo deviennent des arbres 3D** : à chaque nouveau calque z18,
   un détecteur de couronnes lit la photo (vert sombre, texture de feuillage, grille
   de 1 m) et plante un arbre à chaque couronne ronde, une file d'arbres tous les 12 m
   le long des rubans allongés (haies, lisières) et un semis dans les bosquets. Les
   prés sombres et lisses, l'eau et les bâtiments sont écartés, ainsi que les arbres
   déjà posés par OSM ; les couronnes d'un relevé précédent sont remplacées au suivant.
+  Un arbre photo dépasse à peine 6 m : la taille suit la couronne vue du ciel, plafonnée
+  pour ne pas dominer les maisons. Toutes les couronnes (feuillus, conifères, arbres
+  de haie) sont faites de branches et de touffes de feuilles, avec une silhouette
+  découpée au lieu d'une boule ou d'un cône lisse ; le conifère, qui montait jusqu'à
+  17 m, garde la même hauteur qu'un feuillus.
   Crédits obligatoires : © IGN BD ORTHO®, © swisstopo, © Beeldmateriaal Nederland /
   PDOK, © IGN España PNOA, © basemap.at.
 - **Ciel et brume** : dégradé, **halo et disque du soleil** à sa vraie position
@@ -454,8 +471,9 @@ la balade ou quand la page passe en arrière-plan.
   `landuse`/`natural`, la pente et l'altitude. **Maison mesurée sur la photo** : le
   n° 22 route de Négreville, Le Poiré (Morville), absent d'OSM et de BD TOPO, est
   ajouté à la tuile de la carte avec son empreinte mesurée sur l'orthophoto IGN
-  (`source:geometry=photo aérienne IGN`) et les couleurs relevées sur la photo, si
-  bien qu'il suit le même rendu que les autres maisons.
+  (`source:geometry=photo aérienne IGN`) et les couleurs relevées sur la photo (crépi
+  pâle, toit en ardoise à quatre pans), si bien qu'il suit le même rendu que les
+  autres maisons.
 - **Murets, haies et clôtures** (`barrier=*`, `natural=tree_row`) : les voies `wall`,
   `retaining_wall`, `hedge`, `fence`, `guard_rail`… sont extrudées en volume le long du
   terrain (base enterrée, hauteur du tag `height` ou du type). Les alignements d'arbres
@@ -640,20 +658,21 @@ bretelle qui rejoint l'approche à un carrefour ne coupe pas cette rampe
   clôture des champs et des jardins visibles sur la photo.
 - **Photo aérienne du décor : approximative et plate sur les pentes raides** : c'est
   une orthophoto prise de haut, posée sur le relief. Elle reste floue au-delà de
-  quelques dizaines de mètres : ~0,25 m/pixel au plus près (photo aérienne z19,
-  dégradée par la compression des tuiles), puis ~0,8 m/pixel autour, 2 m/pixel à
-  mi-distance et 11 m/pixel au fond ; sur les pentes raides elle s'étire vue de
+  quelques dizaines de mètres : ~0,19 m/pixel au plus près (photo aérienne z19,
+  dégradée par la compression des tuiles), puis ~0,37 m/pixel en z18, ~0,8 m/pixel
+  autour, 2 m/pixel à mi-distance et 11 m/pixel au fond ; sur les pentes raides elle s'étire vue de
   biais. L'alignement avec les routes et les bâtiments 3D dépend de la
   géolocalisation des données (quelques mètres d'écart possibles) : une route ou un
   toit photographié peut apparaître à côté de son équivalent 3D. La photo date de 2
   à 5 ans et ne montre ni la neige du jour ni la nuit (la neige et la teinte de
   saison s'appliquent par-dessus). Les pays hors des cinq services gardent le décor
-  procédural. Coût réseau et mémoire : environ 130 à 150 tuiles au départ
-  (~2,5–3 Mo), puis surtout les quelques tuiles nouvelles en bord de carré à chaque
-  rechargement (110 m pour le proche, 330 m pour le suivant, 520 m pour
-  l'intermédiaire, ~1,9 km pour le fond ; le cache HTTP du navigateur garde 21 jours
-  les tuiles déjà lues), et environ 33 Mo de textures GPU (1024² + 1280² + 1536² +
-  1024² avec mipmaps). Ce n'est pas la photogrammétrie LiDAR de Panoroad (maillages
+  procédural. Coût réseau et mémoire : le calque z18 allégé demande au plus 25
+  tuiles (16 à 49 avant) et une texture 1024² ; au total environ 150 à 190 tuiles au
+  départ (~2–2,5 Mo), puis surtout les quelques tuiles nouvelles en bord de carré à
+  chaque rechargement (110 m pour le proche, 200 m pour le z18, 330 m pour le
+  suivant, 520 m pour l'intermédiaire, ~1,9 km pour le fond ; le cache HTTP du
+  navigateur garde 21 jours les tuiles déjà lues), et environ 38 Mo de textures GPU
+  (1024² ×3 + 1280² + 1536² avec mipmaps). Ce n'est pas la photogrammétrie LiDAR de Panoroad (maillages
   et textures relevés au laser) : le relief reste le MNT public.
 - **Bocage photo : approximatif et à valider sur le terrain** : la détection lit une
   seule prise de vue (renouvelée tous les 2 à 5 ans), pose des haies de 1,8 m
@@ -797,7 +816,7 @@ index.html            écran de départ + HUD (markup statique, cible tactile �
 src/main.ts           orchestration : chargement, boucle de jeu, reload de zone
 src/config.ts         presets de qualité, constantes, sources de tuiles
 src/bocage.ts         haies et limites de parcelles lues sur les photos aériennes par pays (calque optionnel, OSM prioritaire)
-src/groundphoto.ts    photo aérienne drapée sur le terrain proche, la vallée et le relief lointain (tuiles z19, z17, z16, z13)
+src/groundphoto.ts    photo aérienne drapée sur le terrain proche, la vallée et le relief lointain (tuiles z19, z18, z17, z16, z13)
 src/geo.ts            projection locale (x=est, z=sud), caps, lissages
 src/gpx.ts            trace de la sortie : échantillonnage par distance, export GPX (pur)
 src/guide.ts          suivi d'un parcours GPX importé : choix de branche, sortie/retour (pur)
@@ -819,6 +838,9 @@ src/roads3d.ts        rubans de route drapés sur le MNT + disques d'intersectio
 src/decks.ts          tabliers de pont : profil, largeur, hauteur en un point (pur)
 src/barriers.ts       murets/haies/clôtures : styles, écart à la chaussée, extrusion (pur)
 src/streetfurniture.ts panneaux de priorité, lampadaires, portails et barrières ponctuelles (pur)
+src/roadsigns.ts      panneaux STOP, cédez-le-passage et priorité lus sur le marquage au sol (pur)
+src/treephoto.ts      couronnes d'arbres lues sur la photo aérienne (pur)
+src/extrahouses.ts    maison des voisins mesurée sur la photo (22 route de Négreville, pur)
 src/bridges.ts        dalle et garde-corps des ponts (géométrie Three.js)
 src/tunnels.ts        boyaux de tunnel : plancher tendu, portails, obscurité (pur)
 src/tunnel3d.ts       géométrie Three.js des tunnels : murs, plafond, portails
