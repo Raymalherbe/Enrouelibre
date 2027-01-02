@@ -2,7 +2,7 @@
 // Roads (OSM) and relief (DEM) are kept by the app itself in IndexedDB; other
 // origins (OSM API, Overpass, AWS terrain tiles, map tiles) are never touched.
 
-const CACHE = 'ht3d-shell-v20';
+const CACHE = 'ht3d-shell-v21';
 
 function scopeRoot() {
   return new URL('./', self.registration.scope).href;

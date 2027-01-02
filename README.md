@@ -453,8 +453,9 @@ la balade ou quand la page passe en arrière-plan.
   le long des rubans allongés (haies, lisières) et un semis dans les bosquets. Les
   prés sombres et lisses, l'eau et les bâtiments sont écartés, ainsi que les arbres
   déjà posés par OSM ; les couronnes d'un relevé précédent sont remplacées au suivant.
-  Un arbre photo dépasse à peine 6 m : la taille suit la couronne vue du ciel, plafonnée
-  pour ne pas dominer les maisons. Toutes les couronnes (feuillus, conifères, arbres
+  Sans données LiDAR, un arbre photo dépasse à peine 6 m : la taille suit la couronne
+  vue du ciel, plafonnée pour ne pas dominer les maisons ; avec le MNH LiDAR HD
+  (ci-dessous), c'est la hauteur mesurée qui s'applique. Toutes les couronnes (feuillus, conifères, arbres
   de haie) sont faites de branches et de touffes de feuilles, avec une silhouette
   découpée au lieu d'une boule ou d'un cône lisse ; le conifère, qui montait jusqu'à
   17 m, garde la même hauteur qu'un feuillus.
@@ -475,6 +476,21 @@ la balade ou quand la page passe en arrière-plan.
   (`source:geometry=photo aérienne IGN`) et les couleurs relevées sur la photo (crépi
   pâle, toit en ardoise à quatre pans), si bien qu'il suit le même rendu que les
   autres maisons.
+- **Hauteurs réelles des bâtiments et des arbres (MNH LiDAR HD)** : en France, les
+  bâtiments (sauf les maisons vérifiées sur place et les églises) et les arbres 3D
+  prennent leur hauteur réelle sur le modèle numérique de hauteur (MNH) issu du LiDAR
+  HD de l'IGN (© IGN LiDAR HD). Le service WMS-R de l'IGN sert ce raster en flottants 32 bits bruts
+  (`image/x-bil;bits=32`, couche `IGNF_LIDAR-HD_MNH_ELEVATION.ELEVATIONGRIDCOVERAGE.WGS84G`,
+  licence ouverte, sans clé) : dalles de 0,01° (~1,1 × 0,75 km) échantillonnées tous
+  les ~3 m, un disque de 850 m autour du cycliste relu tous les 550 m (~0,4 Mo par
+  dalle, cache HTTP 21 jours, 24 dalles au plus en mémoire, ~10 Mo). Pour un bâtiment,
+  la hauteur retenue est le maximum du MNH dans l'emprise, à 0,8 m des murs ; la
+  hauteur des murs sous égout est ajustée pour que le faîtage (ou le toit plat) tombe
+  à cette hauteur, sans changer la forme du toit. Pour un arbre, c'est le maximum du
+  MNH sur sa couronne : les arbres OSM et de forêt prennent la taille mesurée, les
+  arbres lus sur la photo gardent leur largeur et s'étirent en hauteur. Hors France,
+  ou quand le MNH ne couvre pas l'emprise, les hauteurs OSM ou par défaut restent.
+  Le relief (MNT) n'est pas modifié.
 - **Murets, haies et clôtures** (`barrier=*`, `natural=tree_row`) : les voies `wall`,
   `retaining_wall`, `hedge`, `fence`, `guard_rail`… sont extrudées en volume le long du
   terrain (base enterrée, hauteur du tag `height` ou du type). Les alignements d'arbres
@@ -788,6 +804,13 @@ recadrer à la main. Les images ne quittent pas l'appareil.
   suffisant pour la pente, insuffisant pour du micro-relief.
 - **Données OSM** : peuvent manquer (bâtiments absents, hauteurs inconnues). Le décor
   procédural prend le relais, il ne devine pas le bâti réel non cartographié.
+- **Hauteurs LiDAR HD (MNH) : approximatives sur les petites emprises** : le MNH est
+  lu au pas de ~3 m (le produit source est à 0,5 m) et ne donne pas la forme du toit.
+  Une petite remise dont l'emprise OSM est décalée ou large de moins de 1,6 m peut ne
+  montrer que du sol et garder sa hauteur par défaut ; un arbre voisin qui déborde sur
+  une emprise peut la grandir. Les églises et les maisons vérifiées sur place gardent
+  leurs hauteurs réglées. Le MNH de l'IGN ne couvre que la France ; ailleurs la
+  réponse « nodata » est ignorée et les hauteurs habituelles restent.
 - **Mobile** : optimisé pour (pixel ratio borné, chunks, instancing, culling, ombres
   optionnelles), mais non mesuré sur un appareil physique depuis cet environnement.
 
@@ -797,6 +820,7 @@ recadrer à la main. Les images ne quittent pas l'appareil.
 | --- | --- | --- |
 | Routes, bâtiments, occupation du sol | **API OSM `/api/0.6/map`** en primaire (rayon ≤ 1,5 km), **miroirs Overpass** en repli (`kumi.systems`, `overpass-api.de`, `private.coffee`, `openstreetmap.fr`) | pas de clé ; usage raisonnable |
 | Relief | AWS Terrain Tiles (`elevation-tiles-prod`, Terrarium, SRTM) | Open Data, CORS ouvert |
+| Hauteurs des bâtiments et des arbres (MNH LiDAR HD) | IGN WMS-R `IGNF_LIDAR-HD_MNH_ELEVATION.ELEVATIONGRIDCOVERAGE.WGS84G` (`data.geopf.fr/wms-r/wms`, format `image/x-bil;bits=32`, dalles de 0,01°) | sans clé, CORS ouvert ; Licence Ouverte Etalab ; France seulement |
 | Photo aérienne du décor (terrain proche, vallée, montagnes) | mêmes services que le bocage : IGN BD ORTHO (France), swisstopo swissimage (Suisse), PDOK Actueel_ortho25 (Pays-Bas), PNOA (Espagne), basemap.at (Autriche) ; zoom 19 au plus près, 17 autour, 16 à mi-distance, 13 pour les massifs du fond | sans clé, CORS ouvert ; attributions « © IGN BD ORTHO® », « © swisstopo », « © Beeldmateriaal Nederland / PDOK », « © IGN España PNOA », « © basemap.at » ; France, Suisse, Pays-Bas, Espagne, Autriche seulement |
 | Haies vues du ciel (calque optionnel) | IGN BD ORTHO (`data.geopf.fr`, France) ; swisstopo swissimage (Suisse) ; PDOK Actueel_ortho25 (Pays-Bas) ; PNOA (Espagne) ; basemap.at (Autriche), z18 | services ouverts sans clé, CORS ouvert ; attributions « © IGN BD ORTHO® », « © swisstopo », « © Beeldmateriaal Nederland / PDOK », « © IGN España PNOA », « © basemap.at » ; France, Suisse, Pays-Bas, Espagne, Autriche seulement |
 | Fond de carte 2D | tuiles raster OpenStreetMap par défaut ; option **Photo aérienne** : IGN BD ORTHO (`data.geopf.fr`, couche `ORTHOIMAGERY.ORTHOPHOTOS`, zoom 19 max) | sans clé, attribution obligatoire ; politique d'usage OSM = trafic léger, prévoir ses propres tuiles pour un usage intensif (les fonds CARTO exigent désormais une clé) ; photo IGN sous licence ouverte Etalab 2.0, mention « © IGN BD ORTHO® », France seulement |
@@ -835,6 +859,7 @@ src/jersey.ts         maillots téléchargés : dressing (IndexedDB), recadrage,
 src/preview.ts        scène 3D de l'onglet Personnalisation (cycliste tournable)
 src/elevation.ts      MNT Terrarium : tuiles, cache LRU, échantillonnage bilinéaire
 src/height.ts         façade de hauteur partagée (terrain, routes, cycliste)
+src/mnh.ts            hauteurs réelles MNH LiDAR HD (WMS-R IGN, flottants 32 bits) : bâtiments et arbres
 src/osm.ts            Overpass (miroirs), parsing, recherche Nominatim
 src/graph.ts          graphe routier, options d'intersection, projection au plus proche
 src/landcover.ts      classification landuse/natural, point-dans-polygone

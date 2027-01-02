@@ -19,6 +19,7 @@ import {
 import { BackupData, BackupSettings, exportBackup, parseBackup } from './backup';
 import { DEFAULT_START, DEM_ZOOM, QUALITY_PRESETS, QualityPreset } from './config';
 import { ElevationService } from './elevation';
+import { MnhField } from './mnh';
 import { bearing, GeoPoint, haversine, LocalProjection } from './geo';
 import {
   GpxRoute,
@@ -187,6 +188,7 @@ let scene!: Scene3D;
 let sceneReady = false;
 const physics = new RidePhysics();
 const elevation = new ElevationService(DEM_ZOOM);
+const mnh = new MnhField();
 const tileLoader = new TileWorldLoader();
 const colService = new ColService(elevation);
 let colsToken = 0;
@@ -564,6 +566,16 @@ let lastBocageCheck = 0;
 const bocageAnchor = { x: 0, z: 0, set: false };
 const BOCAGE_OFF = `Désactivé. OSM reste prioritaire : rien n'est ajouté là où une haie, un mur ou une clôture est déjà cartographié. ${BOCAGE_CREDITS}.`;
 
+// Hauteurs réelles (bâtiments et arbres) lues sur le MNH LiDAR HD de l'IGN :
+// un disque autour du cycliste, relu quand il s'en est assez éloigné.
+/** Rayon lu autour du cycliste, en mètres. */
+const MNH_RADIUS = 850;
+/** Distance parcourue avant de relire le MNH autour du cycliste, en mètres. */
+const MNH_RELOAD = 550;
+let mnhAnchor: GeoPoint | null = null;
+let mnhBusy = false;
+let lastMnhCheck = 0;
+
 // ---------------------------------------------------------------------------
 // Boot
 // ---------------------------------------------------------------------------
@@ -749,6 +761,7 @@ function initScene(): boolean {
   sceneReady = true;
   // Vue satellite coupée : le décor reste en couleurs procédurales, sans photo.
   if (!satelliteOn) scene.setPhotoVisible(false);
+  scene.setMnh(mnh);
   scene.setCameraSettings(cameraPrefs);
   scene.setView(cameraPrefs.view);
   ui.setCameraValues(cameraPrefs);
@@ -1552,10 +1565,18 @@ async function startRide(
 
     ui.setStartBusy('Relief réel (MNT)…');
     ui.setStartProgress(0.58);
+    // The LiDAR HD height model (MNH) loads alongside the relief: buildings
+    // and trees take their real height wherever the model covers (France).
+    const mnhReady = mnh.loadArea(center, Math.min(radius, MNH_RADIUS));
     await elevation.loadArea(center.lon, center.lat, radius + 300, (done, total) =>
       ui.setStartProgress(0.58 + 0.34 * (done / total)),
     );
     checkAbort();
+    ui.setStartBusy('Hauteurs LiDAR HD (MNH)…');
+    ui.setStartProgress(0.92);
+    await mnhReady;
+    checkAbort();
+    mnhAnchor = { lon: center.lon, lat: center.lat };
     // The network part is over: building the 3D world on a phone can take a
     // while, and it must not be cut short by the network watchdog.
     window.clearTimeout(watchdog);
@@ -2303,6 +2324,28 @@ function loop(): void {
     if (moved > BOCAGE_RESCAN_DISTANCE) void loadBocage(pose.x, pose.z);
   }
 
+  // Real heights from the LiDAR HD height model follow the rider: a new disc
+  // is read once he has moved far enough from the last one, and the buildings
+  // and trees already built around him take their measured height.
+  if (started && proj && !loading && !mnhBusy && now - lastMnhCheck > 1500) {
+    lastMnhCheck = now;
+    const geo = proj.toGeo(pose.x, pose.z);
+    const moved = mnhAnchor ? haversine(geo, mnhAnchor) : Infinity;
+    if (moved > MNH_RELOAD) {
+      mnhAnchor = geo;
+      mnhBusy = true;
+      void mnh
+        .loadArea(geo, MNH_RADIUS)
+        .then((fresh) => {
+          mnhBusy = false;
+          if (fresh > 0) scene.applyMnh();
+        })
+        .catch(() => {
+          mnhBusy = false;
+        });
+    }
+  }
+
   // Extend the loaded region before the rider reaches its edge.
   if (now - lastBoundaryCheck > 2500) {
     lastBoundaryCheck = now;
@@ -2382,6 +2425,9 @@ async function reloadRegion(lat: number, lon: number): Promise<void> {
     await elevation.loadArea(lon, lat, radius + 300, (done, total) =>
       ui.setRegionProgress(0.58 + 0.32 * (done / total)),
     );
+    ui.setRegionLoading('Zone suivante · hauteurs LiDAR (MNH)');
+    ui.setRegionProgress(0.91);
+    const mnhFresh = await mnh.loadArea({ lon, lat }, MNH_RADIUS);
     let newEdges: GraphEdge[] = [];
     const hasNew =
       acc.addedWays > 0 ||
@@ -2441,12 +2487,14 @@ async function reloadRegion(lat: number, lon: number): Promise<void> {
           radius,
           gpxElevation,
         );
+        if (mnhFresh > 0) scene.applyMnh();
       }
     }
     // Re-centre on where the rider is once the tiles are added: a slow append
     // must not leave the region centre behind and trigger another reload at once.
     const end = ride && proj ? proj.toGeo(ride.position.x, ride.position.z) : here;
     region = { lon: end.lon, lat: end.lat, radius };
+    mnhAnchor = { lon, lat };
     tilePrefetchAnchor = null;
     lastTilePrefetch = 0;
     if (hasNew) void refreshCols({ lon: end.lon, lat: end.lat }, localRoads(current));

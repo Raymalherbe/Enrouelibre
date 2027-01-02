@@ -20,6 +20,7 @@ import { CLOSE_PHOTO, GroundPhotoLoader, GroundPhotoView, MID_PHOTO, SHARP_PHOTO
 import { detectPhotoTrees } from './treephoto';
 import { detectMarkingSigns } from './roadsigns';
 import { HeightField } from './height';
+import { MnhField } from './mnh';
 import { LandCover } from './landcover';
 import { LandmarkLayer } from './landmarks';
 import { ColInfo } from './cols';
@@ -108,6 +109,8 @@ export class Scene3D {
   readonly scene = new THREE.Scene();
   readonly camera: THREE.PerspectiveCamera;
   private terrain: TerrainLayer;
+  /** LiDAR HD height model: handed to every detail layer built from now on. */
+  private mnh: MnhField | null = null;
   private groundPhoto = new GroundPhotoLoader();
   /** Close photo at the rider's feet: the ground he looks at stays sharp. */
   private closePhoto = new GroundPhotoLoader(CLOSE_PHOTO);
@@ -396,7 +399,7 @@ export class Scene3D {
     );
 
     const terrain = new TerrainLayer(hf, land, quality, seaMask);
-    const details = new DetailLayer(hf, land, quality);
+    const details = new DetailLayer(hf, land, quality, this.mnh);
     const roads = new RoadLayer();
     const bridges = new BridgeLayer();
     const tunnels = new TunnelLayer();
@@ -797,6 +800,17 @@ export class Scene3D {
   clearPhotoHedges(): void {
     if (!this.world) return;
     this.details.clearPhotoBarriers();
+  }
+
+  /** LiDAR HD height model for the detail layers built from now on. */
+  setMnh(mnh: MnhField | null): void {
+    this.mnh = mnh;
+    this.details.setMnh(mnh);
+  }
+
+  /** Apply the MNH heights that arrived to the buildings and trees on screen. */
+  applyMnh(): number {
+    return this.details.applyMnh();
   }
 
   /** Fetch the far relief tiles while the rest of the region loads. */

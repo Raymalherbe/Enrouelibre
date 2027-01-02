@@ -40,6 +40,7 @@ import { ROAD_EDGE } from './graph';
 import { HeightField } from './height';
 import { isOutbuilding, WindowPane, windowPlan } from './facade';
 import { gableEnds, gablePlan, hipPlan, RoofPlan, RoofRidge } from './roof';
+import { MnhField, mnhBuildingHeight, mnhTreeHeight, wallHeightForTotal } from './mnh';
 import { AreaPoly, LandCover, SURFACE } from './landcover';
 import { LocalProjection, WorldPoint } from './geo';
 import {
@@ -126,7 +127,10 @@ interface PendingHedgeBuild {
 
 interface BuildingItem {
   ring: WorldPoint[];
+  /** Wall height under the eaves: OSM height, or the LiDAR HD one when measured. */
   height: number;
+  /** Wall height from the OSM tags alone, restored where the model has no data. */
+  ownHeight: number;
   wall: [number, number, number];
   roof: [number, number, number];
   /** OSM `building` value: sheds and garages keep blank walls. */
@@ -639,6 +643,8 @@ interface TreeItem {
   z: number;
   scale: number;
   conifer: boolean;
+  /** Total height in metres read from the LiDAR HD height model, when known. */
+  height?: number;
   /** Planted by the photo hedge layer, removed with it. */
   photo?: boolean;
   /** A 3D tree read from the aerial photo (crown scan); replaced on each scan. */
@@ -1056,6 +1062,12 @@ function signMaskTexture(kind: SignKind): THREE.CanvasTexture {
   return texture;
 }
 
+/** Highest point of a crown geometry above its own origin, metres. */
+function geometryTop(geometry: THREE.BufferGeometry): number {
+  geometry.computeBoundingBox();
+  return Math.max(0.1, geometry.boundingBox?.max.y ?? 1);
+}
+
 export class DetailLayer {
   readonly group = new THREE.Group();
   private cells = new Map<string, Cell>();
@@ -1152,6 +1164,8 @@ export class DetailLayer {
   /** Cells waiting for a photo-hedge refresh, spread over the next frames. */
   private photoRefreshQueue: string[] = [];
   private photoRefreshQueued = new Set<string>();
+  /** Visible cells whose data changed (LiDAR heights) and must be rebuilt. */
+  private dataDirty = new Set<string>();
   /** Animated ripples on every water surface: lakes, rivers and sea inlets. */
   private waterUniforms = { time: { value: 0 } };
   private waterTime = 0;
@@ -1171,6 +1185,10 @@ export class DetailLayer {
   private hedgeCrown = hedgeCrownGeometry(37);
   /** Crown of a conifer: a dark core wrapped in needle skirts. */
   private coniferGeometry = coniferCrownGeometry(51);
+  /** Top of each unit crown, metres: what a tree measured by LiDAR is scaled to. */
+  private leafTop = geometryTop(this.leafGeometry);
+  private hedgeTop = geometryTop(this.hedgeCrown);
+  private coniferTop = geometryTop(this.coniferGeometry);
   private trunkMaterial = new THREE.MeshStandardMaterial({ color: 0x4a3628, roughness: 1 });
   /** Leaf and bark colours are baked into the crown; the instance only tints it. */
   private leafMaterial = new THREE.MeshStandardMaterial({
@@ -1211,6 +1229,7 @@ export class DetailLayer {
     private hf: HeightField,
     private land: LandCover,
     quality: QualityPreset,
+    private mnh: MnhField | null = null,
   ) {
     this.quality = quality;
     this.group.name = 'details';
@@ -1286,6 +1305,11 @@ export class DetailLayer {
     this.quality = quality;
     // The foliage radius and density change with the preset: rebuild it.
     this.hedgeDetailDirty = true;
+  }
+
+  /** LiDAR HD height model: real heights for buildings and trees where it covers. */
+  setMnh(mnh: MnhField | null): void {
+    this.mnh = mnh;
   }
 
   /**
@@ -1368,6 +1392,7 @@ export class DetailLayer {
       this.photoCells.clear();
       this.crownCells.clear();
       this.markingCells.clear();
+      this.dataDirty.clear();
       this.seenStreetWays.clear();
       this.streetNamePlaced.clear();
     }
@@ -1475,16 +1500,20 @@ export class DetailLayer {
 
       const tone = 0.95 + seed * 0.1;
       const paint: RGB = real ? wall : [wall[0] * tone, wall[1] * tone, wall[2] * tone];
-      ensure(cellOf(cx, cz)).buildings.push({
+      const item: BuildingItem = {
         ring: safe,
         height,
+        ownHeight: height,
         wall: paint,
         roof,
         kind,
         worship,
         seed,
         real,
-      });
+      };
+      // Real height read on the LiDAR HD model where it covers the ground.
+      if (!real && !worship) item.height = this.lidarWall(item);
+      ensure(cellOf(cx, cz)).buildings.push(item);
       builtCells.add(`${Math.floor(cx / BUILT_CELL)},${Math.floor(cz / BUILT_CELL)}`);
     }
     if (breathe) await breathe();
@@ -1692,12 +1721,10 @@ export class DetailLayer {
       const seed = hash(p.x, p.z, 3);
       const scale = 0.8 + seed * 0.7;
       if (treeOverRoad(roads, p.x, p.z, scale)) continue;
-      ensure(cellOf(p.x, p.z)).trees.push({
-        x: p.x,
-        z: p.z,
-        scale,
-        conifer: seed > 0.55,
-      });
+      const item: TreeItem = { x: p.x, z: p.z, scale, conifer: seed > 0.55 };
+      const height = this.lidarTreeHeight(p.x, p.z, 1.6);
+      if (height !== undefined) item.height = height;
+      ensure(cellOf(p.x, p.z)).trees.push(item);
     }
 
     const forestAreas = [
@@ -1731,12 +1758,10 @@ export class DetailLayer {
           // A forest edge stops at the kerb: no crown over the lane.
           if (treeOverRoad(roads, jx, jz, scale)) continue;
           const cell = ensure(cellOf(jx, jz));
-          cell.trees.push({
-            x: jx,
-            z: jz,
-            scale,
-            conifer: hash(jx, jz, 29) > 0.45,
-          });
+          const tree: TreeItem = { x: jx, z: jz, scale, conifer: hash(jx, jz, 29) > 0.45 };
+          const height = this.lidarTreeHeight(jx, jz, 1.6);
+          if (height !== undefined) tree.height = height;
+          cell.trees.push(tree);
           budget--;
         }
       }
@@ -2196,16 +2221,14 @@ export class DetailLayer {
       if (inWall) continue;
       if (nearStanding(x, z)) continue;
       const seed = hash(x, z, 43);
-      // The tallest photo tree stays about 6 m: a crown read on the photo
-      // should never tower over the houses beside it.
+      // Without LiDAR data the tallest photo tree stays about 6 m: a crown read
+      // on the photo should never tower over the houses beside it.
       const scale = clamp(t.radius / 2.6 + 0.12, 0.65, 1.55);
-      this.cellData(cellOf(x, z)).trees.push({
-        x,
-        z,
-        scale,
-        conifer: seed > 0.74,
-        crown: true,
-      });
+      const item: TreeItem = { x, z, scale, conifer: seed > 0.74, crown: true };
+      // The crown top read on the LiDAR HD height model, over the crown itself.
+      const height = this.lidarTreeHeight(x, z, clamp(t.radius * 0.75, 1.2, 3));
+      if (height !== undefined) item.height = height;
+      this.cellData(cellOf(x, z)).trees.push(item);
       addStanding(x, z);
       this.crownCells.add(cellOf(x, z));
       queue(cellOf(x, z));
@@ -2271,7 +2294,10 @@ export class DetailLayer {
       const key = this.photoRefreshQueue.shift()!;
       this.photoRefreshQueued.delete(key);
       const wanted =
-        this.photoCells.has(key) || this.crownCells.has(key) || this.markingCells.has(key);
+        this.photoCells.has(key) ||
+        this.crownCells.has(key) ||
+        this.markingCells.has(key) ||
+        this.dataDirty.has(key);
       if (!wanted || !this.cells.has(key) || !this.data.has(key)) continue;
       if (this.building.has(key)) {
         // A build is already running for this cell: try again next frame.
@@ -2281,9 +2307,13 @@ export class DetailLayer {
       }
       budget--;
       void this.refreshCell(key).then((done) => {
+        if (done) this.dataDirty.delete(key);
         if (
           !done &&
-          (this.photoCells.has(key) || this.crownCells.has(key) || this.markingCells.has(key)) &&
+          (this.photoCells.has(key) ||
+            this.crownCells.has(key) ||
+            this.markingCells.has(key) ||
+            this.dataDirty.has(key)) &&
           this.cells.has(key) &&
           !this.photoRefreshQueued.has(key)
         ) {
@@ -2310,13 +2340,78 @@ export class DetailLayer {
     this.photoRefreshQueued.clear();
     // The crowns and the marking signs read from the photo stay; queue their
     // cells again so a refresh dropped with the hedge queue is not lost.
-    for (const key of [...this.crownCells, ...this.markingCells]) {
+    for (const key of [...this.crownCells, ...this.markingCells, ...this.dataDirty]) {
       if ((this.cells.has(key) || this.building.has(key)) && !this.photoRefreshQueued.has(key)) {
         this.photoRefreshQueued.add(key);
         this.photoRefreshQueue.push(key);
       }
     }
     this.hedgeDetailDirty = true;
+  }
+
+  /**
+   * Real heights from the LiDAR HD height model, once its tiles arrive:
+   * buildings and trees already prepared take their measured height and the
+   * cells on screen are rebuilt, a couple per frame. Returns the number of
+   * items whose height changed.
+   */
+  applyMnh(): number {
+    if (!this.mnh || !this.proj) return 0;
+    let changed = 0;
+    for (const [key, data] of this.data) {
+      let dirty = false;
+      for (const b of data.buildings) {
+        if (b.real || b.worship) continue;
+        const wall = this.lidarWall(b);
+        if (Math.abs(wall - b.height) > 0.01) {
+          b.height = wall;
+          dirty = true;
+          changed++;
+        }
+      }
+      for (const t of data.trees) {
+        if (t.hedgerow) continue;
+        const height = this.lidarTreeHeight(t.x, t.z, t.crown ? clamp(t.scale * 1.8, 1.3, 3) : 1.6);
+        if (t.height === height) continue;
+        if (height === undefined) delete t.height;
+        else t.height = height;
+        dirty = true;
+        changed++;
+      }
+      if (dirty) this.queueDataRefresh(key);
+    }
+    this.flushPhotoRefresh();
+    return changed;
+  }
+
+  /** Wall height that gives a house its LiDAR HD height, or its OSM one. */
+  private lidarWall(b: BuildingItem): number {
+    if (!this.mnh || !this.proj) return b.ownHeight;
+    const total = mnhBuildingHeight(this.mnh, this.proj, b.ring);
+    if (total === null) return b.ownHeight;
+    return wallHeightForTotal(b.ring, total, b.real?.hip === true);
+  }
+
+  /** Top of a tree crown read on the LiDAR HD height model, metres. */
+  private lidarTreeHeight(x: number, z: number, radius: number): number | undefined {
+    if (!this.mnh || !this.proj) return undefined;
+    return mnhTreeHeight(this.mnh, this.proj, x, z, radius) ?? undefined;
+  }
+
+  /** Total height of a tree at scale 1, metres (crown offset plus crown top). */
+  private treeBaseTop(t: TreeItem): number {
+    if (t.hedgerow) return 2.1 + this.hedgeTop;
+    return t.conifer ? 0.5 + 1.25 * this.coniferTop : 1.9 + 1.45 * this.leafTop;
+  }
+
+  /** Rebuild a visible cell whose data changed (LiDAR heights) over the next frames. */
+  private queueDataRefresh(key: string): void {
+    if (!this.data.has(key) || (!this.cells.has(key) && !this.building.has(key))) return;
+    this.dataDirty.add(key);
+    if (!this.photoRefreshQueued.has(key)) {
+      this.photoRefreshQueued.add(key);
+      this.photoRefreshQueue.push(key);
+    }
   }
 
   update(px: number, pz: number, dt = 0): void {
@@ -3977,7 +4072,15 @@ export class DetailLayer {
       items.forEach(({ item: t, y }, i) => {
         const rot = hash(t.x, t.z, 5) * Math.PI * 2;
         const quaternion = new THREE.Quaternion().setFromEuler(new THREE.Euler(0, rot, 0));
-        const s = t.scale;
+        let s = t.scale;
+        // Stretch in height only (ky) or take the whole measured size (s): a
+        // crown read on the photo keeps the width the photo gave it.
+        let ky = 1;
+        if (t.height !== undefined && t.height > 0) {
+          const base = this.treeBaseTop(t);
+          if (t.crown) ky = clamp(t.height / (s * base), 0.4, 4.5);
+          else s = clamp(t.height / base, 0.55, 8);
+        }
         if (t.hedgerow) {
           // A hedgerow tree: a clear trunk out of the hedge, and a crown high
           // enough that its overhang clears the rider's head over the lane.
@@ -3985,36 +4088,44 @@ export class DetailLayer {
           matrix.compose(
             new THREE.Vector3(t.x, y, t.z),
             quaternion,
-            new THREE.Vector3(thick, (2.1 * s) / 1.7, thick),
+            new THREE.Vector3(thick, (2.1 * s * ky) / 1.7, thick),
           );
           trunk.setMatrixAt(i, matrix);
           const crown = 1.0 * s;
           matrix.compose(
-            new THREE.Vector3(t.x, y + 2.1 * s, t.z),
+            new THREE.Vector3(t.x, y + 2.1 * s * ky, t.z),
             quaternion,
-            new THREE.Vector3(crown, crown, crown),
+            new THREE.Vector3(crown, crown * ky, crown),
           );
           canopy.setMatrixAt(i, matrix);
         } else if (t.conifer) {
           // A fir: a slender crown of needle skirts, a little taller than it
           // is wide. The single cone it replaces scaled to nearly 9 s: 17 m
           // for a big tree, twice the height of the houses beside it.
-          matrix.compose(new THREE.Vector3(t.x, y, t.z), quaternion, new THREE.Vector3(s, s, s));
+          matrix.compose(
+            new THREE.Vector3(t.x, y, t.z),
+            quaternion,
+            new THREE.Vector3(s, s * ky, s),
+          );
           trunk.setMatrixAt(i, matrix);
           matrix.compose(
-            new THREE.Vector3(t.x, y + 0.5 * s, t.z),
+            new THREE.Vector3(t.x, y + 0.5 * s * ky, t.z),
             quaternion,
-            new THREE.Vector3(s * 1.45, s * 1.25, s * 1.45),
+            new THREE.Vector3(s * 1.45, s * 1.25 * ky, s * 1.45),
           );
           canopy.setMatrixAt(i, matrix);
         } else {
           // A broadleaf tree: a short trunk under a dome of leaf tufts.
-          matrix.compose(new THREE.Vector3(t.x, y, t.z), quaternion, new THREE.Vector3(s, s, s));
+          matrix.compose(
+            new THREE.Vector3(t.x, y, t.z),
+            quaternion,
+            new THREE.Vector3(s, s * ky, s),
+          );
           trunk.setMatrixAt(i, matrix);
           matrix.compose(
-            new THREE.Vector3(t.x, y + 1.9 * s, t.z),
+            new THREE.Vector3(t.x, y + 1.9 * s * ky, t.z),
             quaternion,
-            new THREE.Vector3(s * 1.35, s * 1.45, s * 1.35),
+            new THREE.Vector3(s * 1.35, s * 1.45 * ky, s * 1.35),
           );
           canopy.setMatrixAt(i, matrix);
         }
