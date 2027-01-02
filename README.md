@@ -677,9 +677,9 @@ bretelle qui rejoint l'approche à un carrefour ne coupe pas cette rampe
   ce calque : le sol, les routes et le relief lointain reprennent leurs couleurs
   procédurales, les chargements en cours sont annulés et plus aucune tuile photo n'est
   demandée ; les arbres, haies et panneaux lus sur la photo s'arrêtent aussi. Ce n'est pas
-  forcément la méthode de Panoroad : leur site dit seulement « reconstruit en 3D à partir
-  de relevés laser et de photos aériennes », sans détailler ; ici le relief reste le MNT
-  public et la photo est posée dessus, avec les bâtiments et les arbres construits à part.
+  la méthode de Panoroad : leur décor s'appuie sur un maillage du terrain issu de relevés
+  LiDAR (laser) et sur des photos aériennes ; ici le relief reste le MNT public (moins
+  fin), la photo est posée dessus, avec les bâtiments et les arbres construits à part.
 - **Bocage photo : approximatif et à valider sur le terrain** : la détection lit une
   seule prise de vue (renouvelée tous les 2 à 5 ans), pose des haies de 1,8 m
   sans distinguer un roncier d'une haie taillée, peut manquer une haie basse et

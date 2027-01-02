@@ -1,8 +1,8 @@
 // Aerial photo draped on the near terrain and on the far relief: the closest
 // thing to the real scenery that a phone can draw — national orthophotos laid
-// over the real relief. Panoroad describes its maps as rebuilt from laser
-// surveys and aerial photographs, without saying how: this draped photo is our
-// own method, not a copy of theirs. Five squares are
+// over the real relief. Panoroad builds its terrain mesh from LiDAR (laser)
+// surveys and drapes aerial photos on it: this photo over the public DTM is our
+// own, lighter method, not a copy of theirs. Five squares are
 // loaded around the rider: a very sharp close-up (0.19 m per pixel, the native
 // z19 detail, for the ground at his feet and the road markings), a sharp photo
 // (384 m, 0.37 m per pixel), a near photo
