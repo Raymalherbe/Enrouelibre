@@ -14,6 +14,9 @@ import {
   PHOTO_PIXELS,
   PHOTO_SPAN,
   PHOTO_ZOOM,
+  SHARP_PIXELS,
+  SHARP_SPAN,
+  SHARP_ZOOM,
   WIDE_PIXELS,
   WIDE_SPAN,
   WIDE_ZOOM,
@@ -98,6 +101,22 @@ export function runGroundPhotoChecks(): void {
     check(frClose.includes('TILEMATRIX=19'), 'URL IGN z19 fausse');
   }
 
+  // The sharp photo between the close-up and the near one: 512 m, ~0.4 m per pixel.
+  const sharp = photoRegion(proj, 0, 0, SHARP_SPAN, SHARP_ZOOM, SHARP_PIXELS);
+  check(sharp !== null, 'aucune photo nette pour Bourg-d’Oisans');
+  if (sharp) {
+    check(sharp.span === 512 && sharp.pixels === 1280, 'taille de la photo nette fausse');
+    check(sharp.tiles.length >= 16 && sharp.tiles.length <= 49, `${sharp.tiles.length} tuiles nettes`);
+    const sMinDx = Math.min(...sharp.tiles.map((tile) => tile.dx));
+    const sMinDy = Math.min(...sharp.tiles.map((tile) => tile.dy));
+    const sMaxDx = Math.max(...sharp.tiles.map((tile) => tile.dx + tile.dw));
+    const sMaxDy = Math.max(...sharp.tiles.map((tile) => tile.dy + tile.dh));
+    check(sMinDx <= 0.01 && sMinDy <= 0.01, 'photo nette : coin haut-gauche vide');
+    check(sMaxDx >= SHARP_PIXELS - 0.01 && sMaxDy >= SHARP_PIXELS - 0.01, 'photo nette : coin bas-droite vide');
+    const frSharp = hedgeSourceTileUrl(sharp.source, sharp.tiles[0].tx, sharp.tiles[0].ty, SHARP_ZOOM);
+    check(frSharp.includes('TILEMATRIX=18'), 'URL IGN z18 fausse');
+  }
+
   // The mid photo covers the valley and inner slopes: 3.2 km, about 2 m per pixel.
   const mid = photoRegion(proj, 0, 0, MID_SPAN, MID_ZOOM, MID_PIXELS);
   check(mid !== null, 'aucune photo intermédiaire pour Bourg-d’Oisans');
@@ -137,6 +156,7 @@ export function runGroundPhotoChecks(): void {
   // within half a pixel of the Mercator tile placement on every layer.
   const layers: Array<[string, number, number, number]> = [
     ['rapprochée', CLOSE_SPAN, CLOSE_ZOOM, CLOSE_PIXELS],
+    ['nette', SHARP_SPAN, SHARP_ZOOM, SHARP_PIXELS],
     ['proche', PHOTO_SPAN, PHOTO_ZOOM, PHOTO_PIXELS],
     ['intermédiaire', MID_SPAN, MID_ZOOM, MID_PIXELS],
     ['large', WIDE_SPAN, WIDE_ZOOM, WIDE_PIXELS],
@@ -160,6 +180,6 @@ export function runGroundPhotoChecks(): void {
   }
 
   console.log(
-    'photo du terrain : OK (photo rapprochée z19, carré proche z17, photo intermédiaire z16, photo large z13, tuiles et coordonnées, repère direct au demi-pixel près, adresses des cinq services)',
+    'photo du terrain : OK (photo rapprochée z19, photo nette z18, carré proche z17, photo intermédiaire z16, photo large z13, tuiles et coordonnées, repère direct au demi-pixel près, adresses des cinq services)',
   );
 }

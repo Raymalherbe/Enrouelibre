@@ -5,6 +5,7 @@ import * as THREE from 'three';
 import { HeightField, RoadShelf } from './height';
 import { ROAD_EDGE, RoadGraph, GraphEdge, GraphNode } from './graph';
 import { bearingXZ, WorldPoint } from './geo';
+import type { GroundPhotoView } from './groundphoto';
 import { GpxElevation } from './gpxelev';
 import { resamplePolyline } from './polyline';
 
@@ -33,11 +34,43 @@ const PAVED = new Set([
   'trunk_link',
 ]);
 
+/** One photo layer draped on the blacktop: texture, world origin and span. */
+interface RoadPhotoSlot {
+  map: { value: THREE.Texture };
+  on: { value: number };
+  min: { value: THREE.Vector2 };
+  span: { value: number };
+  gain: { value: number };
+}
+
 export class RoadLayer {
   readonly group = new THREE.Group();
   private geometries: THREE.BufferGeometry[] = [];
   private material: THREE.MeshStandardMaterial;
   private meshes: THREE.Mesh[] = [];
+  /** Placeholder bound while no ground photo is loaded. */
+  private photoDummy = (() => {
+    const texture = new THREE.DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1);
+    texture.needsUpdate = true;
+    return texture;
+  })();
+  /** The same aerial photo layers as the terrain, so the lane shows the real road. */
+  private photo: { close: RoadPhotoSlot; sharp: RoadPhotoSlot; near: RoadPhotoSlot; mid: RoadPhotoSlot } = {
+    close: this.slot(0.97),
+    sharp: this.slot(0.97),
+    near: this.slot(0.95),
+    mid: this.slot(0.96),
+  };
+
+  private slot(gain: number): RoadPhotoSlot {
+    return {
+      map: { value: this.photoDummy },
+      on: { value: 0 },
+      min: { value: new THREE.Vector2(0, 0) },
+      span: { value: 1 },
+      gain: { value: gain },
+    };
+  }
 
   constructor() {
     this.group.name = 'roads';
@@ -49,6 +82,133 @@ export class RoadLayer {
       polygonOffsetFactor: -2,
       polygonOffsetUnits: -4,
     });
+    // The blacktop carries the same draped photo as the ground around it:
+    // the real surface, its markings and its edges come from the orthophoto
+    // instead of a flat grey ribbon. Where no photo is loaded the vertex
+    // coloured asphalt stays.
+    this.material.onBeforeCompile = (shader) => {
+      const layers: Array<[string, RoadPhotoSlot]> = [
+        ['Close', this.photo.close],
+        ['Sharp', this.photo.sharp],
+        ['Near', this.photo.near],
+        ['Mid', this.photo.mid],
+      ];
+      for (const [name, slot] of layers) {
+        shader.uniforms[`uRoad${name}Map`] = slot.map;
+        shader.uniforms[`uRoad${name}On`] = slot.on;
+        shader.uniforms[`uRoad${name}Min`] = slot.min;
+        shader.uniforms[`uRoad${name}Span`] = slot.span;
+        shader.uniforms[`uRoad${name}Gain`] = slot.gain;
+      }
+      shader.vertexShader = shader.vertexShader
+        .replace('#include <common>', '#include <common>\nvarying vec3 vRoadWorld;')
+        .replace(
+          '#include <begin_vertex>',
+          '#include <begin_vertex>\n  vRoadWorld = (modelMatrix * vec4(transformed, 1.0)).xyz;',
+        );
+      shader.fragmentShader = shader.fragmentShader
+        .replace(
+          '#include <common>',
+          '#include <common>\n' +
+            'uniform sampler2D uRoadCloseMap;\n' +
+            'uniform float uRoadCloseOn;\n' +
+            'uniform vec2 uRoadCloseMin;\n' +
+            'uniform float uRoadCloseSpan;\n' +
+            'uniform float uRoadCloseGain;\n' +
+            'uniform sampler2D uRoadSharpMap;\n' +
+            'uniform float uRoadSharpOn;\n' +
+            'uniform vec2 uRoadSharpMin;\n' +
+            'uniform float uRoadSharpSpan;\n' +
+            'uniform float uRoadSharpGain;\n' +
+            'uniform sampler2D uRoadNearMap;\n' +
+            'uniform float uRoadNearOn;\n' +
+            'uniform vec2 uRoadNearMin;\n' +
+            'uniform float uRoadNearSpan;\n' +
+            'uniform float uRoadNearGain;\n' +
+            'uniform sampler2D uRoadMidMap;\n' +
+            'uniform float uRoadMidOn;\n' +
+            'uniform vec2 uRoadMidMin;\n' +
+            'uniform float uRoadMidSpan;\n' +
+            'uniform float uRoadMidGain;\n' +
+            'varying vec3 vRoadWorld;',
+        )
+        .replace(
+          '#include <color_fragment>',
+          '#include <color_fragment>\n' +
+            '  if (uRoadMidOn > 0.001) {\n' +
+            '    float roadU = (vRoadWorld.x - uRoadMidMin.x) / uRoadMidSpan;\n' +
+            '    float roadV = (uRoadMidMin.y + uRoadMidSpan - vRoadWorld.z) / uRoadMidSpan;\n' +
+            '    if (roadU >= 0.0 && roadU <= 1.0 && roadV >= 0.0 && roadV <= 1.0) {\n' +
+            '      vec4 shot = texture2D(uRoadMidMap, vec2(roadU, roadV));\n' +
+            '      float cover = smoothstep(0.08, 0.55, shot.a) * uRoadMidOn;\n' +
+            '      diffuseColor.rgb = mix(diffuseColor.rgb, shot.rgb * uRoadMidGain, cover);\n' +
+            '    }\n' +
+            '  }\n' +
+            '  if (uRoadNearOn > 0.001) {\n' +
+            '    float roadU = (vRoadWorld.x - uRoadNearMin.x) / uRoadNearSpan;\n' +
+            '    float roadV = (uRoadNearMin.y + uRoadNearSpan - vRoadWorld.z) / uRoadNearSpan;\n' +
+            '    if (roadU >= 0.0 && roadU <= 1.0 && roadV >= 0.0 && roadV <= 1.0) {\n' +
+            '      vec4 shot = texture2D(uRoadNearMap, vec2(roadU, roadV));\n' +
+            '      float edge = max(abs(roadU - 0.5), abs(roadV - 0.5)) * 2.0;\n' +
+            '      float cover = smoothstep(0.08, 0.55, shot.a) * uRoadNearOn * (1.0 - smoothstep(0.82, 0.99, edge));\n' +
+            '      diffuseColor.rgb = mix(diffuseColor.rgb, shot.rgb * uRoadNearGain, cover);\n' +
+            '    }\n' +
+            '  }\n' +
+            '  if (uRoadSharpOn > 0.001) {\n' +
+            '    float roadU = (vRoadWorld.x - uRoadSharpMin.x) / uRoadSharpSpan;\n' +
+            '    float roadV = (uRoadSharpMin.y + uRoadSharpSpan - vRoadWorld.z) / uRoadSharpSpan;\n' +
+            '    if (roadU >= 0.0 && roadU <= 1.0 && roadV >= 0.0 && roadV <= 1.0) {\n' +
+            '      vec4 shot = texture2D(uRoadSharpMap, vec2(roadU, roadV));\n' +
+            '      float edge = max(abs(roadU - 0.5), abs(roadV - 0.5)) * 2.0;\n' +
+            '      float cover = smoothstep(0.08, 0.55, shot.a) * uRoadSharpOn * (1.0 - smoothstep(0.52, 0.94, edge));\n' +
+            '      diffuseColor.rgb = mix(diffuseColor.rgb, shot.rgb * uRoadSharpGain, cover);\n' +
+            '    }\n' +
+            '  }\n' +
+            '  if (uRoadCloseOn > 0.001) {\n' +
+            '    float roadU = (vRoadWorld.x - uRoadCloseMin.x) / uRoadCloseSpan;\n' +
+            '    float roadV = (uRoadCloseMin.y + uRoadCloseSpan - vRoadWorld.z) / uRoadCloseSpan;\n' +
+            '    if (roadU >= 0.0 && roadU <= 1.0 && roadV >= 0.0 && roadV <= 1.0) {\n' +
+            '      vec4 shot = texture2D(uRoadCloseMap, vec2(roadU, roadV));\n' +
+            '      float edge = max(abs(roadU - 0.5), abs(roadV - 0.5)) * 2.0;\n' +
+            '      float cover = smoothstep(0.08, 0.55, shot.a) * uRoadCloseOn * (1.0 - smoothstep(0.62, 0.96, edge));\n' +
+            '      diffuseColor.rgb = mix(diffuseColor.rgb, shot.rgb * uRoadCloseGain, cover);\n' +
+            '    }\n' +
+            '  }',
+        );
+    };
+    this.material.customProgramCacheKey = () => 'road-photo-v1';
+  }
+
+  /** Aerial photo of the ground at the rider's feet, shown on the blacktop. */
+  setClosePhoto(view: GroundPhotoView | null): void {
+    this.setPhoto(this.photo.close, view);
+  }
+
+  /** Sharp photo around the rider, shown on the blacktop. */
+  setSharpPhoto(view: GroundPhotoView | null): void {
+    this.setPhoto(this.photo.sharp, view);
+  }
+
+  /** Near photo around the rider, shown on the blacktop. */
+  setGroundPhoto(view: GroundPhotoView | null): void {
+    this.setPhoto(this.photo.near, view);
+  }
+
+  /** Mid photo of the valley, shown on the roads outside the near square. */
+  setMidPhoto(view: GroundPhotoView | null): void {
+    this.setPhoto(this.photo.mid, view);
+  }
+
+  private setPhoto(slot: RoadPhotoSlot, view: GroundPhotoView | null): void {
+    if (!view) {
+      slot.on.value = 0;
+      slot.map.value = this.photoDummy;
+      return;
+    }
+    slot.map.value = view.texture;
+    slot.on.value = 1;
+    slot.min.value.set(view.x0, view.z0);
+    slot.span.value = view.span;
   }
 
   /**
@@ -302,6 +462,7 @@ export class RoadLayer {
   destroy(): void {
     this.dispose();
     this.material.dispose();
+    this.photoDummy.dispose();
   }
 }
 

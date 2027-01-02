@@ -16,7 +16,8 @@ import {
   SignSpot,
 } from './graph';
 import { GpxElevation } from './gpxelev';
-import { CLOSE_PHOTO, GroundPhotoLoader, MID_PHOTO } from './groundphoto';
+import { CLOSE_PHOTO, GroundPhotoLoader, GroundPhotoView, MID_PHOTO, SHARP_PHOTO } from './groundphoto';
+import { detectPhotoTrees } from './treephoto';
 import { HeightField } from './height';
 import { LandCover } from './landcover';
 import { LandmarkLayer } from './landmarks';
@@ -109,6 +110,8 @@ export class Scene3D {
   private groundPhoto = new GroundPhotoLoader();
   /** Close photo at the rider's feet: the ground he looks at stays sharp. */
   private closePhoto = new GroundPhotoLoader(CLOSE_PHOTO);
+  /** Sharp photo around the rider (z18, 512 m): between the close-up and the near one. */
+  private sharpPhoto = new GroundPhotoLoader(SHARP_PHOTO);
   /** Mid-distance photo: near ground outside the sharp square and inner slopes. */
   private midPhoto = new GroundPhotoLoader(MID_PHOTO);
   private roads = new RoadLayer();
@@ -450,6 +453,7 @@ export class Scene3D {
     );
     this.groundPhoto.reset();
     this.closePhoto.reset();
+    this.sharpPhoto.reset();
     this.midPhoto.reset();
     this.distant.setMidPhoto(null);
     this.terrain.dispose();
@@ -525,6 +529,7 @@ export class Scene3D {
     // the rider's feet, the sharp one around, then the mid-distance one shared
     // with the inner massifs.
     this.refreshClosePhoto(0, 0, true);
+    this.refreshSharpPhoto(0, 0, true);
     this.refreshGroundPhoto(0, 0, true);
     this.refreshMidPhoto(0, 0, true);
   }
@@ -1049,6 +1054,7 @@ export class Scene3D {
       // quality shrinks the terrain reach, and the fixed hole let the sky show.
       this.distant.update(pose.x, pose.z, this.terrain.coverageRadius);
       this.refreshClosePhoto(pose.x, pose.z, false);
+      this.refreshSharpPhoto(pose.x, pose.z, false);
       this.refreshGroundPhoto(pose.x, pose.z, false);
       this.refreshMidPhoto(pose.x, pose.z, false);
     }
@@ -1439,7 +1445,31 @@ export class Scene3D {
     if (!world) return;
     this.closePhoto.update(world.proj, x, z, force, (view) => {
       this.terrain.setClosePhoto(view);
+      this.roads.setClosePhoto(view);
     });
+  }
+
+  /**
+   * Follow the rider with the sharp photo (z18, 512 m) between the close-up
+   * and the near photo. Each new canvas also feeds the crown scan: 3D trees
+   * stand where the photo shows trees.
+   */
+  private refreshSharpPhoto(x: number, z: number, force: boolean): void {
+    const world = this.world;
+    if (!world) return;
+    this.sharpPhoto.update(world.proj, x, z, force, (view) => {
+      this.terrain.setSharpPhoto(view);
+      this.roads.setSharpPhoto(view);
+      this.plantPhotoTrees(view);
+    });
+  }
+
+  /** Plant 3D trees on the dark green crowns of the sharp photo. */
+  private plantPhotoTrees(view: GroundPhotoView): void {
+    const image = view.texture.image as HTMLCanvasElement | null;
+    if (!image) return;
+    const trees = detectPhotoTrees(image, view.x0, view.z0, view.span);
+    this.details.setPhotoTrees(trees);
   }
 
   /** Follow the rider with the aerial photo draped on the near ground. */
@@ -1448,6 +1478,7 @@ export class Scene3D {
     if (!world) return;
     this.groundPhoto.update(world.proj, x, z, force, (view) => {
       this.terrain.setGroundPhoto(view);
+      this.roads.setGroundPhoto(view);
     });
   }
 
@@ -1458,12 +1489,14 @@ export class Scene3D {
     this.midPhoto.update(world.proj, x, z, force, (view) => {
       this.terrain.setMidPhoto(view);
       this.distant.setMidPhoto(view);
+      this.roads.setMidPhoto(view);
     });
   }
 
   private clearWorld(): void {
     this.groundPhoto.reset();
     this.closePhoto.reset();
+    this.sharpPhoto.reset();
     this.midPhoto.reset();
     this.distant.setMidPhoto(null);
     this.scene.remove(

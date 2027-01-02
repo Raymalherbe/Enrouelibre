@@ -8,6 +8,7 @@
 // ride loop keeps moving, a hundred-kilometre ride follows a rolling window of
 // tiles instead of downloading the same area again and again.
 
+import { photoHouseWays } from './extrahouses';
 import { DEG, GeoPoint } from './geo';
 import { defaultTileStorage, TileStorage } from './offline';
 import { BBox, DownloadProgress, fetchBboxWorldData, RawPoint, RawWay, WorldData } from './osm';
@@ -327,6 +328,17 @@ export function mergeTileWorlds(
 
 type TileOutcome = { ok: true; data: WorldData } | { ok: false; error: string };
 
+/**
+ * Add the houses measured on the orthophoto to the tile they stand in. Done
+ * on every hand-over, cached tiles included, so an old on-device tile gains
+ * them without being downloaded again. The cached data itself stays clean.
+ */
+function withPhotoHouses(tile: TileRef, data: WorldData): WorldData {
+  const extra = photoHouseWays(tile.bbox);
+  if (extra.length === 0) return data;
+  return { ...data, buildings: [...data.buildings, ...extra] };
+}
+
 interface CacheEntry {
   data: WorldData;
   used: number;
@@ -518,7 +530,7 @@ export class TileWorldLoader {
     const cached = this.cache.get(tile.key);
     if (cached) {
       cached.used = ++this.tick;
-      return Promise.resolve({ ok: true, data: cached.data });
+      return Promise.resolve({ ok: true, data: withPhotoHouses(tile, cached.data) });
     }
     const running = this.inflight.get(tile.key);
     if (running) return running;
@@ -534,14 +546,14 @@ export class TileWorldLoader {
           : null;
         if (stored && Array.isArray(stored.roads)) {
           this.cache.set(tile.key, { data: stored, used: ++this.tick });
-          return { ok: true, data: stored };
+          return { ok: true, data: withPhotoHouses(tile, stored) };
         }
         // A failed tile is not kept: trying again fetches only this one.
         const data = await this.fetchTile(tile.bbox, onStatus, undefined, signal);
         this.fetches++;
         this.cache.set(tile.key, { data, used: ++this.tick });
         if (this.storage) void this.storage.put(tile.key, data).catch(() => {});
-        return { ok: true, data };
+        return { ok: true, data: withPhotoHouses(tile, data) };
       } catch (error) {
         if (!signal?.aborted) this.failures++;
         return { ok: false, error: error instanceof Error ? error.message : String(error) };

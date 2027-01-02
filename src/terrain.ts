@@ -79,6 +79,14 @@ export class TerrainLayer {
     span: { value: 1 },
     gain: { value: 0.96 },
   };
+  /** Sharp photo between the near one and the close-up (z18, 512 m). */
+  private sharp = {
+    map: { value: this.photoDummy as THREE.Texture },
+    on: { value: 0 },
+    min: { value: new THREE.Vector2(0, 0) },
+    span: { value: 1 },
+    gain: { value: 0.97 },
+  };
   /** Close photo on top of the near one, around the rider's feet. */
   private close = {
     map: { value: this.photoDummy as THREE.Texture },
@@ -116,6 +124,11 @@ export class TerrainLayer {
       shader.uniforms.uMidMin = this.mid.min;
       shader.uniforms.uMidSpan = this.mid.span;
       shader.uniforms.uMidGain = this.mid.gain;
+      shader.uniforms.uSharpMap = this.sharp.map;
+      shader.uniforms.uSharpOn = this.sharp.on;
+      shader.uniforms.uSharpMin = this.sharp.min;
+      shader.uniforms.uSharpSpan = this.sharp.span;
+      shader.uniforms.uSharpGain = this.sharp.gain;
       shader.uniforms.uCloseMap = this.close.map;
       shader.uniforms.uCloseOn = this.close.on;
       shader.uniforms.uCloseMin = this.close.min;
@@ -143,6 +156,11 @@ export class TerrainLayer {
             'uniform vec2 uMidMin;\n' +
             'uniform float uMidSpan;\n' +
             'uniform float uMidGain;\n' +
+            'uniform sampler2D uSharpMap;\n' +
+            'uniform float uSharpOn;\n' +
+            'uniform vec2 uSharpMin;\n' +
+            'uniform float uSharpSpan;\n' +
+            'uniform float uSharpGain;\n' +
             'uniform sampler2D uCloseMap;\n' +
             'uniform float uCloseOn;\n' +
             'uniform vec2 uCloseMin;\n' +
@@ -188,6 +206,18 @@ export class TerrainLayer {
             '      terrainCover = max(terrainCover, nearCover);\n' +
             '    }\n' +
             '  }\n' +
+            '  if (uSharpOn > 0.001) {\n' +
+            '    float sharpU = (vTerrainWorld.x - uSharpMin.x) / uSharpSpan;\n' +
+            '    float sharpV = (uSharpMin.y + uSharpSpan - vTerrainWorld.z) / uSharpSpan;\n' +
+            '    if (sharpU >= 0.0 && sharpU <= 1.0 && sharpV >= 0.0 && sharpV <= 1.0) {\n' +
+            '      vec4 shot = texture2D(uSharpMap, vec2(sharpU, sharpV));\n' +
+            '      float sharpEdge = max(abs(sharpU - 0.5), abs(sharpV - 0.5)) * 2.0;\n' +
+            '      float sharpFade = 1.0 - smoothstep(0.52, 0.94, sharpEdge);\n' +
+            '      float sharpCover = smoothstep(0.08, 0.55, shot.a) * uSharpOn * sharpFade;\n' +
+            '      diffuseColor.rgb = mix(diffuseColor.rgb, shot.rgb * uSharpGain, sharpCover);\n' +
+            '      terrainCover = max(terrainCover, sharpCover);\n' +
+            '    }\n' +
+            '  }\n' +
             '  if (uCloseOn > 0.001) {\n' +
             '    float closeU = (vTerrainWorld.x - uCloseMin.x) / uCloseSpan;\n' +
             '    float closeV = (uCloseMin.y + uCloseSpan - vTerrainWorld.z) / uCloseSpan;\n' +
@@ -205,7 +235,7 @@ export class TerrainLayer {
             '  diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.93, 0.95, 0.99), uSnow);',
         );
     };
-    this.material.customProgramCacheKey = () => 'terrain-season-v5';
+    this.material.customProgramCacheKey = () => 'terrain-season-v6';
   }
 
   /** Aerial photo draped on the ground, or null for the procedural colours alone. */
@@ -232,6 +262,19 @@ export class TerrainLayer {
     this.mid.on.value = 1;
     this.mid.min.value.set(view.x0, view.z0);
     this.mid.span.value = view.span;
+  }
+
+  /** Sharp photo around the rider (z18), over the near one and under the close-up. */
+  setSharpPhoto(view: GroundPhotoView | null): void {
+    if (!view) {
+      this.sharp.on.value = 0;
+      this.sharp.map.value = this.photoDummy;
+      return;
+    }
+    this.sharp.map.value = view.texture;
+    this.sharp.on.value = 1;
+    this.sharp.min.value.set(view.x0, view.z0);
+    this.sharp.span.value = view.span;
   }
 
   /** Close photo at the rider's feet, over the near one, or null. */

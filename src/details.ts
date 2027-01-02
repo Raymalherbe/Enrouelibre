@@ -54,8 +54,15 @@ import { resamplePolyline } from './polyline';
 import { BuildingBox, cameraPoint, CAMERA_MARGIN, Point3 } from './occluders';
 import { waterHalfWidth } from './water';
 import { inLandmarkFootprint } from './landmarks';
+import type { PhotoTree } from './treephoto';
+import { PHOTO_HOUSE_ID } from './extrahouses';
 
 const CELL = 300;
+
+function clamp(value: number, min: number, max: number): number {
+  return value < min ? min : value > max ? max : value;
+}
+
 /** Grid step used to tell a built-up street from a bare country road, in metres. */
 const BUILT_CELL = 40;
 /**
@@ -606,6 +613,21 @@ const REAL_HOUSES = new Map<number, RealHouse>([
       site: SITE_19,
     },
   ],
+  [
+    // 22 route de Négreville, Le Poiré (Morville): the neighbours' house right
+    // next to number 19. Neither OSM nor IGN BD TOPO maps it, so its footprint
+    // was measured on the IGN orthophoto (see extrahouses.ts). Single storey,
+    // pale render, slate hipped roof. Generic colours are replaced here by the
+    // ones read on the photo.
+    PHOTO_HOUSE_ID,
+    {
+      height: 3.0,
+      wall: [0.82, 0.79, 0.7],
+      roof: [0.31, 0.34, 0.39],
+      garages: 0,
+      shutters: false,
+    },
+  ],
 ]);
 
 interface TreeItem {
@@ -615,6 +637,8 @@ interface TreeItem {
   conifer: boolean;
   /** Planted by the photo hedge layer, removed with it. */
   photo?: boolean;
+  /** A 3D tree read from the aerial photo (crown scan); replaced on each scan. */
+  crown?: boolean;
   /** A hedgerow tree: a clear trunk and a crown lifted above the lane. */
   hedgerow?: boolean;
 }
@@ -1050,6 +1074,8 @@ export class DetailLayer {
   private proj: LocalProjection | null = null;
   /** Cells that received at least one hedge read from the orthophoto. */
   private photoCells = new Set<string>();
+  /** Cells holding 3D trees read from the orthophoto (crown scan). */
+  private crownCells = new Set<string>();
   /** Raised site of a house checked on the spot: its real footprint and lift. */
   private site: BuiltSite | null = null;
 
@@ -1317,6 +1343,7 @@ export class DetailLayer {
       this.cancelHedgeBuild();
       this.clearHedgeDetail();
       this.photoCells.clear();
+      this.crownCells.clear();
       this.seenStreetWays.clear();
       this.streetNamePlaced.clear();
     }
@@ -1898,6 +1925,9 @@ export class DetailLayer {
       const base = barrierStyleOf(way.tags);
       if (!base) continue;
       if (way.coords.length < 2) continue;
+      // A mapped tree row is a line of real trees, not a clipped hedge: the
+      // low hedge stays at its foot, with a 3D tree every few metres.
+      const treeRow = way.tags.natural === 'tree_row';
       const raw = way.coords.map((c) => proj.toWorld(c.lon, c.lat));
       // Hedgerows are not all one size: a young low hedge runs into an old
       // two-metre bramble. A surveyed height tag wins; the photo layer's 1.8 m
@@ -1936,7 +1966,7 @@ export class DetailLayer {
               if (photo) item.photo = true;
               data.barriers.push(item);
               touched.add(key);
-              this.plantHedgeTrees(chunk, photo, touched, roads);
+              this.plantHedgeTrees(chunk, photo, touched, roads, treeRow);
             }
           }
           start = i;
@@ -1958,17 +1988,21 @@ export class DetailLayer {
     photo: boolean,
     touched: Set<string>,
     roads: ReturnType<typeof buildRoadIndex>,
+    treeRow = false,
   ): void {
     if (chunk.length < 2) return;
+    const spacing = treeRow ? 8 : 60;
+    const chance = treeRow ? 0.88 : 0.62;
     let run = 0;
     for (let i = 1; i < chunk.length; i++) {
       const a = chunk[i - 1];
       const b = chunk[i];
       run += Math.hypot(b.x - a.x, b.z - a.z);
-      if (run < 60) continue;
+      if (run < spacing) continue;
       run = 0;
-      // Not every stretch grows one: a hedge is mostly shrubs.
-      if (hash(b.x, b.z, 61) > 0.62) continue;
+      // Not every stretch grows one: a hedge is mostly shrubs; a tree row is
+      // a line of trees with an occasional gap.
+      if (hash(b.x, b.z, 61) > chance) continue;
       // Stand the trunk on the field side of the hedge, never in the lane.
       let x = b.x;
       let z = b.z;
@@ -2016,13 +2050,153 @@ export class DetailLayer {
     return touched.size;
   }
 
+  /**
+   * Plant 3D trees where the aerial photo shows crowns, replacing the ones of
+   * the previous scan. Trees from OSM, from the forests and from the hedges
+   * stay: a crown is skipped when a real tree already stands there, when the
+   * trunk would stand in the lane, or above the tree line.
+   */
+  setPhotoTrees(trees: PhotoTree[]): number {
+    const touched = new Set<string>();
+    const queue = (key: string): void => {
+      if (!this.data.has(key)) return;
+      touched.add(key);
+      if ((this.cells.has(key) || this.building.has(key)) && !this.photoRefreshQueued.has(key)) {
+        this.photoRefreshQueued.add(key);
+        this.photoRefreshQueue.push(key);
+      }
+    };
+    // Remove the crowns of the previous scan, in place.
+    for (const key of this.crownCells) {
+      const data = this.data.get(key);
+      if (!data) continue;
+      const before = data.trees.length;
+      data.trees = data.trees.filter((item) => !item.crown);
+      if (data.trees.length !== before) queue(key);
+    }
+    this.crownCells.clear();
+    if (trees.length === 0) {
+      this.flushPhotoRefresh();
+      return touched.size;
+    }
+
+    // A grid of the real trees already standing, so a crown read on a mapped
+    // wood or on a mapped tree is not doubled.
+    const cellOf = (x: number, z: number): string => `${Math.floor(x / CELL)},${Math.floor(z / CELL)}`;
+    const GRID = 5;
+    const standing = new Map<string, Array<{ x: number; z: number }>>();
+    let minX = Infinity;
+    let maxX = -Infinity;
+    let minZ = Infinity;
+    let maxZ = -Infinity;
+    for (const t of trees) {
+      if (t.x < minX) minX = t.x;
+      if (t.x > maxX) maxX = t.x;
+      if (t.z < minZ) minZ = t.z;
+      if (t.z > maxZ) maxZ = t.z;
+    }
+    const addStanding = (x: number, z: number): void => {
+      const gk = `${Math.floor(x / GRID)},${Math.floor(z / GRID)}`;
+      const list = standing.get(gk);
+      if (list) list.push({ x, z });
+      else standing.set(gk, [{ x, z }]);
+    };
+    // Buildings of the scanned square: no trunk inside a wall.
+    const walls: Array<[number, number, number, number]> = [];
+    for (const data of this.data.values()) {
+      for (const t of data.trees) {
+        if (t.crown) continue;
+        if (t.x >= minX - 4 && t.x <= maxX + 4 && t.z >= minZ - 4 && t.z <= maxZ + 4) {
+          addStanding(t.x, t.z);
+        }
+      }
+      for (const b of data.buildings) {
+        let bx0 = Infinity;
+        let bx1 = -Infinity;
+        let bz0 = Infinity;
+        let bz1 = -Infinity;
+        for (const p of b.ring) {
+          if (p.x < bx0) bx0 = p.x;
+          if (p.x > bx1) bx1 = p.x;
+          if (p.z < bz0) bz0 = p.z;
+          if (p.z > bz1) bz1 = p.z;
+        }
+        if (bx1 < minX - 2 || bx0 > maxX + 2 || bz1 < minZ - 2 || bz0 > maxZ + 2) continue;
+        walls.push([bx0 - 1.2, bz0 - 1.2, bx1 + 1.2, bz1 + 1.2]);
+      }
+    }
+    const nearStanding = (x: number, z: number): boolean => {
+      const gx = Math.floor(x / GRID);
+      const gz = Math.floor(z / GRID);
+      for (let dz = -1; dz <= 1; dz++) {
+        for (let dx = -1; dx <= 1; dx++) {
+          const list = standing.get(`${gx + dx},${gz + dz}`);
+          if (!list) continue;
+          for (const t of list) {
+            if (Math.hypot(t.x - x, t.z - z) < 2.4) return true;
+          }
+        }
+      }
+      return false;
+    };
+    const roads = this.roadIndex;
+    let planted = 0;
+    for (const t of trees) {
+      let x = t.x;
+      let z = t.z;
+      const ground = this.hf.rawGroundAt(x, z);
+      if (ground !== null && ground > TREE_LINE) continue;
+      if (roads) {
+        const road = roads.nearest(x, z);
+        if (road) {
+          // A crown overhanging the lane is fine, a trunk in it is not: push
+          // the trunk to the field side of the hedge, like a mapped tree.
+          if (road.dist < road.half + 2.2) {
+            if (road.dist < 0.2) continue;
+            const dx = x - road.x;
+            const dz = z - road.z;
+            const len = Math.hypot(dx, dz) || 1;
+            const push = road.half + 2.2 - road.dist;
+            x += (dx / len) * push;
+            z += (dz / len) * push;
+          }
+        }
+      }
+      let inWall = false;
+      for (const [ax, az, bx, bz] of walls) {
+        if (x >= ax && x <= bx && z >= az && z <= bz) {
+          inWall = true;
+          break;
+        }
+      }
+      if (inWall) continue;
+      if (nearStanding(x, z)) continue;
+      const seed = hash(x, z, 43);
+      const scale = clamp(t.radius / 2.1 + 0.15, 0.7, 1.9);
+      this.cellData(cellOf(x, z)).trees.push({
+        x,
+        z,
+        scale,
+        conifer: seed > 0.74,
+        crown: true,
+      });
+      addStanding(x, z);
+      this.crownCells.add(cellOf(x, z));
+      queue(cellOf(x, z));
+      planted++;
+    }
+    this.flushPhotoRefresh();
+    return planted;
+  }
+
   /** Rebuild cells touched by the photo scan, at most two per frame. */
   private flushPhotoRefresh(): void {
     let budget = 2;
     while (budget > 0 && this.photoRefreshQueue.length > 0) {
       const key = this.photoRefreshQueue.shift()!;
       this.photoRefreshQueued.delete(key);
-      if (!this.photoCells.has(key) || !this.cells.has(key)) continue;
+      const wanted = this.photoCells.has(key) || this.crownCells.has(key);
+      if (!wanted || !this.cells.has(key) || !this.data.has(key)) continue;
       if (this.building.has(key)) {
         // A build is already running for this cell: try again next frame.
         this.photoRefreshQueue.push(key);
@@ -2033,7 +2207,7 @@ export class DetailLayer {
       void this.refreshCell(key).then((done) => {
         if (
           !done &&
-          this.photoCells.has(key) &&
+          (this.photoCells.has(key) || this.crownCells.has(key)) &&
           this.cells.has(key) &&
           !this.photoRefreshQueued.has(key)
         ) {
@@ -2058,6 +2232,14 @@ export class DetailLayer {
     this.photoCells.clear();
     this.photoRefreshQueue.length = 0;
     this.photoRefreshQueued.clear();
+    // The crowns read from the photo stay; queue their cells again so a
+    // refresh dropped with the hedge queue is not lost.
+    for (const key of this.crownCells) {
+      if ((this.cells.has(key) || this.building.has(key)) && !this.photoRefreshQueued.has(key)) {
+        this.photoRefreshQueued.add(key);
+        this.photoRefreshQueue.push(key);
+      }
+    }
     this.hedgeDetailDirty = true;
   }
 
@@ -3838,6 +4020,7 @@ export class DetailLayer {
     this.pending.length = 0;
     this.queued.clear();
     this.photoCells.clear();
+    this.crownCells.clear();
     this.boxesByCell.clear();
     this.boxCache = null;
   }
@@ -3862,6 +4045,7 @@ export class DetailLayer {
       this.boxesByCell.delete(key);
       this.photoCells.delete(key);
       this.photoRefreshQueued.delete(key);
+      this.crownCells.delete(key);
       dropped++;
     }
     if (dropped === 0) return 0;

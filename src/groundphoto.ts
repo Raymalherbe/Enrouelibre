@@ -1,10 +1,10 @@
 // Aerial photo draped on the near terrain and on the far relief: the closest
 // thing to the real scenery that a phone can draw, and the same idea as
-// Panoroad — national orthophotos laid over the real relief. Four squares are
+// Panoroad — national orthophotos laid over the real relief. Five squares are
 // loaded around the rider: a very sharp close-up (0.25 m per pixel, for the
-// ground at his feet), a sharp near photo (1 km, 0.8 m per pixel), a mid photo
-// of the valley (3.2 km, 2 m per pixel) and a wide one for the far massifs
-// (11.2 km). The shader fades each square into the next, so the change of
+// ground at his feet), a sharp photo (512 m, 0.4 m per pixel), a near photo
+// (1 km, 0.8 m per pixel), a mid photo of the valley (3.2 km, 2 m per pixel)
+// and a wide one for the far massifs (11.2 km). The shader fades each square into the next, so the change of
 // resolution is a soft ring instead of a visible square edge. Each falls back
 // to the procedural colours where no service covers the country or a tile is
 // missing.
@@ -29,6 +29,14 @@ export const CLOSE_SPAN = 256;
 export const CLOSE_PIXELS = 1024;
 /** Travel before the close square is rebuilt around the rider, in metres. */
 export const CLOSE_RELOAD = 110;
+/** Web-Mercator zoom of the sharp photo around the rider: about 0.4 m per pixel. */
+export const SHARP_ZOOM = 18;
+/** Side of the sharp square around the rider, in metres. */
+export const SHARP_SPAN = 512;
+/** Sharp texture resolution: 1280² keeps the z18 detail (~0.4 m per pixel). */
+export const SHARP_PIXELS = 1280;
+/** Travel before the sharp square is rebuilt around the rider, in metres. */
+export const SHARP_RELOAD = 180;
 /** Web-Mercator zoom of the near photo: about 0.8 m per pixel at 45°. */
 export const PHOTO_ZOOM = 17;
 /** Side of the sharp square covered around the rider, in metres. */
@@ -87,14 +95,24 @@ export const CLOSE_PHOTO: GroundPhotoOptions = {
   anisotropy: 16,
 };
 
-/** The sharp photo around the rider. */
+/** The sharp photo around the rider, between the close-up and the near one. */
+export const SHARP_PHOTO: GroundPhotoOptions = {
+  zoom: SHARP_ZOOM,
+  span: SHARP_SPAN,
+  pixels: SHARP_PIXELS,
+  reload: SHARP_RELOAD,
+  concurrency: 6,
+  anisotropy: 16,
+};
+
+/** The near photo around the rider. */
 export const NEAR_PHOTO: GroundPhotoOptions = {
   zoom: PHOTO_ZOOM,
   span: PHOTO_SPAN,
   pixels: PHOTO_PIXELS,
   reload: PHOTO_RELOAD,
   concurrency: 6,
-  anisotropy: 8,
+  anisotropy: 16,
 };
 
 /** The mid photo: two metres per pixel, shared by the near ground and the inner massifs. */
@@ -104,7 +122,7 @@ export const MID_PHOTO: GroundPhotoOptions = {
   pixels: MID_PIXELS,
   reload: 520,
   concurrency: 6,
-  anisotropy: 4,
+  anisotropy: 8,
 };
 
 /** The wide photo for the far massifs on the skyline. */

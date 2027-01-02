@@ -411,9 +411,11 @@ la balade ou quand la page passe en arrière-plan.
 - **Relief réel** : tuiles DEM Terrarium (AWS Open Data), zoom 15 (~3–5 m/pixel),
   interpolation bilinéaire. Pente calculée en temps réel le long du cap.
 - **Photo aérienne sur le décor, façon Panoroad** (activée d'office, sans réglage) :
-  la photo aérienne ouverte du pays est drapée sur le relief en quatre couches
+  la photo aérienne ouverte du pays est drapée sur le relief en cinq couches
   alignées sur les coordonnées réelles — **z19** juste devant le cycliste (carré de
-  256 m, ~0,25 m/pixel, texture 1024 px, rechargé tous les 110 m), **z17** autour de
+  256 m, ~0,25 m/pixel, texture 1024 px, rechargé tous les 110 m), **z18** autour de
+  lui (512 m, ~0,4 m/pixel, texture 1280 px, rechargé tous les 180 m) pour un sol
+  plus net entre le premier plan et la photo proche, **z17** autour de
   lui (1 km, ~0,8 m/pixel, texture 1280 px, rechargé tous les 330 m), **z16** pour la
   vallée et les premières pentes (3,2 km, ~2 m/pixel, texture 1536 px, rechargé tous
   les 520 m) et **z13** pour les massifs du fond (11,2 km, ~11 m/pixel, autour du
@@ -423,12 +425,21 @@ la balade ou quand la page passe en arrière-plan.
   Mercator par pixel : ce calcul perdait ses décimales sur les GPU de téléphone (et
   en rendu logiciel) et faisait disparaître la photo rapprochée ou glisser les
   couches de dizaines de mètres ; l'écart avec la pose Mercator des tuiles reste
-  sous le demi-pixel. Le filtrage anisotrope (16× au plus près, 8× autour, 4×
-  ailleurs) garde le sol lisible vu de biais. Ce sont les mêmes services que le bocage photo :
+  sous le demi-pixel. Le filtrage anisotrope (16× au plus près et en z18, 8× en z17,
+  4× en z16) garde le sol lisible vu de biais. Ce sont les mêmes services que le bocage photo :
   IGN BD ORTHO en France, swisstopo en Suisse, PDOK aux Pays-Bas, PNOA en Espagne,
-  basemap.at en Autriche, sans clé et avec CORS ouvert ; tous servent z16, z17 et z19.
+  basemap.at en Autriche, sans clé et avec CORS ouvert ; tous servent z16, z17, z18 et z19.
   Les tuiles manquantes restent transparentes et laissent voir les couleurs
   procédurales ; une photo chargée reste affichée jusqu'à ce que la suivante soit prête.
+  **La chaussée porte la même photo** : les rubans de route échantillonnent les cinq
+  couches aux mêmes coordonnées monde, avec les mêmes bords fondus et les mêmes gains
+  que le terrain ; sans photo, ils gardent leur couleur d'asphalte.
+  **Les arbres de la photo deviennent des arbres 3D** : à chaque nouveau calque z18,
+  un détecteur de couronnes lit la photo (vert sombre, texture de feuillage, grille
+  de 1 m) et plante un arbre à chaque couronne ronde, une file d'arbres tous les 12 m
+  le long des rubans allongés (haies, lisières) et un semis dans les bosquets. Les
+  prés sombres et lisses, l'eau et les bâtiments sont écartés, ainsi que les arbres
+  déjà posés par OSM ; les couronnes d'un relevé précédent sont remplacées au suivant.
   Crédits obligatoires : © IGN BD ORTHO®, © swisstopo, © Beeldmateriaal Nederland /
   PDOK, © IGN España PNOA, © basemap.at.
 - **Ciel et brume** : dégradé, **halo et disque du soleil** à sa vraie position
@@ -440,12 +451,18 @@ la balade ou quand la page passe en arrière-plan.
   `building:levels`, sinon estimée), fenêtres procédurales par shader, portes,
   toits à deux pans sur les emprises à 4 sommets, zones d'eau, rivières, arbres
   (`natural=tree`) + forêts semées de façon déterministe. Couleurs du terrain selon
-  `landuse`/`natural`, la pente et l'altitude.
+  `landuse`/`natural`, la pente et l'altitude. **Maison mesurée sur la photo** : le
+  n° 22 route de Négreville, Le Poiré (Morville), absent d'OSM et de BD TOPO, est
+  ajouté à la tuile de la carte avec son empreinte mesurée sur l'orthophoto IGN
+  (`source:geometry=photo aérienne IGN`) et les couleurs relevées sur la photo, si
+  bien qu'il suit le même rendu que les autres maisons.
 - **Murets, haies et clôtures** (`barrier=*`, `natural=tree_row`) : les voies `wall`,
   `retaining_wall`, `hedge`, `fence`, `guard_rail`… sont extrudées en volume le long du
   terrain (base enterrée, hauteur du tag `height` ou du type). Les alignements d'arbres
   (`natural=tree_row`), qui portent l'essentiel des haies de bord de route, sont rendus
-  en haie basse (1,15 m) : le bocage apparaît donc beaucoup plus souvent. Chaque
+  en haie basse (1,15 m) : le bocage apparaît donc beaucoup plus souvent. Un
+  alignement d'arbres reçoit aussi de vrais arbres 3D le long de la haie, un tous
+  les 8 m environ. Chaque
   tronçon est repoussé hors de la chaussée à partir de la largeur réelle de la route :
   un mur tracé sur l'axe ne traverse jamais la voie du cycliste. Les portails et
   barrières ponctuelles (`gate`, `bollard`…) sont rendus en mobilier (voir plus bas),
