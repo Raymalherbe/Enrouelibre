@@ -75,6 +75,8 @@ export class DistantRelief {
   private elev = new ElevationService(FAR_ZOOM);
   /** Wide aerial photo of the whole massif on the skyline. */
   private farPhoto = new GroundPhotoLoader(WIDE_PHOTO);
+  /** Vue satellite : la photo du relief lointain suit le même interrupteur que le sol. */
+  private photoEnabled = true;
   /** Placeholder bound while no photo is loaded. */
   private photoDummy = (() => {
     const texture = new THREE.DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1);
@@ -286,11 +288,27 @@ export class DistantRelief {
   }
 
   /**
+   * Vue satellite : la photo lointaine est coupée avec les autres, ou relancée
+   * autour du centre du maillage quand on la rallume.
+   */
+  setPhotoVisible(on: boolean, proj: LocalProjection | null = null): void {
+    this.photoEnabled = on;
+    if (on) {
+      if (proj && this.mesh) this.loadFarPhoto(proj, this.targetX, this.targetZ, this.buildId);
+      return;
+    }
+    this.farPhoto.reset();
+    this.shot.on.value = 0;
+    this.shot.map.value = this.photoDummy;
+  }
+
+  /**
    * Fetch the wide photo around a mesh centre. Photo coordinates are absolute
    * world coordinates, so a photo is always aligned with the ground whatever
    * mesh is on screen: it is kept until the new one is ready.
    */
   private loadFarPhoto(proj: LocalProjection, x: number, z: number, id: number): void {
+    if (!this.photoEnabled) return;
     this.farPhoto.update(proj, x, z, true, (view) => {
       if (id === this.buildId) this.setFarPhoto(view);
     });

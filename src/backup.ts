@@ -36,6 +36,7 @@ export interface BackupEnvironment {
 export interface BackupSettings {
   quality?: string;
   shadows?: boolean;
+  satellite?: boolean;
   bocage?: boolean;
   fps?: boolean;
   autoQuality?: boolean;
@@ -74,7 +75,16 @@ function readSettings(raw: unknown): BackupSettings {
   if (!isObject(raw)) throw new Error('réglages illisibles dans le fichier');
   const settings: BackupSettings = {};
   if (typeof raw.quality === 'string') settings.quality = raw.quality;
-  for (const key of ['shadows', 'bocage', 'fps', 'autoQuality', 'voice', 'erg', 'gpxOff'] as const) {
+  for (const key of [
+    'shadows',
+    'satellite',
+    'bocage',
+    'fps',
+    'autoQuality',
+    'voice',
+    'erg',
+    'gpxOff',
+  ] as const) {
     const value = raw[key];
     if (typeof value === 'boolean') settings[key] = value;
   }

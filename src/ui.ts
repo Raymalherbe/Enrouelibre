@@ -152,6 +152,7 @@ interface SettingsPanel {
   shadows: HTMLInputElement;
   fps: HTMLInputElement;
   autoQuality: HTMLInputElement;
+  satellite: HTMLInputElement;
   bocage: HTMLInputElement;
   voice: HTMLInputElement;
   sensors: Record<SensorKind, { state: HTMLElement; button: HTMLButtonElement }>;
@@ -207,6 +208,15 @@ const SETTINGS_TEMPLATE = `
   <p class="hint">
     Quand les images ralentissent, le jeu baisse seul les ombres, la résolution et la
     distance d'affichage. Choisir une qualité ou décocher cette case remet le réglage choisi.
+  </p>
+  <label class="chk">
+    <input data-set="satellite" type="checkbox" checked /> Vue satellite — photo aérienne sur
+    le sol, les routes et le relief
+  </label>
+  <p class="hint">
+    Décochée, la photo aérienne n'habille plus le décor : le sol, les routes et le relief
+    lointain reprennent leurs couleurs d'origine et aucune photo n'est téléchargée. Les
+    arbres, haies et panneaux lus sur la photo s'arrêtent aussi.
   </p>
   <label class="chk">
     <input data-set="bocage" type="checkbox" /> Bocage photo — haies et limites de parcelles
@@ -351,6 +361,8 @@ export interface UiHandlers {
   onShadows(on: boolean): void;
   onFps(on: boolean): void;
   onAutoQuality(on: boolean): void;
+  /** Vue satellite : photo aérienne sur le décor, ou couleurs procédurales seules. */
+  onSatellite(on: boolean): void;
   onBocage(on: boolean): void;
   onExportGpx(): void;
   onRouteFile(file: File): void;
@@ -2061,6 +2073,7 @@ export class Ui {
       shadows: field<HTMLInputElement>('shadows'),
       fps: field<HTMLInputElement>('fps'),
       autoQuality: field<HTMLInputElement>('autoQuality'),
+      satellite: field<HTMLInputElement>('satellite'),
       bocage: field<HTMLInputElement>('bocage'),
       voice: field<HTMLInputElement>('voice'),
       sensors: {
@@ -2125,6 +2138,7 @@ export class Ui {
     panel.autoQuality.addEventListener('change', () =>
       this.handlers.onAutoQuality(panel.autoQuality.checked),
     );
+    panel.satellite.addEventListener('change', () => this.handlers.onSatellite(panel.satellite.checked));
     panel.bocage.addEventListener('change', () => this.handlers.onBocage(panel.bocage.checked));
     panel.voice.addEventListener('change', () => this.handlers.onVoice(panel.voice.checked));
     for (const kind of ['trainer', 'hr', 'cadence'] as const) {
@@ -2196,6 +2210,11 @@ export class Ui {
     if (this.stFps.textContent !== text) this.stFps.textContent = text;
     const note = autoLevel > 0 ? 'qualité auto' : '';
     if (this.stFpsNote.textContent !== note) this.stFpsNote.textContent = note;
+  }
+
+  /** Reflect the aerial photo switch on the decor. */
+  setSatellite(on: boolean): void {
+    for (const panel of this.settingsPanels) panel.satellite.checked = on;
   }
 
   /** Reflect the photo-hedge layer switch and its status line. */

@@ -115,6 +115,11 @@ export class Scene3D {
   private sharpPhoto = new GroundPhotoLoader(SHARP_PHOTO);
   /** Mid-distance photo: near ground outside the sharp square and inner slopes. */
   private midPhoto = new GroundPhotoLoader(MID_PHOTO);
+  /** Vue satellite : la photo aérienne posée sur le sol, les routes et le relief lointain. */
+  private photoOn = true;
+  /** Rider position of the last frame: where the photos load again when turned back on. */
+  private photoX = 0;
+  private photoZ = 0;
   private roads = new RoadLayer();
   private bridges = new BridgeLayer();
   private tunnels = new TunnelLayer();
@@ -1048,6 +1053,8 @@ export class Scene3D {
     );
 
     if (this.world) {
+      this.photoX = pose.x;
+      this.photoZ = pose.z;
       this.terrain.update(pose.x, pose.z);
       this.details.update(pose.x, pose.z, dt);
       this.sea.update(dt);
@@ -1441,11 +1448,48 @@ export class Scene3D {
   }
 
   /**
+   * Vue satellite : montre ou coupe la photo aérienne posée sur le décor.
+   * Coupée, le sol, les routes et le relief lointain reprennent leurs couleurs
+   * procédurales, les chargements en cours sont annulés et plus aucune tuile
+   * photo n'est demandée tant qu'elle n'est pas rallumée.
+   */
+  setPhotoVisible(on: boolean): void {
+    if (on === this.photoOn) return;
+    this.photoOn = on;
+    if (on) {
+      this.distant.setPhotoVisible(true, this.world?.proj ?? null);
+      if (this.world) {
+        this.refreshClosePhoto(this.photoX, this.photoZ, true);
+        this.refreshSharpPhoto(this.photoX, this.photoZ, true);
+        this.refreshGroundPhoto(this.photoX, this.photoZ, true);
+        this.refreshMidPhoto(this.photoX, this.photoZ, true);
+      }
+      return;
+    }
+    this.groundPhoto.reset();
+    this.closePhoto.reset();
+    this.sharpPhoto.reset();
+    this.midPhoto.reset();
+    this.distant.setPhotoVisible(false);
+    if (!this.world) return;
+    this.terrain.setGroundPhoto(null);
+    this.terrain.setClosePhoto(null);
+    this.terrain.setSharpPhoto(null);
+    this.terrain.setMidPhoto(null);
+    this.roads.setGroundPhoto(null);
+    this.roads.setClosePhoto(null);
+    this.roads.setSharpPhoto(null);
+    this.roads.setMidPhoto(null);
+    this.distant.setMidPhoto(null);
+  }
+
+  /**
    * Follow the rider with the close photo draped on the ground at his feet.
    * Each new canvas also feeds the road-marking scan: the priority signs of
    * the junctions come from the STOP and give-way lines painted on the road.
    */
   private refreshClosePhoto(x: number, z: number, force: boolean): void {
+    if (!this.photoOn) return;
     const world = this.world;
     if (!world) return;
     this.closePhoto.update(world.proj, x, z, force, (view) => {
@@ -1489,6 +1533,7 @@ export class Scene3D {
    * stand where the photo shows trees.
    */
   private refreshSharpPhoto(x: number, z: number, force: boolean): void {
+    if (!this.photoOn) return;
     const world = this.world;
     if (!world) return;
     this.sharpPhoto.update(world.proj, x, z, force, (view) => {
@@ -1508,6 +1553,7 @@ export class Scene3D {
 
   /** Follow the rider with the aerial photo draped on the near ground. */
   private refreshGroundPhoto(x: number, z: number, force: boolean): void {
+    if (!this.photoOn) return;
     const world = this.world;
     if (!world) return;
     this.groundPhoto.update(world.proj, x, z, force, (view) => {
@@ -1518,6 +1564,7 @@ export class Scene3D {
 
   /** Follow the rider with the mid photo shared by the ground and the massifs. */
   private refreshMidPhoto(x: number, z: number, force: boolean): void {
+    if (!this.photoOn) return;
     const world = this.world;
     if (!world) return;
     this.midPhoto.update(world.proj, x, z, force, (view) => {

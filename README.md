@@ -412,7 +412,8 @@ la balade ou quand la page passe en arrière-plan.
   nœuds OSM partagés. Les routes sont des polylignes courbes, drapées sur le MNT.
 - **Relief réel** : tuiles DEM Terrarium (AWS Open Data), zoom 15 (~3–5 m/pixel),
   interpolation bilinéaire. Pente calculée en temps réel le long du cap.
-- **Photo aérienne sur le décor, façon Panoroad** (activée d'office, sans réglage) :
+- **Vue satellite — photo aérienne sur le décor** (case « Vue satellite » dans ⚙,
+  **activée par défaut**, choix gardé sur l'appareil pour la session suivante) :
   la photo aérienne ouverte du pays est drapée sur le relief en cinq couches
   alignées sur les coordonnées réelles — **z19** juste devant le cycliste (carré de
   192 m, ~0,19 m/pixel, toute la finesse native z19, texture 1024 px, rechargé tous
@@ -672,8 +673,13 @@ bretelle qui rejoint l'approche à un carrefour ne coupe pas cette rampe
   chaque rechargement (110 m pour le proche, 200 m pour le z18, 330 m pour le
   suivant, 520 m pour l'intermédiaire, ~1,9 km pour le fond ; le cache HTTP du
   navigateur garde 21 jours les tuiles déjà lues), et environ 38 Mo de textures GPU
-  (1024² ×3 + 1280² + 1536² avec mipmaps). Ce n'est pas la photogrammétrie LiDAR de Panoroad (maillages
-  et textures relevés au laser) : le relief reste le MNT public.
+  (1024² ×3 + 1280² + 1536² avec mipmaps). Décochée, la case « Vue satellite » coupe
+  ce calque : le sol, les routes et le relief lointain reprennent leurs couleurs
+  procédurales, les chargements en cours sont annulés et plus aucune tuile photo n'est
+  demandée ; les arbres, haies et panneaux lus sur la photo s'arrêtent aussi. Ce n'est pas
+  forcément la méthode de Panoroad : leur site dit seulement « reconstruit en 3D à partir
+  de relevés laser et de photos aériennes », sans détailler ; ici le relief reste le MNT
+  public et la photo est posée dessus, avec les bâtiments et les arbres construits à part.
 - **Bocage photo : approximatif et à valider sur le terrain** : la détection lit une
   seule prise de vue (renouvelée tous les 2 à 5 ans), pose des haies de 1,8 m
   sans distinguer un roncier d'une haie taillée, peut manquer une haie basse et

@@ -193,10 +193,11 @@ let colsToken = 0;
 
 const SETTINGS_STORAGE = 'enrouelibre.settings';
 
-/** Quality, shadows and bocage chosen by the rider, kept for the next session. */
+/** Quality, shadows, satellite view and bocage chosen by the rider, kept for the next session. */
 interface SavedSettings {
   quality?: QualityPreset['id'];
   shadows?: boolean;
+  satellite?: boolean;
   bocage?: boolean;
 }
 
@@ -211,6 +212,7 @@ function readSavedSettings(): SavedSettings {
           ? saved.quality
           : undefined,
       shadows: typeof saved.shadows === 'boolean' ? saved.shadows : undefined,
+      satellite: typeof saved.satellite === 'boolean' ? saved.satellite : undefined,
       bocage: typeof saved.bocage === 'boolean' ? saved.bocage : undefined,
     };
   } catch {
@@ -225,6 +227,7 @@ function saveSettings(): void {
       JSON.stringify({
         quality: quality.id,
         shadows: shadowsWanted,
+        satellite: satelliteOn,
         bocage: bocageEnabled,
       }),
     );
@@ -550,6 +553,8 @@ const START_TIMEOUT_MS = 180_000;
 /** The ride is written to the phone every 15 s, and again at once when the tab hides. */
 const RIDE_SAVE_INTERVAL_MS = 15_000;
 
+// Vue satellite (photo aérienne sur le décor) : activée d'office, débrayable.
+let satelliteOn = savedSettings.satellite !== false;
 // Bocage read from aerial photos: opt-in, off by default, kept once chosen.
 let bocageEnabled = savedSettings.bocage === true;
 let bocageBusy = false;
@@ -687,11 +692,37 @@ function setupInstall(): void {
   if (phone) reveal();
 }
 
+/** Une nouvelle version a pris la main : on recharge dès qu'aucune balade n'est en cours. */
+let updatePending = false;
+
+function applyPendingUpdate(): void {
+  if (!updatePending) return;
+  updatePending = false;
+  window.location.reload();
+}
+
 /** Keep the app shell on the device so the app opens without network. */
 function registerOfflineShell(): void {
   if (!import.meta.env.PROD || !('serviceWorker' in navigator)) return;
   const base = import.meta.env.BASE_URL;
-  void navigator.serviceWorker.register(`${base}sw.js`, { scope: base }).catch(() => {
+  const container = navigator.serviceWorker;
+  const wasControlled = !!container.controller;
+  let reloaded = false;
+  // A new version takes control as soon as it is installed (the worker calls
+  // skipWaiting and clients.claim). Without a reload the open page would keep
+  // running the old bundle: reload at once on the start screen, or as soon as
+  // the ride is left.
+  container.addEventListener('controllerchange', () => {
+    if (!wasControlled || reloaded) return;
+    if (started) {
+      updatePending = true;
+      ui.toast('Nouvelle version prête : elle s’installe en quittant la balade', 3000);
+      return;
+    }
+    reloaded = true;
+    window.location.reload();
+  });
+  void container.register(`${base}sw.js`, { scope: base }).catch(() => {
     /* service worker refusé (navigation privée) : l'app marche sans */
   });
 }
@@ -716,6 +747,8 @@ function initScene(): boolean {
     return false;
   }
   sceneReady = true;
+  // Vue satellite coupée : le décor reste en couleurs procédurales, sans photo.
+  if (!satelliteOn) scene.setPhotoVisible(false);
   scene.setCameraSettings(cameraPrefs);
   scene.setView(cameraPrefs.view);
   ui.setCameraValues(cameraPrefs);
@@ -887,6 +920,7 @@ async function boot(): Promise<void> {
       applyEffectiveQuality();
       ui.updateFps(fpsShown, autoQualityOn ? autoQuality.level : 0);
     },
+    onSatellite: (on) => setSatellite(on),
     onBocage: (on) => void setBocage(on),
     onExportGpx: () => exportGpx(),
     onRouteFile: (file) => void loadRouteFile(file),
@@ -989,6 +1023,7 @@ async function boot(): Promise<void> {
   // Quality, shadows and bocage chosen last time come back too.
   ui.setQuality(quality.id);
   ui.setShadows(shadowsWanted);
+  ui.setSatellite(satelliteOn);
   ui.setBocage(bocageEnabled);
   ui.setBocageStatus(
     bocageEnabled
@@ -2456,6 +2491,15 @@ function setAutoTurn(side: 'left' | 'straight' | 'right'): void {
   );
 }
 
+/** Vue satellite : la photo aérienne sur le décor, ou ses couleurs procédurales seules. */
+function setSatellite(on: boolean): void {
+  satelliteOn = on;
+  saveSettings();
+  ui.setSatellite(on);
+  if (sceneReady) scene.setPhotoVisible(on);
+  ui.toast(on ? 'Vue satellite activée' : 'Vue satellite désactivée', 1600);
+}
+
 async function setBocage(on: boolean): Promise<void> {
   bocageEnabled = on;
   ui.setBocage(on);
@@ -3522,6 +3566,7 @@ function currentBackupSettings(): BackupSettings {
   return {
     quality: quality.id,
     shadows: shadowsWanted,
+    satellite: satelliteOn,
     bocage: bocageEnabled,
     fps: fpsCounterOn,
     autoQuality: autoQualityOn,
@@ -3672,6 +3717,11 @@ function applySettingsBackup(settings: BackupSettings): boolean {
   if (typeof settings.shadows === 'boolean') {
     shadowsWanted = settings.shadows;
     ui.setShadows(shadowsWanted);
+    changed = true;
+    saved = true;
+  }
+  if (typeof settings.satellite === 'boolean') {
+    setSatellite(settings.satellite);
     changed = true;
     saved = true;
   }
@@ -4913,6 +4963,7 @@ function quitRide(): void {
   ui.setResumeRide(savedRide ? resumeLabel(savedRide) : null);
   openPickerMap();
   restoreRiderPreviewIfShown();
+  applyPendingUpdate();
 }
 
 async function connectTrainer(): Promise<void> {
